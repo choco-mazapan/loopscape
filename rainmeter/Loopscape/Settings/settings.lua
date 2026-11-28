@@ -171,7 +171,8 @@ local function showDimmed()
     dimmed[d.n] = on
     local val = 'MeterVal' .. d.n
     SKIN:Bang('!SetOption', 'MeterLabel' .. d.n, 'FontColor', on and '255,255,255,95' or main)
-    SKIN:Bang('!SetOption', 'MeterHint' .. d.n, 'FontColor', on and '255,255,255,95' or sub)
+    -- the hint says why the row is off, so it keeps the hint colour; only the label and the button are faded
+    SKIN:Bang('!SetOption', 'MeterHint' .. d.n, 'FontColor', sub)
     SKIN:Bang('!SetOption', 'MeterHint' .. d.n, 'Text', on and d.why or (HINTS[d.n] or ''))
     SKIN:Bang('!SetOption', val, 'FontColor', on and '255,255,255,80' or main)
     SKIN:Bang('!SetOption', val, 'SolidColor', on and '255,255,255,10' or pill)
@@ -188,11 +189,14 @@ local drawFocus, clearFocus   -- defined with the keyboard, at the end
 
 local function show()
   for _, r in ipairs(ROWS) do
-    SKIN:Bang('!SetOption', r[2], 'Text', label(r, current(r[1])))
+    -- a row with more than two options opens a list (Next), and its button says so with a down arrow
+    SKIN:Bang('!SetOption', r[2], 'Text', label(r, current(r[1])) .. (#r[3] > 2 and '  [\\x2193]' or ''))
   end
   local city = SKIN:GetVariable('WeatherCity', '')
   SKIN:Bang('!SetOption', 'MeterVal22', 'Text', city ~= '' and city or 'Type a city')
   showDimmed()
+  -- with no city yet, the text box shows its prompt in the hint colour, as text boxes do, so it doesn't read as a value
+  if city == '' and not dimmed[22] then SKIN:Bang('!SetOption', 'MeterVal22', 'FontColor', SKIN:GetVariable('ColorSub')) end
   showProfiles()
   local cur = SKIN:GetVariable('WallpaperMode', '')
   local ex = excluded()
