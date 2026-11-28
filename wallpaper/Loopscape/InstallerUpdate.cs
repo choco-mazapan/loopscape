@@ -82,6 +82,53 @@ static partial class Loopscape
         public long SetupSize;
     }
 
+    // A failure Loopscape describes itself, in words the update window can show. Any other exception's message is
+    // only logged: it's written for programmers and can be in any language Windows is set to.
+    class UpdateProblem : Exception
+    {
+        public UpdateProblem(string message) : base(message) { }
+    }
+
+    // The release notes as plain text for the update window. release.yml writes a line about downloading the
+    // installer, then GitHub's generated notes: "## What's Changed" with one "* <title> by @<user> in <PR URL>" line per
+    // pull request, "## New Contributors" and a "**Full Changelog**" link. Only the titles help someone deciding
+    // whether to update. Notes edited by hand into another shape are shown whole, without the Markdown marks.
+    static string ReleaseNotesText(string body)
+    {
+        string[] lines = System.Text.RegularExpressions.Regex.Replace(body ?? "", "<!--.*?-->", "",
+            System.Text.RegularExpressions.RegexOptions.Singleline).Replace("\r\n", "\n").Split('\n');
+        var changes = new List<string>();
+        bool inChanges = false;
+        foreach (string raw in lines)
+        {
+            string line = raw.Trim();
+            if (line.StartsWith("#")) { inChanges = line.TrimStart('#').Trim() == "What's Changed"; continue; }
+            var m = System.Text.RegularExpressions.Regex.Match(line,
+                @"^[*-]\s+(.+?)(?:\s+by\s+@[\w.-]+(?:\[bot\])?)?(?:\s+in\s+https?://\S+)?$");
+            if (inChanges && m.Success) changes.Add("\u2022 " + PlainMarkdown(m.Groups[1].Value));
+        }
+        if (changes.Count > 0) return string.Join("\r\n", changes);
+
+        var text = new List<string>();
+        foreach (string raw in lines)
+        {
+            string line = raw.Trim();
+            // the download instructions from release.yml: the window does the downloading
+            if (line.StartsWith("Download **Loopscape-Setup-") || line.StartsWith("**Full Changelog**")) continue;
+            if (line.StartsWith("#")) line = line.TrimStart('#').Trim();
+            else if (line.StartsWith("* ") || line.StartsWith("- ")) line = "\u2022 " + line.Substring(2);
+            if (line.Length > 0 || (text.Count > 0 && text[text.Count - 1].Length > 0)) text.Add(PlainMarkdown(line));
+        }
+        string result = string.Join("\r\n", text).Trim();
+        return result.Length > 0 ? result : "No release notes.";
+    }
+    // **bold**, __bold__, `code` and [text](url) -> their text
+    static string PlainMarkdown(string s)
+    {
+        s = System.Text.RegularExpressions.Regex.Replace(s, @"\[([^\]]+)\]\([^)]*\)", "$1");
+        return s.Replace("**", "").Replace("__", "").Replace("`", "");
+    }
+
     static HttpWebRequest NewRequest(string url)
     {
         ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
@@ -103,7 +150,7 @@ static partial class Loopscape
             while ((n = s.Read(buf, 0, buf.Length)) > 0)
             {
                 ms.Write(buf, 0, n);
-                if (ms.Length > maxBytes) throw new Exception("the answer from GitHub is too large");
+                if (ms.Length > maxBytes) throw new UpdateProblem("the answer from GitHub is too large");
             }
             return System.Text.Encoding.UTF8.GetString(ms.ToArray());
         }
@@ -114,7 +161,7 @@ static partial class Loopscape
     static Release PickRelease(string json)
     {
         var list = new JavaScriptSerializer { MaxJsonLength = 8 * 1024 * 1024 }.DeserializeObject(json) as object[];
-        if (list == null) throw new Exception("GitHub sent an answer Loopscape doesn't understand");
+        if (list == null) throw new UpdateProblem("GitHub sent an answer Loopscape doesn't understand");
         Release best = null;
         foreach (object o in list)
         {
@@ -157,7 +204,7 @@ static partial class Loopscape
             var m = System.Text.RegularExpressions.Regex.Match(raw.Trim(), @"^([0-9a-fA-F]{64})\s+\*?(.+)$");
             if (m.Success && m.Groups[2].Value.Trim() == rel.SetupName) return m.Groups[1].Value.ToLowerInvariant();
         }
-        throw new Exception("SHA256SUMS.txt has no checksum for " + rel.SetupName);
+        throw new UpdateProblem("SHA256SUMS.txt has no checksum for " + rel.SetupName);
     }
 
     // Saves what was found for the tray menu and the Settings panel (the same file update.ps1 writes)
@@ -246,7 +293,9 @@ static partial class Loopscape
         readonly System.Windows.Forms.TextBox notes;
         readonly System.Windows.Forms.ProgressBar bar;
         readonly System.Windows.Forms.Button primary, cancel;
+        readonly System.Windows.Forms.LinkLabel releasesLink;
         string step = "check";   // check, confirm, download, end
+        Action retry;            // what Try again does after a failure; null when there's nothing to retry
         volatile bool cancelled;
         readonly float scale;
         static readonly System.Drawing.Color Dim = System.Drawing.Color.FromArgb(96, 96, 96);
@@ -263,7 +312,6 @@ static partial class Loopscape
             AutoScaleMode = System.Windows.Forms.AutoScaleMode.None;
             Text = "Update Loopscape";
             Font = new System.Drawing.Font("Segoe UI", 9.75f);
-            ClientSize = new System.Drawing.Size(S(520), S(400));
             FormBorderStyle = System.Windows.Forms.FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             StartPosition = System.Windows.Forms.FormStartPosition.CenterScreen;
@@ -274,32 +322,81 @@ static partial class Loopscape
             versions = AddLabel(22, 50, 476, 22, null);
             versions.ForeColor = Dim;
             notes = new System.Windows.Forms.TextBox();
-            notes.SetBounds(S(22), S(80), S(476), S(190));
+            notes.SetBounds(S(22), S(80), S(476), S(190));   // the other controls move with the step: see Arrange
             notes.Multiline = true; notes.ReadOnly = true; notes.ScrollBars = System.Windows.Forms.ScrollBars.Vertical;
             notes.BackColor = System.Drawing.SystemColors.Window; notes.Visible = false;
             Controls.Add(notes);
             bar = new System.Windows.Forms.ProgressBar();
-            bar.SetBounds(S(22), S(282), S(476), S(18));
-            bar.Style = System.Windows.Forms.ProgressBarStyle.Marquee; bar.MarqueeAnimationSpeed = 30;
+            bar.SetBounds(S(22), 0, S(476), S(18));
+            bar.MarqueeAnimationSpeed = 30;
             Controls.Add(bar);
-            status = AddLabel(22, 306, 476, 40, null);
-            status.ForeColor = Dim;
+            status = AddLabel(22, 0, 476, 40, null);
             primary = AddButton("Update", 290);
             cancel = AddButton("Cancel", 398);
-            primary.Enabled = false;
             AcceptButton = primary; CancelButton = cancel;
-            primary.Click += delegate { if (step == "confirm") BeginDownload(); else Close(); };
+            primary.Click += delegate
+            {
+                if (step == "confirm") BeginDownload();
+                else if (step == "end" && retry != null) retry();
+                else Close();
+            };
             cancel.Click += delegate { Close(); };
+            releasesLink = new System.Windows.Forms.LinkLabel();
+            releasesLink.Text = "Open the releases page";
+            releasesLink.AutoSize = true;
+            releasesLink.Visible = false;
+            releasesLink.LinkClicked += delegate
+            {
+                try { using (Process.Start(new ProcessStartInfo(ReleasesUrl) { UseShellExecute = true })) { } }
+                catch (Exception e) { Log("update window: couldn't open " + ReleasesUrl + ": " + e.Message); }
+            };
+            Controls.Add(releasesLink);
             FormClosing += delegate { cancelled = true; };
+            versions.Text = here != null ? "This PC: " + Short(here) : "";
+            StartCheck();
             ResumeLayout(false);
 
-            title.Text = "Checking for updates…";
-            versions.Text = here != null ? "This PC: " + Short(here) : "";
             Shown += delegate
             {
                 TopMost = true; Activate(); TopMost = false;   // started from the tray: come to the front
                 ThreadPool.QueueUserWorkItem(delegate { Check(); });
             };
+        }
+
+        // The check, up-to-date and error steps have a line or two to say, so the window is short for them and grows
+        // when there are release notes to show. It keeps its centre as its height changes.
+        void Arrange(bool withNotes)
+        {
+            int h = withNotes ? 400 : 200;
+            int before = Height;
+            ClientSize = new System.Drawing.Size(S(520), S(h));
+            if (IsHandleCreated) Top += (before - Height) / 2;
+            notes.Visible = withNotes;
+            bar.Top = S(withNotes ? 282 : 84);
+            status.Top = S(withNotes ? 306 : bar.Visible ? 110 : 84);
+            primary.Top = cancel.Top = S(h - 46);
+            releasesLink.Location = new System.Drawing.Point(S(22), S(h - 38));
+        }
+
+        // Puts the buttons and colours back after End, for the first check and for Try again
+        void Reset(string heading)
+        {
+            retry = null;
+            title.Text = heading;
+            title.ForeColor = System.Drawing.SystemColors.ControlText;
+            status.Text = "";
+            status.ForeColor = Dim;
+            primary.Text = "Update"; primary.Enabled = false; primary.Visible = true; primary.Left = S(290);
+            cancel.Text = "Cancel"; cancel.Enabled = true; cancel.Visible = true;
+            releasesLink.Visible = false;
+        }
+
+        void StartCheck()
+        {
+            step = "check";
+            Reset("Checking for updates…");
+            bar.Style = System.Windows.Forms.ProgressBarStyle.Marquee; bar.Visible = true;
+            Arrange(false);
         }
         System.Windows.Forms.Label AddLabel(int x, int y, int w, int h, System.Drawing.Font f)
         {
@@ -323,16 +420,30 @@ static partial class Loopscape
             if (cancelled || IsDisposed) return;
             try { BeginInvoke(a); } catch { }
         }
-        void End(string heading, string text, bool failed)
+        // The last step: a heading and a sentence. A failure colours only the heading, and offers Try again (when
+        // again) and the releases page, where the installer can be downloaded by hand.
+        void End(string heading, string text, bool failed, Action again = null)
         {
             step = "end";
+            retry = failed ? again : null;
             title.Text = heading;
             title.ForeColor = failed ? Bad : System.Drawing.SystemColors.ControlText;
             bar.Visible = false;
             status.Text = text;
-            status.ForeColor = failed ? Bad : Dim;
-            primary.Text = "Close"; primary.Enabled = true;
-            cancel.Visible = false; primary.Left = cancel.Left;
+            status.ForeColor = failed ? System.Drawing.SystemColors.ControlText : Dim;
+            Arrange(false);
+            releasesLink.Visible = failed;
+            if (retry != null)
+            {
+                primary.Text = "Try again"; primary.Enabled = true; primary.Left = S(290);
+                cancel.Text = "Close"; cancel.Enabled = true; cancel.Visible = true;
+            }
+            else
+            {
+                primary.Text = "Close"; primary.Enabled = true; primary.Left = cancel.Left;
+                cancel.Visible = false;
+            }
+            primary.Focus();
             Activate();
         }
 
@@ -350,14 +461,19 @@ static partial class Loopscape
                       : "Couldn't reach GitHub. Check your internet connection and try again.";
                 Log("update: " + e.Message);
             }
-            catch (Exception e) { error = "Couldn't read the list of releases from GitHub (" + e.Message + ")."; Log("update: " + e.Message); }
+            catch (Exception e)
+            {
+                error = e is UpdateProblem ? "Couldn't read the list of releases: " + e.Message + "."
+                                           : "GitHub sent a list of releases Loopscape couldn't read. Try again later.";
+                Log("update: " + e);
+            }
             OnUi(delegate { ShowFound(r, error); });
         }
 
         // ---- 2. show what's new and wait for Update ----
         void ShowFound(Release r, string error)
         {
-            if (error != null) { End("Couldn't check for updates", error, true); return; }
+            if (error != null) { End("Couldn't check for updates", error, true, StartCheckAgain); return; }
             if (r == null || CompareVersions(r.Version, here) <= 0)
             {
                 Log("update: up to date (" + Short(here) + (r != null ? ", latest release " + r.Tag : ", no release") + ")");
@@ -371,24 +487,30 @@ static partial class Loopscape
             step = "confirm";
             title.Text = "Loopscape " + Short(r.Version) + " is available";
             versions.Text = "This PC: " + Short(here) + "     →     Latest: " + Short(r.Version);
-            string body = (r.Notes ?? "").Trim();
-            notes.Text = (body.Length > 0 ? body : "No release notes.").Replace("\r\n", "\n").Replace("\n", "\r\n");
-            notes.Visible = true;
+            notes.Text = ReleaseNotesText(r.Notes);
             bar.Visible = false;
+            Arrange(true);
             status.Text = "Downloads " + (r.SetupSize / (1024 * 1024)) + " MB. Setup then installs it and restarts Loopscape; your settings, " +
                           "widgets and styles stay as they are.";
             primary.Enabled = true;
+            notes.Select(0, 0);   // a TextBox selects all its text when it gets focus; the button should have it
+            primary.Focus();
             Activate();
+        }
+
+        void StartCheckAgain()
+        {
+            StartCheck();
+            ThreadPool.QueueUserWorkItem(delegate { Check(); });
         }
 
         // ---- 3. download and check the installer (worker thread), then 4. run it ----
         void BeginDownload()
         {
             step = "download";
-            primary.Enabled = false;
-            title.Text = "Downloading Loopscape " + Short(rel.Version) + "…";
+            Reset("Downloading Loopscape " + Short(rel.Version) + "…");
             bar.Style = System.Windows.Forms.ProgressBarStyle.Continuous; bar.Value = 0; bar.Visible = true;
-            status.Text = "";
+            Arrange(true);
             var r = rel;
             ThreadPool.QueueUserWorkItem(delegate { Download(r); });
         }
@@ -416,7 +538,7 @@ static partial class Loopscape
                         f.Write(buf, 0, n);
                         sha.TransformBlock(buf, 0, n, null, 0);
                         got += n;
-                        if (got > r.SetupSize) throw new Exception("the download is bigger than GitHub says");
+                        if (got > r.SetupSize) throw new UpdateProblem("the download is bigger than GitHub says");
                         if ((DateTime.Now - shown).TotalMilliseconds > 200)
                         {
                             shown = DateTime.Now;
@@ -426,16 +548,16 @@ static partial class Loopscape
                         }
                     }
                     sha.TransformFinalBlock(buf, 0, 0);
-                    if (got != r.SetupSize) throw new Exception("the download ended early");
+                    if (got != r.SetupSize) throw new UpdateProblem("the download ended early");
                     string hex = BitConverter.ToString(sha.Hash).Replace("-", "").ToLowerInvariant();
-                    if (hex != want) throw new Exception("its checksum doesn't match SHA256SUMS.txt");
+                    if (hex != want) throw new UpdateProblem("its checksum doesn't match SHA256SUMS.txt");
                 }
                 // what the installer says about itself (Inno Setup's VersionInfo*): a mislabelled file is refused too
                 var info = FileVersionInfo.GetVersionInfo(part);
                 Version fileVer = ParseVersion(info.FileVersion);
                 string product = (info.ProductName ?? "").Trim();
                 if (product != "Loopscape" || fileVer == null || CompareVersions(fileVer, r.Version) != 0)
-                    throw new Exception("the file isn't the Loopscape " + Short(r.Version) + " installer");
+                    throw new UpdateProblem("the file isn't the Loopscape " + Short(r.Version) + " installer");
                 if (File.Exists(dest)) File.Delete(dest);
                 File.Move(part, dest);
                 Log("update: " + r.SetupName + " checked (SHA-256, size, version)");
@@ -444,18 +566,24 @@ static partial class Loopscape
             catch (OperationCanceledException) { Log("update: download cancelled"); try { File.Delete(part); } catch { } }
             catch (Exception e)
             {
-                Log("update: download failed: " + e.Message);
+                Log("update: download failed: " + e);
                 try { File.Delete(part); } catch { }
-                string why = e is WebException ? "The download from GitHub failed. Check your internet connection and try again."
-                                               : "The downloaded installer was refused: " + e.Message + ". Nothing was installed.";
-                OnUi(delegate { End("The update didn't finish", why, true); });
+                string why =
+                    e is WebException ? "The download from GitHub failed. Check your internet connection and try again."
+                  : e is UpdateProblem ? "The downloaded installer was refused: " + e.Message + ". Nothing was installed."
+                  : e is IOException || e is UnauthorizedAccessException
+                        ? "Couldn't save the installer in " + UpdatesDir + ". Check that the drive has free space. Nothing was installed."
+                  : "The download stopped because of an unexpected error. Nothing was installed. Loopscape's log has the details.";
+                OnUi(delegate { End("The update didn't finish", why, true, BeginDownload); });
             }
         }
 
         void RunInstaller(string setup)
         {
-            bar.Value = 100;
-            title.Text = "Installing Loopscape " + Short(rel.Version) + "…";
+            step = "download";
+            Reset("Installing Loopscape " + Short(rel.Version) + "…");
+            bar.Style = System.Windows.Forms.ProgressBarStyle.Continuous; bar.Value = 100; bar.Visible = true;
+            Arrange(true);
             status.Text = "Setup closes Loopscape, installs the new version and starts it again.";
             try
             {
@@ -473,9 +601,14 @@ static partial class Loopscape
             }
             catch (Exception e)
             {
-                Log("update: couldn't start the installer: " + e.Message);
+                Log("update: couldn't start the installer: " + e);
                 SaveUpdateStatus("available", here, rel.Version);
-                End("The update didn't finish", "Couldn't start the installer (" + e.Message + "). It's saved in " + UpdatesDir + ".", true);
+                // 1223 (ERROR_CANCELLED): No was pressed when Windows asked whether Setup may make changes
+                var w = e as System.ComponentModel.Win32Exception;
+                string why = (w != null && w.NativeErrorCode == 1223 ? "Setup didn't start because Windows' permission prompt was cancelled."
+                                                                       : "Windows couldn't start Setup.") +
+                             " The installer is saved in " + UpdatesDir + " if you'd rather run it yourself.";
+                End("The update didn't finish", why, true, delegate { RunInstaller(setup); });
             }
         }
     }
