@@ -40,6 +40,7 @@ cpp = '$T-g++-posix'
 ar = '$T-ar'
 strip = '$T-strip'
 windres = '$T-windres'
+dlltool = '$T-dlltool'
 pkg-config = 'pkg-config'
 nasm = 'nasm'
 [host_machine]
