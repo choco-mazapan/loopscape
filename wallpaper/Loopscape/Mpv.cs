@@ -104,17 +104,24 @@ static partial class Loopscape
     }
 
     // The blend filters of the fade-in and the crossfade: [s] (an image or the previous video, decoded by the filter
-    // itself) over [in] (the new video, decoded on the GPU and copied back for the blend). Both are fill-cropped to the
-    // screen's shape, like mpv shows the video (--panscan=1.0). The blend runs on the CPU, so it happens at the
-    // smaller of the video's and the surface's resolution (BlendSize), and mpv scales the result up on the GPU as it
-    // does for the video alone: at 4K the 1080p styles blend a quarter of the pixels, and nothing changes on screen
-    // when the filter is dropped at the end of the fade.
+    // itself) over [in] (the new video). Both are fill-cropped to the screen's shape, like mpv shows the video
+    // (--panscan=1.0). The blend runs on the CPU, so it happens at the smaller of the video's and the surface's
+    // resolution (BlendSize), and mpv scales the result up on the GPU as it does for the video alone: at 4K the 1080p
+    // styles blend a quarter of the pixels, and nothing changes on screen when the filter is dropped at the end of
+    // the fade.
+    // The new video's frames are in GPU memory when the graphics chip decodes it, and in normal memory when mpv falls
+    // back to the CPU (a format the chip can't decode, or hwdec turned off in mpvArgs). mpv's own format filter
+    // (@xfdl) copies GPU frames back and passes CPU frames on unchanged, so the blend works either way; an hwdownload
+    // inside the lavfi graph only accepts GPU frames, and mpv dropped the whole blend on CPU-decoded videos.
+    // The two filters are added and removed together (BlendLabels).
+    const string BlendLabels = "@xf,@xfdl";
     static string BlendGraph(string source, string sourceExtra, int[] size, double opacity)
     {
         string wh = size[0] + ":" + size[1];
         string fill = "scale=" + wh + ":force_original_aspect_ratio=increase,crop=" + wh;
-        return "@xf:lavfi=[" + source + "," + fill + sourceExtra + ",format=yuv420p[s];" +
-               "[in]hwdownload,format=nv12," + fill + ",format=yuv420p[v];" +
+        return "@xfdl:format=fmt=yuv420p," +
+               "@xf:lavfi=[" + source + "," + fill + sourceExtra + ",format=yuv420p[s];" +
+               "[in]" + fill + ",format=yuv420p[v];" +
                "[s][v]blend=all_mode=normal:all_opacity=" + Num(opacity) + ":shortest=0:repeatlast=1[out]]";
     }
 
@@ -382,13 +389,14 @@ static partial class Loopscape
             return double.TryParse(rest.Substring(0, end < 0 ? rest.Length : end), NumberStyles.Float, CultureInfo.InvariantCulture, out v) ? v : double.NaN;
         }
 
-        void RemoveFilter() { Cmd("{\"command\":[\"vf\",\"remove\",\"@xf\"]}"); }
+        void RemoveFilter() { Cmd("{\"command\":[\"vf\",\"remove\"," + Q(BlendLabels) + "]}"); }
 
-        // Safety net: a blend filter should only exist during a fade. If one is left over, drop it.
+        // Safety net: the blend filters should only exist during a fade. If one is left over, drop them.
+        // "label":"xf matches both xf and xfdl.
         public void RemoveStrayFilter()
         {
             string r = Cmd("{\"command\":[\"get_property\",\"vf\"]}");
-            if (r != null && r.Contains("\"label\":\"xf\"")) { Log("removing leftover blend filter"); RemoveFilter(); }
+            if (r != null && r.Contains("\"label\":\"xf")) { Log("removing leftover blend filter"); RemoveFilter(); }
         }
 
         // Sends one JSON IPC command to mpv and returns its reply line (or null).
