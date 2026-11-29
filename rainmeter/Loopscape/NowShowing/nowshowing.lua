@@ -10,18 +10,12 @@
 -- outside Documents, which OneDrive may sync. Loopscape.exe creates the folder.
 local STATE = (os.getenv('LOCALAPPDATA') or ((os.getenv('USERPROFILE') or '') .. '\\AppData\\Local')) .. '\\Loopscape\\'
 
-local STYLES
 local status = {}
 local shown = {}      -- option/variable values already sent, so a tick that changes nothing costs no bangs
 local dirty = false
-local thumbFor = nil  -- style whose thumbnail is loaded
 
 local DOT = '  [\\x00B7]  '
 local GLYPH = { prev = '[\\xE892]', next = '[\\xE893]', play = '[\\xE768]', pause = '[\\xE769]', pin = '[\\xE718]', unpin = '[\\xE77A]' }
-
-function Initialize()
-  STYLES = (os.getenv('USERPROFILE') or '') .. '\\Loopscape\\styles\\'
-end
 
 local function readStatus()
   local f = io.open(STATE .. 'wallstatus.txt', 'r')
@@ -30,12 +24,6 @@ local function readStatus()
   for line in f:lines() do local k, v = line:match('^(%w+)=(.*)$'); if k then t[k] = v end end
   f:close()
   return t
-end
-
-local function exists(path)
-  local f = io.open(path, 'rb')
-  if f then f:close(); return true end
-  return false
 end
 
 local function setOption(meter, option, value)
@@ -86,14 +74,6 @@ local function show()
   setOption('MeterInfo', 'Text', style ~= '' and infoText(s) or 'Start it from the Start menu')
   setOption('MeterBtn2', 'Text', s.paused == '1' and GLYPH.play or GLYPH.pause)
   setOption('MeterBtn4', 'Text', s.rotating == '0' and GLYPH.unpin or GLYPH.pin)
-  if style ~= thumbFor then
-    thumbFor = style
-    -- the styles' first frames are styles\<style>.png; the Gradient (loop.mp4) has none, so the skin ships one
-    local png = (style == 'loop' or style == 'gradient') and (SKIN:GetVariable('@') .. 'gradient.png') or (STYLES .. style .. '.png')
-    local ok = style ~= '' and exists(png)
-    setOption('MeterThumb', 'ImageName', ok and png or '')
-    setVariable('ThumbOn', ok and 1 or 0)
-  end
   if dirty then
     dirty = false
     -- the meters only update when asked (DefaultUpdateDivider=-1): two passes, because the panel and the pills come

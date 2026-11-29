@@ -1384,7 +1384,7 @@ local ROLES = {
     MeterL1 = 'label', MeterL2 = 'label', MeterL3 = 'label', MeterL4 = 'label', MeterL5 = 'label', MeterL6 = 'label', MeterL7 = 'label',
     MeterV1 = 'main', MeterV2 = 'main', MeterV3 = 'main', MeterV4 = 'main', MeterV5 = 'main', MeterV6 = 'main', MeterV7 = 'main' },
   ['Loopscape\\NowShowing'] = {
-    MeterHead = 'label', MeterName = 'main', MeterInfo = 'sub',
+    MeterName = 'main', MeterInfo = 'sub',
     MeterBtn1 = 'main', MeterBtn2 = 'main', MeterBtn3 = 'main', MeterBtn4 = 'main' },
   ['Loopscape\\SunMoon'] = { MeterHead = 'label', MeterName = 'main', MeterInfo = 'sub', MeterMoon = 'sub' },
   ['Loopscape\\Rain'] = {

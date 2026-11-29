@@ -65,7 +65,7 @@ All widgets live in `Documents\Rainmeter\Skins\Loopscape`. Clock, Network and No
 |---|---|
 | **Clock** | The time and date, the current weather and a three-day forecast. On laptops and tablets it also shows the battery level and time left; on desktops the battery line is hidden. Settings → Look → *Animate weather icon* makes the current weather icon move: rain and snow fall, stars twinkle and lightning flashes. It is off by default and pauses while a window covers the desktop. |
 | **Network** | On Wi‑Fi, the network name and signal, band, channel, link speed and security. On Ethernet, the adapter, link speed, gateway, DNS server and MAC address. Both show the local IP address, live ping and download and upload speed. |
-| **Now Showing** | The wallpaper style on screen and when rotation will change it, with buttons to go back, pause, skip ahead or keep the current style. |
+| **Now Showing** | The name of the wallpaper style on screen, with buttons to go back, pause, skip ahead or keep the current style. Its Simple view shows when rotation will change it instead of the buttons. |
 | **Sun & Moon** | The sun's path across today's sky, the next sunrise or sunset, and the moon's phase. |
 | **Rain** | Rain or snow in the next 3 hours in 15-minute steps, such as "Rain in ~20 min". |
 | **System** | Processor and memory use, and free space on drive C:. |
