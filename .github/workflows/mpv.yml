@@ -1,0 +1,83 @@
+# Builds the trimmed mpv.exe that the installer bundles (build/mpv/build-mpv.sh), on Linux with MinGW-w64, then
+# runs build/mpv/test-mpv.sh on it under Wine. Wine has no GPU video decoding, so decoding on a graphics chip still
+# has to be checked on a Windows PC before a new build goes into build/deps.json.
+#   - pull requests that change build/mpv or this file: build and test, and keep the result as a build artifact
+#   - a manual run with "publish" ticked: also make a DRAFT release, mpv-<version>-<run number>, with the .7z, its
+#     source archive and SHA256SUMS.txt. Publish it by hand after a look, then point build/deps.json at the .7z.
+name: mpv
+
+on:
+  pull_request:
+    paths: ['build/mpv/**', '.github/workflows/mpv.yml']
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Make a draft release with the build
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq mingw-w64 ninja-build cmake nasm pkg-config 7zip xz-utils \
+            wine wine64 xvfb ffmpeg
+          # mpv needs a newer meson than Ubuntu 24.04 has
+          pipx install meson==1.12.1
+
+      - name: Build
+        run: ./build/mpv/build-mpv.sh "$RUNNER_TEMP/mpv"
+
+      - name: Test under Wine
+        run: ./build/mpv/test-mpv.sh "$RUNNER_TEMP/mpv/out/mpv.exe" "$RUNNER_TEMP/mpv-test"
+
+      - name: Logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mpv-logs
+          path: |
+            ${{ runner.temp }}/mpv/logs
+            ${{ runner.temp }}/mpv-test/logs
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mpv
+          path: |
+            ${{ runner.temp }}/mpv/out/*.7z
+            ${{ runner.temp }}/mpv/out/*-source.tar.xz
+          compression-level: 0
+
+  publish:
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && inputs.publish
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mpv
+          path: mpv
+
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd mpv
+          version=$(ls mpv-loopscape-*.7z | sed -E 's/^mpv-loopscape-(.*)\.7z$/\1/')
+          sha256sum *.7z *.tar.xz > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          gh release create "mpv-$version-${{ github.run_number }}" --repo "${{ github.repository }}" \
+            --target "${{ github.sha }}" --draft --title "mpv $version for Loopscape (build ${{ github.run_number }})" \
+            --notes "Built and tested by run ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}. VERSIONS.txt in the .7z lists the source revisions." \
+            *.7z *.tar.xz SHA256SUMS.txt
