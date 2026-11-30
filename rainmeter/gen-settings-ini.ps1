@@ -412,15 +412,16 @@ for ($i = 1; $i -le 6; $i++) {
   $x = "(#Left#+$c*(#TileW#+#TileGap#))"; $y = "($CY+88+$rw*44)"
   A "[MeterCTile$i]"; A 'Meter=Shape'; A 'Group=TabColors'; A 'Hidden=1'; A "X=$x"; A "Y=$y"; A 'DynamicVariables=1'
   A "Shape=Rectangle 0,0,#TileW#,36,6 | Fill Color [#CTileBase$i] | StrokeWidth 0"
-  A "Shape2=Ellipse 16,18,8 | Fill Color [#CSw${i}a] | StrokeWidth 1 | Stroke Color 0,0,0,90"
-  A "Shape3=Ellipse 29,18,8 | Fill Color [#CSw${i}b] | StrokeWidth 1 | Stroke Color 0,0,0,90"
-  A "Shape4=Ellipse 42,18,8 | Fill Color [#CSw${i}c] | StrokeWidth 1 | Stroke Color 0,0,0,90"
+  # small swatches, so the longest name ("Mint & violet", about 80 px at size 10) fits beside them
+  A "Shape2=Ellipse 13,18,6.5 | Fill Color [#CSw${i}a] | StrokeWidth 1 | Stroke Color 0,0,0,90"
+  A "Shape3=Ellipse 23,18,6.5 | Fill Color [#CSw${i}b] | StrokeWidth 1 | Stroke Color 0,0,0,90"
+  A "Shape4=Ellipse 33,18,6.5 | Fill Color [#CSw${i}c] | StrokeWidth 1 | Stroke Color 0,0,0,90"
   A "MouseOverAction=[!CommandMeasure MeasureSettings `"ColorHover($i)`"]"
   A "MouseLeaveAction=[!CommandMeasure MeasureSettings `"ColorHover(0)`"]"
   A "LeftMouseUpAction=[!CommandMeasure MeasureSettings `"PickColor($i)`"]"
   A ''
   A "[MeterCTileName$i]"; A 'Meter=String'; A 'MeterStyle=StyleText'; A 'Group=TabColors'; A 'Hidden=1'
-  A 'Text='; A "X=($x+57)"; A "Y=($y+18)"; A 'W=(#TileW#-62)'; A 'StringAlign=LeftCenter'; A 'FontSize=11'; A 'ClipString=1'
+  A 'Text='; A "X=($x+43)"; A "Y=($y+18)"; A 'W=(#TileW#-46)'; A 'StringAlign=LeftCenter'; A 'FontSize=10'; A 'ClipString=1'
   A ''
 }
 A '[MeterColorFoot]'; A 'Meter=String'; A 'MeterStyle=StyleText | StyleHint'; A 'Group=TabColors'; A 'Hidden=1'
