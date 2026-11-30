@@ -1,4 +1,4 @@
--- Loopscape settings panel: five tabs (Wallpaper, Rotation, Widgets, Look, Profiles). Shows the current value of each
+-- Loopscape settings panel: six tabs (Wallpaper, Colors, Rotation, Widgets, Look, Profiles). Shows the current value of each
 -- preference and changes it on click. Preferences live in @Resources\Settings.inc (included by both widgets); changing one
 -- rewrites that file and applies it to the running widgets.
 
@@ -129,7 +129,7 @@ local NAMES = { rotate = 'Rotate day/night',
   nightclouds = 'Night clouds', aurora = 'Aurora', nebula = 'Nebula', moon = 'Halftone moon', embers = 'Embers',
   deepsea = 'Deep sea', rain = 'Rainy window', bounce = 'Bouncing logo', loop = 'Gradient' }
 
-local TABS = { 'Wallpaper', 'Rotation', 'Widgets', 'Look', 'Profiles' }
+local TABS = { 'Wallpaper', 'Colors', 'Rotation', 'Widgets', 'Look', 'Profiles' }
 local STYLES_DIR = (os.getenv('USERPROFILE') or '') .. '\\Loopscape\\styles\\'
 
 local function excluded()
@@ -186,6 +186,7 @@ end
 
 local showProfiles   -- defined with the profiles, below
 local drawFocus, clearFocus   -- defined with the keyboard, at the end
+local showColors, refreshColors   -- defined with the Colors tab, below
 
 local function show()
   for _, r in ipairs(ROWS) do
@@ -320,6 +321,7 @@ function ShowTab(name)
   SKIN:Bang('!UpdateMeter', '*')
   SKIN:Bang('!Redraw')
   ResetScroll()   -- a new tab starts at its top (and shows the scroll bar if it is taller than the panel)
+  if name == 'Colors' then showColors() end   -- after the group is shown: it hides the unused colour tiles again
 end
 
 -- ---------- Update Loopscape row (Look tab): what update.ps1 last found, from %LOCALAPPDATA%\Loopscape\updatestatus.txt ----------
@@ -414,6 +416,7 @@ end
 function Update()
   local tab = SKIN:GetVariable('Tab', '')
   if tab == 'Wallpaper' then showNow(false)
+  elseif tab == 'Colors' then refreshColors()
   -- the update window may finish while the panel is open: a small file, read once a second only on this tab
   elseif tab == 'Look' then showUpdate(false) end
   return 0
@@ -561,6 +564,162 @@ function ToggleExclude(i)
   for _, t in ipairs(TILES) do if ex[t] then list[#list + 1] = t end end
   setValue('WallExclude', table.concat(list, ','))
   if hovered == tonumber(i) then Hover(i) end
+end
+
+-- ---------- Colors tab: other colours for Halftone, Riso waves and Halftone moon ----------
+-- Loopscape (ColorVariants.cs) lists the options in %USERPROFILE%\Loopscape\colors\colors.txt, one per line
+-- (style|option|name|#swatch,#swatch,#swatch, "original" first), and makes a preview of each, <style>-<option>.png.
+-- The choice is WallColors in Settings.inc ("halftone:ember,riso:original,moon:blood"): Loopscape reads it and
+-- recolours the playing video right away.
+local COLORS_DIR = (os.getenv('USERPROFILE') or '') .. '\\Loopscape\\colors\\'
+local COLOR_STYLES = { 'halftone', 'riso', 'moon' }   -- MeterCSTile1..3
+local COLOR_TILES = 6                                  -- MeterCTile1..6
+local colorOpts = {}      -- style -> list of { id, label, sw = swatch colours }
+local colorStyle = nil    -- the style whose options are shown
+local colorHovered = 0    -- the colour tile under the mouse (0: none)
+local lastColorKey = nil
+
+local function fileExists(p) local f = io.open(p, 'rb'); if f then f:close(); return true end; return false end
+
+local function rgb(hex)
+  local r, g, b = (hex or ''):match('#(%x%x)(%x%x)(%x%x)')
+  if not r then return '0,0,0,0' end
+  return tonumber(r, 16) .. ',' .. tonumber(g, 16) .. ',' .. tonumber(b, 16) .. ',255'
+end
+
+local function loadColorList()
+  colorOpts = {}
+  local f = io.open(COLORS_DIR .. 'colors.txt', 'r')
+  if not f then return end
+  for line in f:lines() do
+    local s, id, name, sw = line:match('^(%w+)|(%w+)|([^|]*)|(.*)$')
+    if s then
+      colorOpts[s] = colorOpts[s] or {}
+      local swatches = {}
+      for h in sw:gmatch('#%x+') do swatches[#swatches + 1] = h end
+      table.insert(colorOpts[s], { id = id, label = name, sw = swatches })
+    end
+  end
+  f:close()
+end
+
+-- WallColors as a table: style -> option ("original" when it has none). While WallColors is empty, Loopscape uses
+-- colors= in %USERPROFILE%\Loopscape\Loopscape.ini: read that, so the panel shows (and keeps) what really plays.
+local function colorsFromIni()
+  local f = io.open((os.getenv('USERPROFILE') or '') .. '\\Loopscape\\Loopscape.ini', 'r')
+  if not f then return '' end
+  local v = ''
+  for line in f:lines() do v = line:match('^%s*colors%s*=%s*(.-)%s*$') or v end
+  f:close()
+  return v
+end
+local function colorChoice()
+  local t, text = {}, SKIN:GetVariable('WallColors', '')
+  if text == '' then text = colorsFromIni() end
+  for s, id in text:gmatch('(%w+)%s*:%s*(%w+)') do t[s:lower()] = id:lower() end
+  return t
+end
+
+local function colorOptions() return colorOpts[colorStyle] or {} end
+local function chosenColor() return colorChoice()[colorStyle] or 'original' end
+
+-- The preview of option i of the shown style (0: the chosen one), with its name under it
+local function showColorPreview(i)
+  local o = colorOptions()[i]
+  local id = o and o.id or chosenColor()
+  if not o then for _, x in ipairs(colorOptions()) do if x.id == id then o = x end end end
+  local png = COLORS_DIR .. colorStyle .. '-' .. id .. '.png'
+  local have = fileExists(png)
+  SKIN:Bang('!SetOption', 'MeterColorPreview', 'ImageName', have and png or '')
+  local missing = ''
+  if not have then
+    missing = fileExists(STYLES_DIR .. colorStyle .. '.png') and 'Making the preview...'
+              or ((NAMES[colorStyle] or colorStyle) .. ' isn\'t on this PC yet. Pick it on the Wallpaper tab to get it.')
+  end
+  setText('MeterColorMissing', missing)
+  setText('MeterColorCaption', (NAMES[colorStyle] or colorStyle) .. '  [\\x00B7]  ' .. (o and o.label or id))
+  local playing = readStatus().style or ''
+  setText('MeterColorNote', playing == colorStyle and 'Playing now: a click changes the wallpaper right away'
+                            or ('Used whenever ' .. (NAMES[colorStyle] or colorStyle) .. ' plays'))
+end
+
+-- Draws the Colors tab: the style tiles, the shown style's colour tiles (lit: the chosen one, or the one under the
+-- mouse) and the preview. Only while the tab is shown: unused colour tiles are hidden, and showing them on another tab
+-- would put them there.
+showColors = function()
+  if SKIN:GetVariable('Tab', '') ~= 'Colors' then return end
+  if next(colorOpts) == nil then loadColorList() end
+  if not colorStyle then
+    -- start on the playing style if it has colours
+    local playing = readStatus().style
+    colorStyle = COLOR_STYLES[1]
+    for _, s in ipairs(COLOR_STYLES) do if s == playing then colorStyle = s end end
+  end
+  for i, s in ipairs(COLOR_STYLES) do
+    local on = s == colorStyle
+    SKIN:Bang('!SetVariable', 'CSTileBase' .. i, SKIN:GetVariable(on and 'ColorSel' or 'ColorPill'))
+    SKIN:Bang('!SetVariable', 'CSTileFont' .. i, SKIN:GetVariable(on and 'ColorMain' or 'ColorSub'))
+  end
+  local opts, sel = colorOptions(), chosenColor()
+  for i = 1, COLOR_TILES do
+    local o, m = opts[i], 'MeterCTile' .. i
+    if o then
+      local base = i == colorHovered and 'ColorTileHover' or (o.id == sel and 'ColorSel' or 'ColorPill')
+      SKIN:Bang('!SetVariable', 'CTileBase' .. i, SKIN:GetVariable(base))
+      SKIN:Bang('!SetVariable', 'CSw' .. i .. 'a', rgb(o.sw[1]))
+      SKIN:Bang('!SetVariable', 'CSw' .. i .. 'b', rgb(o.sw[2] or o.sw[1]))
+      SKIN:Bang('!SetVariable', 'CSw' .. i .. 'c', rgb(o.sw[3] or o.sw[2] or o.sw[1]))
+      SKIN:Bang('!SetOption', m, 'LeftMouseUpAction', '[!CommandMeasure MeasureSettings "PickColor(' .. i .. ')"]')
+      setText('MeterCTileName' .. i, o.label)
+      SKIN:Bang('!ShowMeter', m); SKIN:Bang('!ShowMeter', 'MeterCTileName' .. i)
+    else
+      -- no click action: the keyboard's Tab skips it too
+      SKIN:Bang('!SetOption', m, 'LeftMouseUpAction', '')
+      SKIN:Bang('!HideMeter', m); SKIN:Bang('!HideMeter', 'MeterCTileName' .. i)
+    end
+  end
+  showColorPreview(colorHovered)
+  SKIN:Bang('!UpdateMeterGroup', 'TabColors')
+  SKIN:Bang('!Redraw')
+end
+
+-- Once a second on the Colors tab: the list and the previews appear a little after Loopscape first starts, and the
+-- note under the preview depends on what plays
+refreshColors = function()
+  local playing = readStatus().style or ''
+  -- the preview shown: the hovered option's, else the chosen one's
+  local o = colorStyle and colorOptions()[colorHovered]
+  local shown = o and o.id or (colorStyle and chosenColor())
+  local key = playing .. '|' .. tostring(next(colorOpts) ~= nil) .. '|' ..
+              tostring(colorStyle and fileExists(COLORS_DIR .. colorStyle .. '-' .. shown .. '.png'))
+  if key == lastColorKey then return end
+  lastColorKey = key
+  if next(colorOpts) == nil then loadColorList() end
+  showColors()
+end
+
+function PickColorStyle(i)
+  local s = COLOR_STYLES[tonumber(i) or 0]
+  if not s then return end
+  colorStyle, colorHovered = s, 0
+  showColors()
+end
+
+function ColorHover(i)
+  colorHovered = tonumber(i) or 0
+  showColors()
+end
+
+function PickColor(i)
+  local o = colorOptions()[tonumber(i) or 0]
+  if not o then return end
+  local choice = colorChoice()
+  choice[colorStyle] = o.id
+  -- every style is written, also "original", so the panel's value always overrides colors= in Loopscape.ini
+  local parts = {}
+  for _, s in ipairs(COLOR_STYLES) do parts[#parts + 1] = s .. ':' .. (choice[s] or 'original') end
+  setValue('WallColors', table.concat(parts, ','))
+  showColors()
 end
 
 -- Skip to the next wallpaper: Loopscape watches %LOCALAPPDATA%\Loopscape\wallnext.txt
@@ -1067,6 +1226,8 @@ local function focusable()
   for n = 1, 40 do take('MeterVal' .. n, true) end
   for i = 1, #TILES do take('MeterTile' .. i) end
   for i = 1, #WIDGET_TILES do take('MeterWTile' .. i) end
+  for i = 1, 3 do take('MeterCSTile' .. i) end
+  for i = 1, 6 do take('MeterCTile' .. i) end
   table.sort(list, function(a, b)
     if a.y ~= b.y then return a.y < b.y end
     return a.x < b.x
