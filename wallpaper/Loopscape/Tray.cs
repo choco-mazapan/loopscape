@@ -309,9 +309,31 @@ static partial class Loopscape
     {
         string rm = RainmeterExe();
         if (rm == null) { Log("tray: Rainmeter.exe not found"); return; }
-        // Opens the panel, or brings it back if it is open but out of sight: the same bangs as OpenSettings in the
-        // widgets' Snap.inc (!ActivateConfig alone does nothing for a panel that is already open). Then make it a normal
-        // window in front, as when it loads (SettingsTaskbar.cs).
+        if (FindWindow("DummyRainWClass", null) != IntPtr.Zero) { SendSettingsBangs(rm); return; }
+        // Rainmeter is closed, and Rainmeter.exe "[!Bang]" does nothing without a running copy to send it to. Start it
+        // (it brings back the widgets it had open), wait for its message window, then open the panel. Off the tray's
+        // thread, so the menu doesn't freeze while Rainmeter starts.
+        if (Interlocked.Exchange(ref startingRainmeter, 1) == 1) return;   // a second click while it starts
+        Log("tray: Rainmeter is not running, starting it for the settings panel");
+        try { Process.Start(rm); }
+        catch (Exception e) { Log("tray: could not start Rainmeter: " + e.Message); startingRainmeter = 0; return; }
+        ThreadPool.QueueUserWorkItem(delegate
+        {
+            try
+            {
+                for (int i = 0; i < 150 && FindWindow("DummyRainWClass", null) == IntPtr.Zero; i++) Thread.Sleep(100);
+                if (FindWindow("DummyRainWClass", null) == IntPtr.Zero) { Log("tray: Rainmeter did not start within 15 s"); return; }
+                SendSettingsBangs(rm);
+            }
+            finally { startingRainmeter = 0; }
+        });
+    }
+    static int startingRainmeter;
+    // Opens the panel, or brings it back if it is open but out of sight: the same bangs as OpenSettings in the
+    // widgets' Snap.inc (!ActivateConfig alone does nothing for a panel that is already open). Then make it a normal
+    // window in front, as when it loads (SettingsTaskbar.cs).
+    static void SendSettingsBangs(string rm)
+    {
         const string bangs = "[!ActivateConfig \"Loopscape\\Settings\" \"Settings.ini\"][!Show \"Loopscape\\Settings\"]" +
                              "[!ZPos 1 \"Loopscape\\Settings\"]";
         try { Process.Start(rm, bangs); }
