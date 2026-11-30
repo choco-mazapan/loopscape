@@ -1,7 +1,7 @@
 -- The Settings panel's keyboard handling (settings.lua Key, called by Loopscape.exe's SettingsKeys.cs): scrolling, the
 -- open list's keys, and the outline Tab moves from button to button
 
-local TABS = { 'Wallpaper', 'Rotation', 'Widgets', 'Look', 'Profiles' }
+local TABS = { 'Wallpaper', 'Colors', 'Rotation', 'Widgets', 'Look', 'Profiles' }
 
 local function panel(t)
   local skin = t.load('Settings')

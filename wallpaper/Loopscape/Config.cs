@@ -18,6 +18,7 @@ static partial class Loopscape
     // Dir: our data (Loopscape.ini, styles\, loop.mp4, log, static.jpg) - always %USERPROFILE%\Loopscape.
     static readonly string ExeDir = AppDomain.CurrentDomain.BaseDirectory;
     static readonly string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Loopscape");
+    internal static string DataDir { get { return Dir; } }   // for ColorVariants
     // The settings in effect. The tray, download and widget threads read them too, so LoadConfig builds a new
     // dictionary and swaps it in whole instead of changing this one; never write to it.
     static volatile Dictionary<string, string> Cfg = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -52,7 +53,7 @@ static partial class Loopscape
     static readonly string[][] PanelKeys = {
         new[] { "WallExclude", "exclude" }, new[] { "WallRotateMinutes", "rotateMinutes" }, new[] { "WallNight", "nightMode" },
         new[] { "WallWeather", "weatherMode" }, new[] { "WallOnBattery", "onBattery" }, new[] { "WallPauseCovered", "pauseWhenCovered" },
-        new[] { "WallAlwaysAnimate", "alwaysAnimate" } };
+        new[] { "WallAlwaysAnimate", "alwaysAnimate" }, new[] { "WallColors", "colors" } };
 
     static void ReadIni(string path, Dictionary<string, string> into)
     {
@@ -89,6 +90,32 @@ static partial class Loopscape
             cfg["batteryStills"] = Directory.Exists(pics) ? pics : Path.Combine(Dir, "styles");
         }
         Cfg = cfg;
+        ColorVariants.Selected = Get(cfg, "colors", "");
+    }
+
+    // The colour option picked for a video (ColorVariants), or null: only the styles in our styles folder have them
+    static string ColorOption(string video)
+    {
+        if (string.IsNullOrEmpty(video)) return null;
+        try
+        {
+            string dir = Path.GetDirectoryName(Path.GetFullPath(video));
+            if (!string.Equals(dir, Path.GetFullPath(Path.Combine(Dir, "styles")), StringComparison.OrdinalIgnoreCase)) return null;
+        }
+        catch { return null; }
+        string id;
+        return ColorVariants.Parse(Get("colors", "")).TryGetValue(StyleName(video), out id) ? id : null;
+    }
+
+    // The colour table mpv should use for a video: a full path, or "" for the video's own colours (also while the
+    // table is still being made; the player picks it up once it is there)
+    static string LutFor(string video)
+    {
+        string id = ColorOption(video);
+        if (id == null) return "";
+        string cube = ColorVariants.ReadyCube(StyleName(video), id);
+        if (cube == null) { ColorVariants.PrepareSoon(); return ""; }
+        return cube;
     }
 
     // Every style Loopscape knows (bundled, or downloadable via styles.json), split into day and night

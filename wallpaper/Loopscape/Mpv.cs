@@ -98,9 +98,22 @@ static partial class Loopscape
     static string Num(double d) { return d.ToString("0.###", CultureInfo.InvariantCulture); }
 
     // Video filter that blends the static wallpaper over the video. opacity 1 = only the wallpaper, 0 = only the video.
-    static string BlendFilter(int[] size, double opacity)
+    // videoLut: colour table of the video (ColorVariants), applied in the blend; "" = its own colours.
+    static string BlendFilter(int[] size, double opacity, string videoLut)
     {
-        return BlendGraph("movie=static.jpg", ",scale=out_color_matrix=bt709:out_range=tv", size, opacity);
+        return BlendGraph("movie=static.jpg", ",scale=out_color_matrix=bt709:out_range=tv", size, opacity, "", videoLut);
+    }
+
+    // Colour options (ColorVariants) and the blend: mpv applies a colour table to everything it draws, so while a blend
+    // filter runs it would recolour both layers alike. So during a fade mpv's table is off and the blend recolours each
+    // layer itself on the CPU (ffmpeg's lut3d, with the same table: the two match to about 1/255). The fade's end hands
+    // over to mpv's table (HandOff). An empty string = no table.
+    static string LutChain(string cube)
+    {
+        if (string.IsNullOrEmpty(cube)) return "";
+        string rel = RelativeToDir(cube);
+        if (rel == null) { Log("colors: table outside our folder, can't blend with it: " + cube); return ""; }
+        return ",format=gbrp,lut3d=file=" + rel;
     }
 
     // The blend filters of the fade-in and the crossfade: [s] (an image or the previous video, decoded by the filter
@@ -115,13 +128,13 @@ static partial class Loopscape
     // inside the lavfi graph only accepts GPU frames, and mpv dropped the whole blend on CPU-decoded videos.
     // The two filters are added and removed together (BlendLabels).
     const string BlendLabels = "@xf,@xfdl";
-    static string BlendGraph(string source, string sourceExtra, int[] size, double opacity)
+    static string BlendGraph(string source, string sourceExtra, int[] size, double opacity, string sourceLut, string videoLut)
     {
         string wh = size[0] + ":" + size[1];
         string fill = "scale=" + wh + ":force_original_aspect_ratio=increase,crop=" + wh;
         return "@xfdl:format=fmt=yuv420p," +
-               "@xf:lavfi=[" + source + "," + fill + sourceExtra + ",format=yuv420p[s];" +
-               "[in]" + fill + ",format=yuv420p[v];" +
+               "@xf:lavfi=[" + source + "," + fill + sourceExtra + LutChain(sourceLut) + ",format=yuv420p[s];" +
+               "[in]" + fill + LutChain(videoLut) + ",format=yuv420p[v];" +
                "[s][v]blend=all_mode=normal:all_opacity=" + Num(opacity) + ":shortest=0:repeatlast=1[out]]";
     }
 
@@ -257,10 +270,16 @@ static partial class Loopscape
         // loadfile options for a video (mpv drops them again when the next file loads)
         string FileOptions(string video) { return SharpScaling(video) ? "scale=nearest" : ""; }
 
+        // The colour table mpv applies now (its image-lut, "" = none), and the one to hand over to when the fade-in ends
+        string lutHere = "", lutAfterFade = "";
+
         public void Start(string video, bool startOnWallpaper)
         {
             Stop();
             Playing = video;
+            string lut = LutFor(video);
+            lutHere = startOnWallpaper ? "" : lut;
+            lutAfterFade = startOnWallpaper ? lut : "";
             string args = "--wid=" + Surface.Host.ToInt64() +
                           " --loop-file=inf --no-audio --no-osc --no-input-default-bindings --input-cursor=no" +
                           " --hwdec=auto-safe --panscan=1.0 --really-quiet --idle=no" +
@@ -270,8 +289,13 @@ static partial class Loopscape
                           // third more GPU time on an AMD laptop iGPU and looks the same on these styles. The
                           // brightness detail keeps mpv's normal scaler for screens larger than the video.
                           " --cscale=bilinear" +
+                          // Colour options (ColorVariants): the .cube tables map the video's RGB colours to new ones
+                          // ("normalized"); mpv applies them on the GPU. Screenshots (Cover) are uncompressed PNGs: quick
+                          // to write and read back.
+                          " --image-lut-type=normalized --screenshot-png-compression=0" +
                           " --input-ipc-server=\\\\.\\pipe\\" + pipeName;
-            if (startOnWallpaper) args += " \"--vf=" + BlendFilter(BlendSize(video), 1) + "\"";
+            if (lutHere != "") args += " \"--image-lut=" + lutHere + "\"";
+            if (startOnWallpaper) args += " \"--vf=" + BlendFilter(BlendSize(video), 1, lutAfterFade) + "\"";
             args += " " + Get("mpvArgs", "");
             args += SharpScaling(video) ? " --{ --scale=nearest \"" + video + "\" --}" : " \"" + video + "\"";
             var psi = new ProcessStartInfo(FindMpv(), args);
@@ -305,6 +329,7 @@ static partial class Loopscape
             bool crossfaded = false;
             if (IsMain) IncomingStill = null;
             string rel = fade ? RelativeToDir(Playing) : null;
+            string lutOld = lutHere, lutNew = LutFor(next);
             if (rel != null)
             {
                 int ms = manual ? Math.Max(200, GetInt("manualFadeMs", 1000)) : Math.Max(500, GetInt("switchFadeMs", 5000));
@@ -320,12 +345,24 @@ static partial class Loopscape
                         pos = GetNum("time-pos");
                         if (double.IsNaN(pos)) pos = 0;
                     }
+                    // The old video has mpv's colour table on: the blend recolours it itself (LutChain), so mpv's is
+                    // turned off, behind a picture of the screen so the old video never shows its own colours
+                    bool covered = false;
+                    if (lutOld != "")
+                    {
+                        SetPausedNow(true);
+                        covered = Cover();
+                        pos = GetNum("time-pos");
+                        if (double.IsNaN(pos)) pos = 0;
+                        SetLut("");
+                        SetPausedNow(false);
+                    }
                     double seek = Math.Max(0, pos + 0.25); // ~time mpv takes to open the next file
                     // The old video is decoded on the CPU for the blend. One decoder thread keeps up easily with a
                     // 1080p24 style. FFmpeg's default thread pool keeps a set of frames per thread and spends extra
                     // time syncing them: measured during a 5 s fade, one thread used ~90 MB less memory at peak and
                     // ~20% less CPU.
-                    string graph = BlendGraph("movie=" + rel + ":seek_point=" + Num(seek) + ":dec_threads=1,setpts=PTS-STARTPTS", "", BlendSize(next), 1);
+                    string graph = BlendGraph("movie=" + rel + ":seek_point=" + Num(seek) + ":dec_threads=1,setpts=PTS-STARTPTS", "", BlendSize(next), 1, lutOld, lutNew);
                     string opt = "vf=%" + Encoding.UTF8.GetByteCount(graph) + "%" + graph;
                     if (FileOptions(next) != "") opt = FileOptions(next) + "," + opt;
                     if (Ok(Cmd("{\"command\":[\"loadfile\"," + Q(next) + ",\"replace\",-1," + Q(opt) + "]}")))
@@ -334,36 +371,68 @@ static partial class Loopscape
                         {
                             // widgets moving for this style get their colours from its first frame (the new video
                             // starts there), since the screen shows a blend of both until the fade ends
-                            string still = Path.ChangeExtension(next, ".png");
+                            string still = IncomingFirstFrame(next);
                             IncomingStill = File.Exists(still) ? still : null;
                             holdPublish = true;
                         }
                         try { Playing = next; } finally { if (IsMain) holdPublish = false; }
                         Thread.Sleep(300);          // let the old file's frame counter reset
                         WaitForFrames(2, 5000);
+                        if (covered) { Thread.Sleep(50); Uncover(); }
                         // the blend is on screen and the ramp starts now: tell the widgets, so they move with it
                         if (IsMain) PublishStyle(next, ms);
                         WidgetThemes.Kick(800);     // sample right away for the widgets' destinations (moveto.txt)
                         crossfaded = Ramp(1, 0, ms);
                         Thread.Sleep(150);
-                        RemoveFilter();
+                        if (lutNew != "") HandOff(lutNew); else RemoveFilter();
                         if (IsMain) IncomingStill = null;
+                    }
+                    else if (lutOld != "")
+                    {
+                        // the old video plays on: give it its colours back
+                        SetLut(lutOld);
+                        if (covered) Uncover();
                     }
                 }
             }
             if (!crossfaded && !string.Equals(Playing, next, StringComparison.OrdinalIgnoreCase))
             {
+                // A cut. If the colour table changes, the old frame (still on screen while the next file opens) would
+                // show in the new table's colours: cover it until the new video is there.
+                bool covered = false;
+                if (lutNew != lutHere)
+                {
+                    covered = Cover();
+                    SetLut(lutNew);
+                }
                 // tell the widgets only once the new frame is on screen, so they move together with the wallpaper
                 LoadAndWaitForFrame(next, 2000);
+                if (covered) { Thread.Sleep(50); Uncover(); }
                 Playing = next;
             }
             Log("switched to " + next + (crossfaded ? " (live crossfade)" : ""));
             WidgetThemes.Kick();   // re-sample the widget backgrounds now instead of on the next 1-3 s poll
         }
 
+        // First frame of a style for the widgets' colours during a crossfade: in its colour option's colours if it has one
+        static string IncomingFirstFrame(string video)
+        {
+            string id = ColorOption(video);
+            string still = id != null ? ColorVariants.ReadyStill(StyleName(video), id) : null;
+            return still ?? Path.ChangeExtension(video, ".png");
+        }
+
         // loadfile, then wait (on the same pipe) for mpv's playback-restart event: the first frame of the new file is shown,
         // paused or not
         void LoadAndWaitForFrame(string file, int timeoutMs)
+        {
+            string opt = FileOptions(file);
+            CmdAndWaitForFrame("{\"command\":[\"loadfile\"," + Q(file) + ",\"replace\"" + (opt != "" ? ",-1," + Q(opt) : "") + "]}", timeoutMs);
+        }
+
+        // Sends a command, then waits (on the same pipe) for mpv's playback-restart event: a new frame is shown. Also
+        // after a filter change, for which mpv decodes the current frame again (~170 ms when paused).
+        void CmdAndWaitForFrame(string json, int timeoutMs)
         {
             try
             {
@@ -372,8 +441,7 @@ static partial class Loopscape
                     pipe.Connect(500);
                     var w = new StreamWriter(pipe); w.AutoFlush = true;
                     var r = new StreamReader(pipe);
-                    string opt = FileOptions(file);
-                    w.Write("{\"command\":[\"loadfile\"," + Q(file) + ",\"replace\"" + (opt != "" ? ",-1," + Q(opt) : "") + "]}\n");
+                    w.Write(json + "\n");
                     var sw = Stopwatch.StartNew();
                     var read = r.ReadLineAsync();
                     while (sw.ElapsedMilliseconds < timeoutMs)
@@ -385,7 +453,91 @@ static partial class Loopscape
                     }
                 }
             }
-            catch (Exception e) { Log("load: " + e.Message); }
+            catch (Exception e) { Log("mpv: " + e.Message); }
+        }
+
+        // ---- colour options (ColorVariants) ----
+        bool SetLut(string lut)
+        {
+            if (!Ok(Cmd("{\"command\":[\"set_property\",\"image-lut\"," + Q(lut) + "]}"))) { Log("colors: mpv refused " + lut); return false; }
+            lutHere = lut;
+            return true;
+        }
+
+        // Other colours picked while this style plays: switch mpv's table right away (no fade; the change is wanted)
+        public void SyncColors()
+        {
+            if (!Running || lutAfterFade != "") return;
+            if (coverFile != null) Uncover();   // an earlier Uncover got no answer
+            string want = LutFor(Playing);
+            if (want != lutHere && SetLut(want))
+                Log("colors: " + StyleName(Playing) + " now " + (want == "" ? "in its own colours" : Path.GetFileNameWithoutExtension(want)));
+        }
+
+        bool PausedNow() { string r = Cmd("{\"command\":[\"get_property\",\"pause\"]}"); return r != null && r.Contains("\"data\":true"); }
+        void SetPausedNow(bool paused) { Cmd("{\"command\":[\"set_property\",\"pause\"," + (paused ? "true" : "false") + "]}"); }
+
+        // Puts a picture of what the window shows now over it: an OSD overlay, which mpv draws after the video and its
+        // colour table, so changes underneath don't show until Uncover. Takes a fraction of a second (more on large
+        // screens). False if that failed: the change then shows for a moment, nothing worse.
+        const int CoverId = 63;
+        string coverFile;
+        bool Cover()
+        {
+            string png = Path.Combine(State, "cover-" + pipeName + ".png"), raw = Path.ChangeExtension(png, ".bgra");
+            try
+            {
+                Directory.CreateDirectory(State);
+                try { File.Delete(png); } catch { }
+                if (!Ok(Cmd("{\"command\":[\"screenshot-to-file\"," + Q(png) + ",\"window\"]}")) || !File.Exists(png)) { Log("cover: no screenshot"); return false; }
+                int w, h, stride;
+                byte[] px;
+                using (var fs = new FileStream(png, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                using (var img = new System.Drawing.Bitmap(fs))
+                {
+                    w = img.Width; h = img.Height;
+                    var d = img.LockBits(new System.Drawing.Rectangle(0, 0, w, h), System.Drawing.Imaging.ImageLockMode.ReadOnly,
+                                         System.Drawing.Imaging.PixelFormat.Format32bppPArgb);   // mpv's "bgra" is premultiplied
+                    stride = d.Stride;
+                    px = new byte[stride * h];
+                    Marshal.Copy(d.Scan0, px, 0, px.Length);
+                    img.UnlockBits(d);
+                }
+                try { File.Delete(png); } catch { }
+                File.WriteAllBytes(raw, px);
+                if (!Ok(Cmd("{\"command\":[\"overlay-add\"," + CoverId + ",0,0," + Q(raw) + ",0,\"bgra\"," + w + "," + h + "," + stride + "]}")))
+                { Log("cover: overlay refused"); try { File.Delete(raw); } catch { } return false; }
+                coverFile = raw;
+                return true;
+            }
+            catch (Exception e) { Log("cover: " + e.Message); return false; }
+        }
+
+        // If mpv didn't answer, coverFile stays set and SyncColors tries again: the picture must not stay over the video
+        void Uncover()
+        {
+            if (!Ok(Cmd("{\"command\":[\"overlay-remove\"," + CoverId + "]}")))
+            {
+                Thread.Sleep(100);
+                if (!Ok(Cmd("{\"command\":[\"overlay-remove\"," + CoverId + "]}"))) { Log("cover: overlay not removed yet"); return; }
+            }
+            if (coverFile != null) { try { File.Delete(coverFile); } catch { } coverFile = null; }
+        }
+
+        // End of a fade into a recoloured video: the blend shows it recoloured on the CPU, and mpv's table takes over.
+        // mpv applies a new table at once, also to the frame already on screen, while the unfiltered frame takes a
+        // moment: done in one go, two or three frames would show the colours applied twice (measured). So pause, cover
+        // the window with a picture of itself, swap underneath, wait until mpv has drawn the paused frame again
+        // (both ways of colouring match to ~1/255), uncover and play on. The video stands still for about half a second.
+        void HandOff(string lut)
+        {
+            bool wasPaused = PausedNow();
+            if (!wasPaused) SetPausedNow(true);
+            bool covered = Cover();
+            // mpv refused the table: keep the blend, which recolours on the CPU (RemoveStrayFilter tries again later)
+            if (SetLut(lut)) CmdAndWaitForFrame("{\"command\":[\"vf\",\"remove\"," + Q(BlendLabels) + "]}", 1500);
+            if (covered) { Thread.Sleep(50); Uncover(); }
+            if (!wasPaused) SetPausedNow(false);
         }
 
         double GetNum(string prop)
@@ -405,7 +557,13 @@ static partial class Loopscape
         public void RemoveStrayFilter()
         {
             string r = Cmd("{\"command\":[\"get_property\",\"vf\"]}");
-            if (r != null && r.Contains("\"label\":\"xf")) { Log("removing leftover blend filter"); RemoveFilter(); }
+            if (r != null && r.Contains("\"label\":\"xf"))
+            {
+                Log("removing leftover blend filter");
+                // it may be recolouring the video (LutChain): hand that over to mpv's table
+                string lut = LutFor(Playing);
+                if (lut != "") HandOff(lut); else RemoveFilter();
+            }
         }
 
         // Sends one JSON IPC command to mpv and returns its reply line (or null).
@@ -482,7 +640,8 @@ static partial class Loopscape
             lastPaused = null; SetPaused(false);
             Ramp(1, 0, ms);
             Thread.Sleep(150);
-            RemoveFilter();
+            if (lutAfterFade != "") HandOff(lutAfterFade); else RemoveFilter();
+            lutAfterFade = "";
         }
     }
 }

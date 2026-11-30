@@ -90,8 +90,11 @@ static partial class Loopscape
             quitWatch.IsBackground = true;
             quitWatch.Start();
             StyleDownloads.Changed += delegate { Wake.Set(); };   // switch to a finished style, show progress
+            // a downloaded style may need colour previews (cheap when nothing is missing)
+            StyleDownloads.Changed += delegate { ColorVariants.PrepareSoon(); };
 
             LoadConfig();
+            ColorVariants.PrepareSoon();      // colour tables and previews for the Colors tab (only what is missing)
             StyleDownloads.CleanUp();
             StyleDownloads.QueueFromFile();   // styles picked in the installer
             StyleDownloads.CheckFormats();    // styles on disk in another format than the wanted one
@@ -134,6 +137,7 @@ static partial class Loopscape
                         alwaysAnimate = GetBool("alwaysAnimate", false);
                         fadeMs = Math.Max(0, GetInt("fadeMs", 1500));
                         Log("settings reloaded");
+                        ColorVariants.PrepareSoon();   // stills for newly picked colours
                         StyleDownloads.CheckFormats();
                     }
                     // Skip to the next style (hotkey, or State\wallnext.txt touched by a widget / the panel)
@@ -211,8 +215,11 @@ static partial class Loopscape
                                     p.SwitchTo(want, fadeMs > 0 && !covered && !(manual && frozen), manual);
                                     switched = true;
                                 }
-                                else if (tick % Math.Max(1, 30000 / interval) == 0)
-                                    p.RemoveStrayFilter();
+                                else
+                                {
+                                    if (tick % Math.Max(1, 30000 / interval) == 0) p.RemoveStrayFilter();
+                                    p.SyncColors();   // other colours picked in the Settings panel: show them right away
+                                }
                             }
                             if (switched) manualUntil = DateTime.MinValue;
                         }
