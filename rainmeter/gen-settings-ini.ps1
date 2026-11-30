@@ -87,7 +87,9 @@ foreach ($i in 1..21) { A "TileBase$i=255,255,255,28"; A "TileFont$i=255,255,255
 foreach ($i in 1..7)  { A "WTileBase$i=255,255,255,28"; A "WTileFont$i=255,255,255,150"; A "WPicAlpha$i=255" }
 A '; Colors tab: the style tiles, the colour tiles and each colour tile''s three swatches'
 foreach ($i in 1..3)  { A "CSTileBase$i=255,255,255,28"; A "CSTileFont$i=255,255,255,150" }
-foreach ($i in 1..6)  { A "CTileBase$i=255,255,255,28"; A "CSw${i}a=0,0,0,0"; A "CSw${i}b=0,0,0,0"; A "CSw${i}c=0,0,0,0" }
+foreach ($i in 1..7)  { A "CTileBase$i=255,255,255,28"; A "CSw${i}a=0,0,0,0"; A "CSw${i}b=0,0,0,0"; A "CSw${i}c=0,0,0,0" }
+A '; Colors tab: the custom colours'' chips, and their outline (lighter under the mouse)'
+foreach ($i in 1..6)  { A "CChip$i=0,0,0,0"; A "CChipLine$i=255,255,255,70" }
 A '; Dropdown list (settings with more than two options)'
 A 'DDWidth=210'
 A 'DDItemH=28'
@@ -406,8 +408,8 @@ A 'Text=COLOURS'; A "Y=($CY+66)"; A 'FontWeight=600'; A ''
 A '[MeterColorOptHint]'; A 'Meter=String'; A 'MeterStyle=StyleText | StyleHint'; A 'Group=TabColors'; A 'Hidden=1'
 A 'Text=Hover to preview, click to use'; A 'X=(#PanelWidth#-#Pad#)'; A 'W=260'; A 'StringAlign=Right'; A "Y=($CY+66)"; A ''
 # a colour tile: a rounded box with three overlapping swatches, and its name. The box has the mouse actions (settings.lua
-# lights it); the name has none, so clicks on it reach the box.
-for ($i = 1; $i -le 6; $i++) {
+# lights it); the name has none, so clicks on it reach the box. Tiles 1-6 are the presets, 7 is Custom.
+for ($i = 1; $i -le 7; $i++) {
   $c = ($i - 1) % 3; $rw = [math]::Floor(($i - 1) / 3)
   $x = "(#Left#+$c*(#TileW#+#TileGap#))"; $y = "($CY+88+$rw*44)"
   A "[MeterCTile$i]"; A 'Meter=Shape'; A 'Group=TabColors'; A 'Hidden=1'; A "X=$x"; A "Y=$y"; A 'DynamicVariables=1'
@@ -424,6 +426,24 @@ for ($i = 1; $i -le 6; $i++) {
   A 'Text='; A "X=($x+43)"; A "Y=($y+18)"; A 'W=(#TileW#-46)'; A 'StringAlign=LeftCenter'; A 'FontSize=10'; A 'ClipString=1'
   A ''
 }
+# while Custom is chosen: a chip per custom colour beside its tile (halftone has six: 6 x 40 + 5 x 7 fits the two
+# columns), each with its name under it. A click opens the text box over the chip (settings.lua EditField).
+$KY = "($CY+88+88)"
+for ($i = 1; $i -le 6; $i++) {
+  $x = "(#Left#+#TileW#+#TileGap#+$($i-1)*47)"
+  A "[MeterCChip$i]"; A 'Meter=Shape'; A 'Group=TabColors'; A 'Hidden=1'; A "X=$x"; A "Y=$KY"; A 'DynamicVariables=1'
+  A "Shape=Rectangle 0.5,0.5,39,21,5 | Fill Color [#CChip$i] | StrokeWidth 1 | Stroke Color [#CChipLine$i]"
+  A "MouseOverAction=[!SetVariable CChipLine$i 255,255,255,220][!UpdateMeter MeterCChip$i][!Redraw]"
+  A "MouseLeaveAction=[!SetVariable CChipLine$i 255,255,255,70][!UpdateMeter MeterCChip$i][!Redraw]"
+  A "LeftMouseUpAction=[!CommandMeasure MeasureSettings `"EditField('chip$i')`"]"
+  A ''
+  A "[MeterCChipName$i]"; A 'Meter=String'; A 'MeterStyle=StyleText | StyleHint'; A 'Group=TabColors'; A 'Hidden=1'
+  A 'Text='; A "X=($x+20)"; A "Y=($KY+24)"; A 'W=46'; A 'StringAlign=Center'; A 'FontSize=9'
+  A ''
+}
+A '; under the Custom row: what the chips are, or what Custom is'
+A '[MeterColorCustomNote]'; A 'Meter=String'; A 'MeterStyle=StyleText | StyleHint'; A 'Group=TabColors'; A 'Hidden=1'
+A 'Text='; A "Y=($KY+46)"; A "W=$CW"; A 'ClipString=2'; A ''
 # an (i) after the COLOURS heading; its tooltip says how the recolouring works. One meter with fixed text: Rainmeter
 # leaves tooltip windows behind when ToolTipText changes at runtime or when two tooltip meters overlap. The circle is
 # filled at alpha 1 so the mouse is over it (not through it) anywhere inside.

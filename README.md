@@ -57,6 +57,12 @@ Dark styles rotate in at night.
 
 Bouncing logo is also a night style.
 
+### Colors
+
+Halftone, Riso waves and Halftone moon come in other colours too. Pick one in **Settings → Colors**: hover a colour tile to preview it, click it to use it. The video is recoloured while it plays, so there's nothing extra to download.
+
+To use your own colours, click **Custom**, then click one of the colour chips beside it and type a colour: a code such as `#FF8800`, or a name such as *teal*. Loopscape remembers your custom colours when you switch to another option.
+
 ## Widgets
 
 All widgets live in `Documents\Rainmeter\Skins\Loopscape`. Clock, Network and Now Showing start visible; the others start hidden. Show or hide any of them from the tiles in **Settings → Widgets**.

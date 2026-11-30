@@ -469,7 +469,12 @@ static partial class Loopscape
         {
             if (!Running || lutAfterFade != "") return;
             if (coverFile != null) Uncover();   // an earlier Uncover got no answer
+            // new colours whose table is still being made (custom colours take a second or two): keep the colours on
+            // screen until it is there, rather than showing the video's own colours in between. Asked before LutFor:
+            // a table finished in between then shows at once instead of being missed.
+            bool pending = LutPending(Playing);
             string want = LutFor(Playing);
+            if (want == "" && lutHere != "" && pending) return;
             if (want != lutHere && SetLut(want))
                 Log("colors: " + StyleName(Playing) + " now " + (want == "" ? "in its own colours" : Path.GetFileNameWithoutExtension(want)));
         }
