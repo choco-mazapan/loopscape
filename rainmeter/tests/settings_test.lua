@@ -246,4 +246,59 @@ return {
     run(skin, "Key('ctrl+tab')")
     t.check(var(skin, 'Tab') == tab, 'Ctrl+Tab should not switch tabs while typing')
   end },
+
+  { 'Colors tab: Custom keeps colours of your own, typed into its chips, and broken ones fall back', function(t)
+    local skin = panel(t)
+    local function shown(name) return not skin.meters[name:lower()]:hidden() end
+    local function chosen(style) return (var(skin, 'WallColors') or ''):match(style .. ':([%w%-]+)') end
+    -- the list Loopscape writes (ColorVariants.cs WriteList), cut down to a few options
+    local dir = skin.sandbox .. '/Home/Loopscape/colors'
+    os.execute("mkdir -p '" .. dir .. "'")
+    local f = assert(io.open(dir .. '/colors.txt', 'w'))
+    f:write('; Colour options\n',
+      'halftone|original|Original|#051A4D,#0F52A6,#EDF2E0|#030408,#03050F,#051A4D,#0F52A6,#73B3E0,#EDF2E0\n',
+      'halftone|ember|Ember|#4A0D06,#B8360F,#FBE7C6|#050302,#0A0503,#4A0D06,#B8360F,#F29A3A,#FBE7C6\n',
+      'riso|original|Original|#F5F0E3,#F5428C,#0C82A3|#F5F0E3,#F5428C,#0C82A3\n',
+      'moon|original|Original|#030408,#4D5C8F,#F2F0DB|#030408,#4D5C8F,#F2F0DB\n')
+    f:close()
+    run(skin, "ShowTab('Colors')")
+    run(skin, 'PickColorStyle(1)')   -- halftone: a background and five dot colours
+    t.check(not shown('MeterCChip1'), 'the chips should be hidden until Custom is picked')
+    run(skin, 'PickColor(7)')
+    local id = chosen('halftone') or ''
+    t.check(id:match('^custom%-%x%x%x%x%x%x' .. string.rep('%-%x%x%x%x%x%x', 5) .. '$') ~= nil,
+      'Custom should store six hex codes for halftone, stored ' .. id)
+    for k = 1, 6 do t.check(shown('MeterCChip' .. k), 'chip ' .. k .. ' should show while Custom is chosen') end
+    t.check(var(skin, 'WallCustomColors'):find(id, 1, true) ~= nil, 'the custom colours should be kept in WallCustomColors')
+
+    -- type a colour into the second chip, as the text box would
+    for _, typed in ipairs({ { 'teal', '12a4a4' }, { '#F80', 'ff8800' }, { '10, 20, 30', '0a141e' } }) do
+      run(skin, "EditField('chip2')")
+      skin:setVariable('TextInput', typed[1])
+      run(skin, 'FieldEntered()'); run(skin, 'EndEdit()')
+      local second = (chosen('halftone') or ''):match('^custom%-%x+%-(%x+)')
+      t.check(second == typed[2], 'typing ' .. typed[1] .. ' should set the second colour to ' .. typed[2] .. ', not ' .. tostring(second))
+    end
+    local before = chosen('halftone')
+    run(skin, "EditField('chip2')")
+    skin:setVariable('TextInput', 'not a colour')
+    run(skin, 'FieldEntered()'); run(skin, 'EndEdit()')
+    t.check(chosen('halftone') == before, 'something that is not a colour should change nothing')
+
+    -- a preset, then Custom again: the custom colours come back
+    run(skin, 'PickColor(2)')
+    t.check(not shown('MeterCChip1'), 'the chips should hide for a preset')
+    run(skin, 'PickColor(7)')
+    t.check(chosen('halftone') == before, 'picking Custom again should bring back the last custom colours')
+
+    -- riso has three colours; a broken value shows the original colours' tile lit and no chips
+    run(skin, 'PickColorStyle(2)')
+    run(skin, 'PickColor(7)')
+    t.check((chosen('riso') or ''):match('^custom%-%x+%-%x+%-%x+$') ~= nil, 'riso custom should have three colours')
+    t.check(not shown('MeterCChip4'), 'riso should show only three chips')
+    skin:setVariable('WallColors', 'halftone:custom-040208-08040f-2a0f52-7a32b0-e08ad0-fbe8f0!,riso:custom-123456,moon:original')
+    run(skin, 'PickColorStyle(1)')
+    t.check(not shown('MeterCChip1'), 'broken custom colours should not show chips')
+    t.check(var(skin, 'CTileBase1') == var(skin, 'ColorSel'), 'broken custom colours should light Original')
+  end },
 }

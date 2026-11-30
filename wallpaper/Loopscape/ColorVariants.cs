@@ -20,6 +20,9 @@ using System.Threading;
 //   - The Settings panel's Colors tab shows previews made with the same tables (colors\<style>-<option>.png), and
 //     colors\colors.txt lists the options for it.
 // The choice is WallColors in the panel's Settings.inc (or colors= in Loopscape.ini): "halftone:ember,riso:mint".
+// Besides the presets, each style takes colours of the user's own: "custom-" and the style's colours as hex codes, in its
+// Model's order, joined by "-" (moon:custom-070402-6b3f1a-ffe3a8). The colours are in the option's name, so the files of
+// a new choice get new names and mpv loads them afresh; files of custom colours no longer chosen are deleted.
 static class ColorVariants
 {
     // How a style mixes its colours, and so how a pixel of it is taken apart and put together again in other colours
@@ -198,10 +201,29 @@ static class ColorVariants
         var s = Find(style);
         if (s == null || string.IsNullOrEmpty(id)) return null;
         foreach (var o in s.Options) if (string.Equals(o.Id, id, StringComparison.OrdinalIgnoreCase)) return o;
-        return null;
+        return Custom(s, id);
     }
 
-    // "halftone:ember, riso:mint" -> { halftone: ember, riso: mint }. Unknown styles and options are left out.
+    // "custom-rrggbb-rrggbb-..." with exactly as many colours as the style has: the user's own colours, else null
+    const string CustomPrefix = "custom-";
+    static Option Custom(Style s, string id)
+    {
+        if (!IsCustom(id)) return null;
+        string[] hex = id.Substring(CustomPrefix.Length).Split('-');
+        if (hex.Length != s.Original.Length) return null;
+        var colors = new double[hex.Length][];
+        for (int i = 0; i < hex.Length; i++)
+        {
+            if (hex[i].Length != 6) return null;
+            foreach (char c in hex[i]) if (!Uri.IsHexDigit(c)) return null;
+            colors[i] = Hex(hex[i]);
+        }
+        return new Option(id.ToLowerInvariant(), "Custom", colors);
+    }
+    static bool IsCustom(string id) { return id != null && id.StartsWith(CustomPrefix, StringComparison.OrdinalIgnoreCase); }
+
+    // "halftone:ember, riso:mint" -> { halftone: ember, riso: mint }. Unknown styles and options, and custom colours
+    // that don't read as the style's number of hex codes, are left out (the style then plays in its own colours).
     public static Dictionary<string, string> Parse(string setting)
     {
         var d = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -416,10 +438,17 @@ static class ColorVariants
             {
                 Directory.CreateDirectory(Folder);
                 made |= WriteList();
+                var selected = Parse(Selected);
                 foreach (var s in Styles)
                 {
                     string png = Path.Combine(Loopscape.DataDir, "styles", s.Name + ".png");
-                    foreach (var o in s.Options)
+                    // the presets, and the style's custom colours while they are chosen
+                    string pick;
+                    var custom = selected.TryGetValue(s.Name, out pick) && IsCustom(pick) ? FindOption(s.Name, pick) : null;
+                    DeleteOldCustom(s, custom);
+                    var options = new List<Option>(s.Options);
+                    if (custom != null) options.Add(custom);
+                    foreach (var o in options)
                     {
                         string cube = CubePath(s.Name, o.Id), stamp = Stamp(s, o);
                         float[] t = null;
@@ -458,6 +487,23 @@ static class ColorVariants
             }
             catch (Exception e) { Loopscape.LogLine("colors: " + e.Message); }
             return made;
+        }
+    }
+
+    // Deletes the files of a style's custom colours, except those of `keep` (the chosen ones, or null). Each new pick of
+    // custom colours has files of its own, so without this they would pile up. Files from the last few minutes stay:
+    // the player keeps the colours on screen until the new table is made, and a crossfade starting meanwhile reads
+    // that older table again (Mpv.cs). They go on a later round.
+    static void DeleteOldCustom(Style s, Option keep)
+    {
+        string mine = keep != null ? s.Name + "-" + keep.Id : null;
+        DateTime recent = DateTime.UtcNow.AddMinutes(-3);
+        foreach (string f in Directory.GetFiles(Folder, s.Name + "-" + CustomPrefix + "*"))
+        {
+            string name = Path.GetFileNameWithoutExtension(f);
+            if (mine != null && (string.Equals(name, mine, StringComparison.OrdinalIgnoreCase) ||
+                                 string.Equals(name, mine + "-full", StringComparison.OrdinalIgnoreCase))) continue;
+            try { if (File.GetLastWriteTimeUtc(f) < recent) File.Delete(f); } catch { }
         }
     }
 
@@ -502,20 +548,29 @@ static class ColorVariants
     }
 
     // colors\colors.txt, read by the Settings panel's Colors tab: one line per option,
-    //   <style>|<option>|<label>|<swatch colours>
-    // with "original" first for each style. Returns true if the file changed.
+    //   <style>|<option>|<label>|<swatch colours>|<all its colours, in its Model's order>
+    // with "original" first for each style. The panel starts custom colours from all the colours of an option.
+    // Returns true if the file changed.
     static bool WriteList()
     {
         var sb = new StringBuilder("; Colour options for the Settings panel's Colors tab, written by Loopscape (ColorVariants.cs)\r\n");
         foreach (var s in Styles)
         {
-            sb.Append(s.Name).Append("|original|Original|").Append(SwatchText(s, s.Original)).Append("\r\n");
-            foreach (var o in s.Options) sb.Append(s.Name).Append('|').Append(o.Id).Append('|').Append(o.Label).Append('|').Append(SwatchText(s, o.Colors)).Append("\r\n");
+            sb.Append(s.Name).Append("|original|Original|").Append(SwatchText(s, s.Original)).Append('|').Append(AllText(s.Original)).Append("\r\n");
+            foreach (var o in s.Options)
+                sb.Append(s.Name).Append('|').Append(o.Id).Append('|').Append(o.Label).Append('|').Append(SwatchText(s, o.Colors))
+                  .Append('|').Append(AllText(o.Colors)).Append("\r\n");
         }
         string path = Path.Combine(Folder, "colors.txt"), text = sb.ToString();
         try { if (File.Exists(path) && File.ReadAllText(path) == text) return false; } catch { }
         File.WriteAllText(path, text, new UTF8Encoding(false));
         return true;
+    }
+    static string AllText(double[][] colors)
+    {
+        var parts = new List<string>();
+        foreach (var c in colors) parts.Add(ToHex(c));
+        return string.Join(",", parts.ToArray());
     }
     static string SwatchText(Style s, double[][] colors)
     {
