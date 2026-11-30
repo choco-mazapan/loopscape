@@ -441,7 +441,7 @@ $widgets = @(@('Clock', 'Clock'), @('Network', 'WiFi'), @('Now Showing', 'NowSho
              @('Rain', 'Rain'), @('System', 'System'), @('Calendar', 'Calendar'))
 for ($i = 0; $i -lt $widgets.Count; $i++) {
   $n = $i + 1; $c = $i % 2; $rw = [math]::Floor($i / 2)
-  $x = "(#Left#+$c*(#WCardW#+#WCardGap#))"; $y = "(#Y0#+18+$rw*(#WCardH#+7))"
+  $x = "(#Left#+$c*(#WCardW#+#WCardGap#))"; $y = "(#Y0#+16+$rw*(#WCardH#+6))"
   A "; --- widget card $n : $($widgets[$i][0]) ---"
   A "[MeterWCard$n]"; A 'Meter=Image'; A 'Group=TabWidgets'; A 'Container=MeterScrollView'; A 'Hidden=1'
   A "X=$x"; A "Y=$y"; A 'W=#WCardW#'; A 'H=#WCardH#'; A "SolidColor=[#WTileBase$n]"; A 'DynamicVariables=1'; A ''
