@@ -1,4 +1,5 @@
--- Loopscape settings panel: six tabs (Wallpaper, Colors, Rotation, Widgets, Look, Profiles). Shows the current value of each
+-- Loopscape settings panel: seven tabs down a sidebar (Wallpaper, Colors, Rotation, Widgets, Config, Look, Profiles).
+-- Widgets shows a card per widget to switch it on or off; Config holds the widgets' settings. Shows the current value of each
 -- preference and changes it on click. Preferences live in @Resources\Settings.inc (included by both widgets); changing one
 -- rewrites that file and applies it to the running widgets.
 
@@ -129,7 +130,7 @@ local NAMES = { rotate = 'Rotate day/night',
   nightclouds = 'Night clouds', aurora = 'Aurora', nebula = 'Nebula', moon = 'Halftone moon', embers = 'Embers',
   deepsea = 'Deep sea', rain = 'Rainy window', bounce = 'Bouncing logo', loop = 'Gradient' }
 
-local TABS = { 'Wallpaper', 'Colors', 'Rotation', 'Widgets', 'Look', 'Profiles' }
+local TABS = { 'Wallpaper', 'Colors', 'Rotation', 'Widgets', 'Config', 'Look', 'Profiles' }
 local STYLES_DIR = (os.getenv('USERPROFILE') or '') .. '\\Loopscape\\styles\\'
 
 local function excluded()
@@ -185,6 +186,7 @@ local function showDimmed()
 end
 
 local showProfiles   -- defined with the profiles, below
+local showBacks      -- defined with "Playing now", below
 local drawFocus, clearFocus   -- defined with the keyboard, at the end
 local showColors, refreshColors   -- defined with the Colors tab, below
 
@@ -207,12 +209,15 @@ local function show()
     SKIN:Bang('!SetVariable', 'TileFont' .. i, ex[id] and '255,255,255,85' or '255,255,255,255')
     SKIN:Bang('!SetOption', 'MeterTile' .. i, 'InlineSetting', ex[id] and 'Strikethrough' or '')
   end
-  -- widget tiles: lit while the widget is on screen
+  -- widget cards: lit, with the picture at full strength, while the widget is on screen
   for i, w in ipairs(WIDGET_TILES) do
     local on = SKIN:GetVariable('Show' .. w[1], w[2]) ~= '0'
     SKIN:Bang('!SetVariable', 'WTileBase' .. i, SKIN:GetVariable(on and 'ColorSel' or 'ColorPill'))
     SKIN:Bang('!SetVariable', 'WTileFont' .. i, SKIN:GetVariable(on and 'ColorMain' or 'ColorSub'))
+    SKIN:Bang('!SetVariable', 'WPicAlpha' .. i, on and 255 or 90)
+    SKIN:Bang('!SetOption', 'MeterWState' .. i, 'Text', on and 'On' or 'Off')
   end
+  showBacks(true)
   SKIN:Bang('!UpdateMeter', '*')
   if drawFocus then drawFocus() end   -- a new value can change its button's width, or dim the focused row
   SKIN:Bang('!Redraw')
@@ -233,11 +238,170 @@ end
 
 local function setText(m, text) SKIN:Bang('!SetOption', m, 'Text', text) end
 -- The styles' first frames are styles\<style>.png. The Gradient (loop.mp4) has none, so the skin ships its own picture.
+local colorStill   -- set in the Colors section: the still of a style in its chosen colours, or nil
+local function stillOf(id)
+  if id == 'gradient' or id == 'loop' then return SKIN:GetVariable('@') .. 'gradient.png' end
+  local c = colorStill and colorStill(id)
+  if c then return c end
+  if id and id ~= '' then return STYLES_DIR .. id .. '.png' end
+  return ''
+end
 local function preview(id)
-  local png = ''
-  if id == 'gradient' or id == 'loop' then png = SKIN:GetVariable('@') .. 'gradient.png'
-  elseif id and id ~= '' then png = STYLES_DIR .. id .. '.png' end
-  SKIN:Bang('!SetOption', 'MeterPreview', 'ImageName', png)
+  SKIN:Bang('!SetOption', 'MeterPreview', 'ImageName', stillOf(id))
+end
+
+-- ---------- Widgets tab: each card shows its widget in the view it's in, on the part of the wallpaper it's on ----------
+-- The pictures: WidgetPreviews\<name>.png for the full view (View=0), <name>-<n>.png for view n. Screenshots of the
+-- widgets, trimmed, centred on a transparent canvas and saved shrunk to the card's picture box (190 x 98: Rainmeter then
+-- draws them without scaling, which measurably costs less CPU). Per picture: where the widget window's top-left is on
+-- the canvas, and the canvas's size, in screen pixels (before shrinking). rainmeter\make-widget-previews.ps1 makes the
+-- pictures, filled with sample data (12:00 on 31 December 2026, ...), and prints these lines.
+local PIC_GEOMETRY = {
+  Clock = { -21, 21, 431, 222 }, ['Clock-1'] = { 7, 7, 380, 196 }, ['Clock-2'] = { -58, 7, 380, 196 },
+  ['Clock-3'] = { -58, -34, 380, 196 },
+  WiFi = { -61, 11, 532, 274 }, ['WiFi-1'] = { -77, -57, 380, 196 }, ['WiFi-2'] = { -32, -71, 380, 196 },
+  NowShowing = { -97, -51, 380, 196 }, ['NowShowing-1'] = { -62, -56, 380, 196 },
+  SunMoon = { -20, -14, 380, 196 }, ['SunMoon-1'] = { -42, -56, 380, 196 },
+  Rain = { -64, -24, 380, 196 }, ['Rain-1'] = { -83, -56, 380, 196 },
+  System = { -39, -42, 380, 196 }, ['System-1'] = { -36, -73, 380, 196 },
+  Calendar = { -67, 2, 380, 196 }, ['Calendar-1'] = { -74, -58, 380, 196 },
+}
+
+-- What the running widgets last told us (snap.lua TellPanel): { x, y, view } by widget name
+local live = {}
+local liveChanged = false
+function WidgetAt(name, x, y, view)
+  local o = live[name]
+  x, y, view = tonumber(x) or 0, tonumber(y) or 0, tonumber(view) or 0
+  if o and o[1] == x and o[2] == y and o[3] == view then return end
+  live[name] = { x, y, view }
+  liveChanged = true
+end
+
+-- Ask the widgets that are running (Rainmeter.ini Active, read by widgetPositions; a bang to one that isn't only adds a
+-- warning to Rainmeter's log) where they are and which view they show. They answer through WidgetAt.
+local active = {}
+local askTick = 0
+local function askWidgets()
+  for _, w in ipairs(WIDGET_TILES) do
+    if active[w[1]:lower()] and SKIN:GetVariable('Show' .. w[1], w[2]) ~= '0' then
+      SKIN:Bang('!CommandMeasure', 'MeasureSnap', 'TellPanel()', 'Loopscape\\' .. w[1])
+    end
+  end
+end
+
+-- A widget's saved view (View= in its own .ini), for a widget that is off
+local function savedView(name)
+  local f = io.open(SKIN:GetVariable('SKINSPATH', '') .. 'Loopscape\\' .. name .. '\\' .. name .. '.ini', 'r')
+  if not f then return 0 end
+  local v = 0
+  for line in f:lines() do
+    local n = line:match('^%s*View%s*=%s*(%d+)')
+    if n then v = tonumber(n); break end
+  end
+  f:close()
+  return v
+end
+local saved = {}
+
+-- A PNG's width and height, from its header (nil if it isn't a readable PNG)
+local function pngSize(path)
+  local f = path ~= '' and io.open(path, 'rb')
+  if not f then return nil end
+  local h = f:read(24) or ''
+  f:close()
+  if #h < 24 or h:sub(2, 4) ~= 'PNG' then return nil end
+  local function u32(i) local a, b, c, d = h:byte(i, i + 3); return ((a * 256 + b) * 256 + c) * 256 + d end
+  return u32(17), u32(21)
+end
+
+-- Each widget's saved position (Rainmeter.ini WindowX / WindowY of [Loopscape\<name>]), for a widget that is off: one
+-- that is on says where it really is (the widgets move each other when they stack, which Rainmeter doesn't save). Also
+-- notes which widgets are running (Active) in `active`. Rainmeter writes the file in UTF-16: dropping the zero bytes
+-- leaves the section names and keys readable. A percentage is of the screen; other suffixes (R, B: from the right or
+-- bottom of something) aren't worked out, so those widgets get a nearby slice.
+local function widgetPositions(sw, sh)
+  local pos, sec = {}, nil
+  local f = io.open(SKIN:GetVariable('SETTINGSPATH', '') .. 'Rainmeter.ini', 'rb')
+  if not f then return pos end
+  local text = (f:read('*a') or ''):gsub('%z', ''):gsub('^\255\254', '')
+  f:close()
+  active = {}
+  for line in text:gmatch('[^\r\n]+') do
+    local s = line:match('^%[(.-)%]%s*$')
+    if s then sec = s:lower()
+    elseif sec then
+      local a = line:match('^Active%s*=%s*(%d+)')
+      local short = sec:match('^loopscape\\(.+)$')
+      if a and short then active[short] = a ~= '0' end
+      local k, n, pct = line:match('^Window([XY])%s*=%s*(%-?[%d%.]+)(%%?)')
+      if k then
+        n = tonumber(n) or 0
+        if pct ~= '' then n = n * (k == 'X' and sw or sh) / 100 end
+        pos[sec] = pos[sec] or {}
+        pos[sec][k] = n
+      end
+    end
+  end
+  return pos
+end
+
+local lastBacks = nil
+-- Show each card's widget in its current view (MeterWPic), on its slice of the current style's still (MeterWBack):
+-- what the wallpaper looks like around the widget. A widget that is on says where it is (askWidgets); one that is off
+-- is placed where Rainmeter.ini last saved it. With nothing playing (or no still) the cards stay black. `force`: ask
+-- the widgets and read the files again, and redraw even if nothing seems to have changed (show and ShowTab redraw
+-- everything themselves afterwards).
+local pos = {}
+showBacks = function(force)
+  local sw = tonumber(SKIN:GetVariable('SCREENAREAWIDTH', '1920')) or 1920
+  local sh = tonumber(SKIN:GetVariable('SCREENAREAHEIGHT', '1080')) or 1080
+  if force then
+    pos = widgetPositions(sw, sh)
+    saved = {}
+    for _, w in ipairs(WIDGET_TILES) do saved[w[1]] = savedView(w[1]) end
+    askWidgets()   -- Rainmeter usually runs the answers right away; if not, the next Update picks them up
+  end
+  -- by picture, not style name: a new colour for the playing style changes the picture too
+  local png = stillOf(readStatus().style or '')
+  if png == lastBacks and not liveChanged and not force then return end
+  lastBacks, liveChanged = png, false
+  local iw, ih = pngSize(png)
+  local dir = SKIN:GetVariable('@', '') .. 'WidgetPreviews\\'
+  for i, w in ipairs(WIDGET_TILES) do
+    local l = live[w[1]]
+    local view = l and l[3] or saved[w[1]] or 0
+    local pic = view > 0 and (w[1] .. '-' .. view) or w[1]
+    if not PIC_GEOMETRY[pic] then pic = w[1] end   -- a view with no picture: the full one
+    SKIN:Bang('!SetOption', 'MeterWPic' .. i, 'ImageName', dir .. pic .. '.png')
+    local name, crop = '', ''
+    local g = PIC_GEOMETRY[pic]
+    local p = pos[('Loopscape\\' .. w[1]):lower()] or {}
+    local wx, wy = l and l[1] or p.X or 0, l and l[2] or p.Y or 0
+    if iw and sw > 0 and sh > 0 then
+      -- the wallpaper fills the screen (cropped to its shape): screen pixel -> still pixel
+      local s = math.max(iw / sw, ih / sh)
+      local ox, oy = (iw - sw * s) / 2, (ih - sh * s) / 2
+      local cw, ch = math.min(iw, g[3] * s), math.min(ih, g[4] * s)
+      local x = ox + (wx + g[1]) * s
+      local y = oy + (wy + g[2]) * s
+      x = math.max(0, math.min(iw - cw, x)); y = math.max(0, math.min(ih - ch, y))
+      name = png
+      crop = string.format('%d,%d,%d,%d', math.floor(x), math.floor(y), math.floor(cw), math.floor(ch))
+    end
+    SKIN:Bang('!SetOption', 'MeterWBack' .. i, 'ImageName', name)
+    SKIN:Bang('!SetOption', 'MeterWBack' .. i, 'ImageCrop', crop)
+    if not force then SKIN:Bang('!UpdateMeter', 'MeterWBack' .. i); SKIN:Bang('!UpdateMeter', 'MeterWPic' .. i) end
+  end
+  if not force then SKIN:Bang('!Redraw') end
+end
+
+-- Every few seconds on the Widgets tab: which widgets run now (one may have been closed or opened from elsewhere), and
+-- where those are
+local function askAgain()
+  pos = widgetPositions(tonumber(SKIN:GetVariable('SCREENAREAWIDTH', '1920')) or 1920,
+    tonumber(SKIN:GetVariable('SCREENAREAHEIGHT', '1080')) or 1080)
+  askWidgets()
 end
 
 local function showNow(force)
@@ -318,9 +482,10 @@ function ShowTab(name)
   end
   SKIN:Bang('!SetVariable', 'Tab', name)
   SKIN:Bang('!WriteKeyValue', 'Variables', 'Tab', name)   -- reopen on the same tab next time
+  if name == 'Widgets' then showBacks(true) end   -- the widgets may have moved since
   SKIN:Bang('!UpdateMeter', '*')
   SKIN:Bang('!Redraw')
-  ResetScroll()   -- a new tab starts at its top (and shows the scroll bar if it is taller than the panel)
+  ResetScroll()   -- a new tab starts at its top
   if name == 'Colors' then showColors() end   -- after the group is shown: it hides the unused colour tiles again
 end
 
@@ -416,6 +581,12 @@ end
 function Update()
   local tab = SKIN:GetVariable('Tab', '')
   if tab == 'Wallpaper' then showNow(false)
+  -- the cards follow the style as it changes, and every few seconds ask the widgets again: one may have moved or
+  -- switched views (answers that change something are drawn on the next second)
+  elseif tab == 'Widgets' then
+    askTick = askTick + 1
+    if askTick >= 3 then askTick = 0; askAgain() end
+    showBacks(false)
   elseif tab == 'Colors' then refreshColors()
   -- the update window may finish while the panel is open: a small file, read once a second only on this tab
   elseif tab == 'Look' then showUpdate(false) end
@@ -618,6 +789,21 @@ local function colorChoice()
   if text == '' then text = colorsFromIni() end
   for s, id in text:gmatch('(%w+)%s*:%s*(%w+)') do t[s:lower()] = id:lower() end
   return t
+end
+
+-- The still of a style in its chosen colours, for the Wallpaper tab's preview and the Widgets tab's cards: the
+-- full-size one Loopscape saves for the colours in use, else the small preview; nil for the original colours or a
+-- style with no colour options (stillOf then uses the style's own still)
+colorStill = function(id)
+  local known = false
+  for _, s in ipairs(COLOR_STYLES) do if s == id then known = true end end
+  if not known then return nil end
+  local c = colorChoice()[id]
+  if not c or c == 'original' then return nil end
+  for _, p in ipairs({ COLORS_DIR .. id .. '-' .. c .. '-full.png', COLORS_DIR .. id .. '-' .. c .. '.png' }) do
+    if fileExists(p) then return p end
+  end
+  return nil
 end
 
 local function colorOptions() return colorOpts[colorStyle] or {} end
@@ -841,7 +1027,8 @@ local function openList(key, meterName, items, sel, pick)
       textW = math.max(textW, probe:GetW())
     end
   end
-  local w = math.min(panelW - 2 * pad, math.max(210, math.ceil(textW) + 2 * 10 + 2 * 4))
+  local left = tonumber(SKIN:GetVariable('Left')) or pad
+  local w = math.min(panelW - pad - left, math.max(210, math.ceil(textW) + 2 * 10 + 2 * 4))
   local itemH = tonumber(SKIN:GetVariable('DDItemH')) or 28
   local h = n * itemH + 8
   local x = panelW - pad - w
@@ -1082,8 +1269,9 @@ end
 
 -- ---------- scrolling: a tab taller than the panel ----------
 -- The rows, the widget tiles and the Profiles note are in the container MeterScrollView, which moves up by ScrollY while
--- its clipping window stays under the tab bar (see Settings.ini). The wheel scrolls by a row; a click on the scroll
--- bar's track jumps there. Each tab starts at its top (ShowTab).
+-- its clipping window stays under the title (see Settings.ini). Every tab fits today; should one grow taller, the wheel
+-- and the keys scroll it. There is no scroll bar: Rainmeter can't drag one, and a press on it moved the whole panel.
+-- Each tab starts at its top (ShowTab).
 local scrollY, scrollMax = 0, 0
 
 local function formula(name) return tonumber(SKIN:ParseFormula(SKIN:GetVariable(name, '0'))) or 0 end
@@ -1096,7 +1284,7 @@ function ScreenY(m)
   return m:GetY() - probe:GetY() - scrollY
 end
 
--- Bottom of a tab's content when it is not scrolled: its lowest hint line, or the Profiles note
+-- Bottom of a tab's content when it is not scrolled: its lowest hint line, widget card, or the Profiles note
 local function contentBottom(tab)
   local bottom = 0
   local function take(name)
@@ -1104,25 +1292,18 @@ local function contentBottom(tab)
     if m and m:GetOption('Group') == 'Tab' .. tab then bottom = math.max(bottom, ScreenY(m) + scrollY + m:GetH()) end
   end
   for n = 1, 40 do take('MeterHint' .. n) end
+  for i = 1, #WIDGET_TILES do take('MeterWTile' .. i) end
   take('MeterProfilesNote')
   return bottom
 end
 
--- Keeps scrollY within the current tab, moves the container and sizes the scroll bar's thumb to the share in view
+-- Keeps scrollY within the current tab and moves the container
 local function applyScroll()
-  local top, bottom = formula('ViewTop'), formula('ViewBottom')
+  local bottom = formula('ViewBottom')
   scrollMax = math.max(0, math.ceil(contentBottom(SKIN:GetVariable('Tab', 'Wallpaper')) + 12 - bottom))
   scrollY = math.max(0, math.min(math.floor(scrollY + 0.5), scrollMax))
-  local viewH = bottom - top
-  local thumbH, thumbY = 0, top
-  if scrollMax > 0 then
-    thumbH = math.max(24, math.floor(viewH * viewH / (viewH + scrollMax)))
-    thumbY = top + math.floor((viewH - thumbH) * scrollY / scrollMax + 0.5)
-  end
   SKIN:Bang('!SetVariable', 'ScrollY', scrollY)
   SKIN:Bang('!SetVariable', 'ScrollOn', scrollMax > 0 and 1 or 0)
-  SKIN:Bang('!SetVariable', 'ScrollThumbH', thumbH)
-  SKIN:Bang('!SetVariable', 'ScrollThumbY', thumbY)
   SKIN:Bang('!UpdateMeter', '*')
   SKIN:Bang('!Redraw')
 end
@@ -1138,16 +1319,6 @@ function Scroll(dir)
   if scrollMax <= 0 then return end
   beforeScroll()
   scrollY = scrollY + (tonumber(dir) or 0) * formula('RowHeight')
-  applyScroll()
-end
-
--- A click on the scroll bar's track, y pixels from its top: centre the thumb there
-function ScrollTo(y)
-  if scrollMax <= 0 then return end
-  beforeScroll()
-  local thumbH = formula('ScrollThumbH')
-  local span = math.max(1, formula('ViewBottom') - formula('ViewTop') - thumbH)
-  scrollY = math.max(0, math.min(1, ((tonumber(y) or 0) - thumbH / 2) / span)) * scrollMax
   applyScroll()
 end
 
