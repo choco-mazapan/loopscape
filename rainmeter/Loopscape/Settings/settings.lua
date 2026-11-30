@@ -254,15 +254,16 @@ end
 -- The pictures: WidgetPreviews\<name>.png for the full view (View=0), <name>-<n>.png for view n. Screenshots of the
 -- widgets, trimmed, centred on a transparent canvas and saved shrunk to the card's picture box (190 x 98: Rainmeter then
 -- draws them without scaling, which measurably costs less CPU). Per picture: where the widget window's top-left is on
--- the canvas, and the canvas's size, in screen pixels (before shrinking).
+-- the canvas, and the canvas's size, in screen pixels (before shrinking). rainmeter\make-widget-previews.ps1 makes the
+-- pictures, filled with sample data (12:00 on 31 December 2026, ...), and prints these lines.
 local PIC_GEOMETRY = {
-  Clock = { -14, 21, 431, 222 }, ['Clock-1'] = { 8, 3, 392, 202 }, ['Clock-2'] = { -54, 7, 380, 196 },
-  ['Clock-3'] = { -52, -34, 380, 196 },
-  WiFi = { -64, 11, 532, 274 }, ['WiFi-1'] = { -78, -57, 380, 196 }, ['WiFi-2'] = { -32, -71, 380, 196 },
-  NowShowing = { -97, -51, 380, 196 }, ['NowShowing-1'] = { -57, -56, 380, 196 },
-  SunMoon = { -19, -10, 380, 196 }, ['SunMoon-1'] = { -48, -57, 380, 196 },
-  Rain = { -56, -24, 380, 196 }, ['Rain-1'] = { -56, -57, 380, 196 },
-  System = { -38, -42, 380, 196 }, ['System-1'] = { -37, -73, 380, 196 },
+  Clock = { -21, 21, 431, 222 }, ['Clock-1'] = { 7, 7, 380, 196 }, ['Clock-2'] = { -58, 7, 380, 196 },
+  ['Clock-3'] = { -58, -34, 380, 196 },
+  WiFi = { -61, 11, 532, 274 }, ['WiFi-1'] = { -77, -57, 380, 196 }, ['WiFi-2'] = { -32, -71, 380, 196 },
+  NowShowing = { -97, -51, 380, 196 }, ['NowShowing-1'] = { -62, -56, 380, 196 },
+  SunMoon = { -20, -14, 380, 196 }, ['SunMoon-1'] = { -42, -56, 380, 196 },
+  Rain = { -64, -24, 380, 196 }, ['Rain-1'] = { -83, -56, 380, 196 },
+  System = { -39, -42, 380, 196 }, ['System-1'] = { -36, -73, 380, 196 },
   Calendar = { -67, 2, 380, 196 }, ['Calendar-1'] = { -74, -58, 380, 196 },
 }
 
