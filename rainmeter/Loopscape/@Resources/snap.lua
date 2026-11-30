@@ -1672,6 +1672,14 @@ function SetView(n)
   Update()
 end
 
+-- The Settings panel's Widgets tab asks where we are and which view we show, to match its card to us (settings.lua
+-- WidgetAt). Our window's top-left, in screen pixels.
+function TellPanel()
+  local name = (me or ''):match('([^\\]+)$') or ''
+  SKIN:Bang('!CommandMeasure', 'MeasureSettings', string.format("WidgetAt('%s', %d, %d, %d)", name, SKIN:GetX(),
+    SKIN:GetY(), tonumber(SKIN:GetVariable('View', '0')) or 0), 'Loopscape\\Settings')
+end
+
 function CycleView()
   local v = tonumber(SKIN:GetVariable('View', '0')) or 0
   SetView((v + 1) % #viewNames())

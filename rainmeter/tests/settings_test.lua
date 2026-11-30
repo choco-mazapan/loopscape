@@ -1,7 +1,7 @@
 -- The Settings panel's keyboard handling (settings.lua Key, called by Loopscape.exe's SettingsKeys.cs): scrolling, the
 -- open list's keys, and the outline Tab moves from button to button
 
-local TABS = { 'Wallpaper', 'Rotation', 'Widgets', 'Look', 'Profiles' }
+local TABS = { 'Wallpaper', 'Rotation', 'Widgets', 'Config', 'Look', 'Profiles' }
 
 local function panel(t)
   local skin = t.load('Settings')
@@ -39,8 +39,10 @@ local function focused(skin)
   end
 end
 
--- A tab taller than the panel, shown
-local function tallTab(skin)
+-- A tab taller than the panel, shown. Every tab fits the real panel, so to test scrolling, `shrink` cuts the view
+-- down to 300 px first (settings.lua reads ViewBottom each time it works out how far a tab can scroll).
+local function tallTab(skin, shrink)
+  if shrink then skin:setVariable('ViewBottom', '300') end
   for _, tab in ipairs(TABS) do
     run(skin, "ShowTab('" .. tab .. "')")
     if num(skin, 'ScrollOn') == 1 then return tab end
@@ -60,13 +62,50 @@ return {
     t.check(var(skin, 'Tab') == TABS[#TABS], 'Ctrl+Shift+Tab on the first tab should wrap to the last')
   end },
 
-  { 'at least one tab is taller than the panel and gets a scroll bar', function(t)
-    t.check(tallTab(panel(t)) ~= nil, 'no tab scrolls, so the scrolling tests below test nothing')
+  { 'every tab fits in the panel (there is no scroll bar to show what is below)', function(t)
+    local tab = tallTab(panel(t))
+    t.check(tab == nil, tostring(tab) .. ' is taller than the panel: only the mouse wheel would reach its last rows')
+  end },
+
+  { 'every widget card has a picture, and On / Off follows its setting', function(t)
+    local skin = panel(t)
+    run(skin, "ShowTab('Widgets')")
+    local here = (debug.getinfo(1, 'S').source:match('^@(.*)[/\\]') or '.')
+    for i = 1, 7 do
+      local img = skin:option('MeterWPic' .. i, 'ImageName') or ''
+      local name = img:match('WidgetPreviews\\(.+)$')
+      local f = name and io.open(here .. '/../Loopscape/@Resources/WidgetPreviews/' .. name, 'rb')
+      t.check(f ~= nil, 'card ' .. i .. ': no picture at ' .. img)
+      if f then f:close() end
+      local state = skin:option('MeterWState' .. i, 'Text')
+      local before = state
+      run(skin, 'ToggleWidget(' .. i .. ')')
+      state = skin:option('MeterWState' .. i, 'Text')
+      t.check(state ~= before and (state == 'On' or state == 'Off'), 'card ' .. i .. ': clicking should flip On / Off, shows ' .. tostring(state))
+      run(skin, 'ToggleWidget(' .. i .. ')')
+    end
+  end },
+
+  { 'a widget card shows the view its widget is in', function(t)
+    local skin = panel(t)
+    local here = (debug.getinfo(1, 'S').source:match('^@(.*)[/\\]') or '.')
+    run(skin, "WidgetAt('Clock', 35, 70, 3)")
+    run(skin, "ShowTab('Widgets')")
+    local img = skin:option('MeterWPic1', 'ImageName') or ''
+    t.check(img:match('WidgetPreviews\\Clock%-3%.png$') ~= nil, 'the Clock in its Time only view should show Clock-3.png, shows ' .. img)
+    local f = io.open(here .. '/../Loopscape/@Resources/WidgetPreviews/Clock-3.png', 'rb')
+    t.check(f ~= nil, 'there is no Clock-3.png'); if f then f:close() end
+    run(skin, "WidgetAt('Clock', 35, 70, 0)")
+    run(skin, "ShowTab('Widgets')")
+    img = skin:option('MeterWPic1', 'ImageName') or ''
+    t.check(img:match('WidgetPreviews\\Clock%.png$') ~= nil, 'back in the Full view it should show Clock.png, shows ' .. img)
   end },
 
   { 'the arrows, Page Up/Down, Home and End scroll within the tab', function(t)
     local skin = panel(t)
-    if not tallTab(skin) then return end
+    local tall = tallTab(skin, true)
+    t.check(tall ~= nil, 'no tab scrolls even in a 300 px view, so this test tests nothing')
+    if not tall then return end
     t.check(num(skin, 'ScrollY') == 0, 'a tab should open at its top')
     run(skin, "Key('down')")
     local row = num(skin, 'ScrollY')
@@ -175,7 +214,9 @@ return {
 
   { 'the outline scrolls into view, and switching tabs or opening a list leaves it where it should be', function(t)
     local skin = panel(t)
-    if not tallTab(skin) then return end
+    local tall = tallTab(skin, true)
+    t.check(tall ~= nil, 'no tab scrolls even in a 300 px view, so this test tests nothing')
+    if not tall then return end
     run(skin, "Key('shift+tab')")
     local y, h = num(skin, 'FocusY') - num(skin, 'ScrollY'), num(skin, 'FocusH')
     t.check(num(skin, 'ScrollY') > 0, 'Shift+Tab to the last button should scroll down to it')
@@ -199,7 +240,7 @@ return {
 
   { 'the keys do nothing while a text box is open', function(t)
     local skin = panel(t)
-    run(skin, "ShowTab('Widgets')")
+    run(skin, "ShowTab('Config')")
     run(skin, "EditCity()")
     local tab = var(skin, 'Tab')
     run(skin, "Key('ctrl+tab')")
