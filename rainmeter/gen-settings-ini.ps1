@@ -424,9 +424,15 @@ for ($i = 1; $i -le 6; $i++) {
   A 'Text='; A "X=($x+43)"; A "Y=($y+18)"; A 'W=(#TileW#-46)'; A 'StringAlign=LeftCenter'; A 'FontSize=10'; A 'ClipString=1'
   A ''
 }
-A '[MeterColorFoot]'; A 'Meter=String'; A 'MeterStyle=StyleText | StyleHint'; A 'Group=TabColors'; A 'Hidden=1'
-A 'Text=The graphics chip recolours the video as it plays: no new download and no extra work.'
-A "Y=($CY+182)"; A "W=$CW"; A 'ClipString=2'; A ''
+# an (i) after the COLOURS heading; its tooltip says how the recolouring works. One meter with fixed text: Rainmeter
+# leaves tooltip windows behind when ToolTipText changes at runtime or when two tooltip meters overlap. The circle is
+# filled at alpha 1 so the mouse is over it (not through it) anywhere inside.
+A '[MeterColorInfo]'; A 'Meter=Shape'; A 'Group=TabColors'; A 'Hidden=1'; A 'X=(#Left#+64)'; A "Y=($CY+66)"
+A 'Shape=Ellipse 8,8,7 | Fill Color 255,255,255,1 | StrokeWidth 1.2 | Stroke Color #ColorSub#'
+A 'Shape2=Ellipse 8,4.6,1.1 | Fill Color #ColorSub# | StrokeWidth 0'
+A 'Shape3=Rectangle 7.1,6.8,1.8,5.4,0.9 | Fill Color #ColorSub# | StrokeWidth 0'
+A 'ToolTipText=The graphics chip recolours the video as it plays: no new download and no extra work.'
+A 'ToolTipWidth=260'; A ''
 
 # ---- Widgets tab: a card per widget with a picture of it, lit when it's on screen (settings.lua: WIDGET_TILES,
 #      ToggleWidget). The pictures are in @Resources\WidgetPreviews, one per widget config name. ----
