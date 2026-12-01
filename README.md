@@ -65,6 +65,8 @@ To use your own colours, click **Custom**, then click one of the colour chips be
 
 **Gradients** fills every chip at once from a ready-made gradient, such as Sunset, Ocean, Viridis or Vaporwave. **Saved colours** keeps the colours you like as a named set: click **+ Save these colours** to save them, click a set to load it again, or right-click a set to delete it.
 
+![The Colors tab with Riso waves on custom colours: the Gradients list open on the left, the colour picker open on the right](screenshots/colors-tab.png)
+
 ## Widgets
 
 All widgets live in `Documents\Rainmeter\Skins\Loopscape`. Clock, Network and Now Showing start visible; the others start hidden. Show or hide any of them from the cards in **Settings → Widgets**, which show each widget in the view it's in.
