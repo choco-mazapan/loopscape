@@ -561,7 +561,7 @@ A '[PickerCatcher]'; A 'Meter=Image'; A 'Group=ColorPicker'; A 'Hidden=1'; A 'X=
 A 'SolidColor=0,0,0,1'; A 'LeftMouseUpAction=[!CommandMeasure MeasureSettings "PickerClose()"]'; A ''
 A '[PickerBack]'; A 'Meter=Shape'; A 'Group=ColorPicker'; A 'Hidden=1'; A 'X=#PickerX#'; A 'Y=#PickerY#'
 A 'Shape=Rectangle 0,0,300,170,10 | Fill Color 16,18,28,250 | StrokeWidth 1 | Stroke Color 255,255,255,55'
-A 'LeftMouseUpAction=[]'; A 'DynamicVariables=1'; A ''
+A 'LeftMouseUpAction=[!Redraw]'; A 'DynamicVariables=1'; A ''
 A '[PickerSquare]'; A 'Meter=Shape'; A 'Group=ColorPicker'; A 'Hidden=1'; A 'X=(#PickerX#+12)'; A 'Y=(#PickerY#+12)'
 A 'Shape=Rectangle 0,0,180,120,3 | Fill LinearGradient White | StrokeWidth 0'
 A 'White=180 | 255,255,255,255 ; 0.0 | #PickerHue# ; 1.0'
