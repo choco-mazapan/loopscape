@@ -4,7 +4,7 @@ Loopscape is a live wallpaper for Windows 10 and 11. It plays looping animated l
 
 Inspired by [this post](https://x.com/morrre_dsgn/status/2123935510276288717).
 
-![The Riso waves style with the System, Wi‑Fi and Clock widgets](screenshots/desktop.jpg)
+![The Riso waves style with the System, Clock and Network widgets](screenshots/desktop.jpg)
 
 - [Install](#install)
 - [Wallpaper styles](#wallpaper-styles)
@@ -57,25 +57,77 @@ Dark styles rotate in at night.
 
 Bouncing logo is also a night style.
 
+### Colors
+
+Halftone, Riso waves and Halftone moon come in other colours too. Pick one in **Settings → Colors**: hover a colour tile to preview it, click it to use it. The video is recoloured while it plays, so there's nothing extra to download.
+
 ## Widgets
 
-All widgets live in `Documents\Rainmeter\Skins\Loopscape`. Clock, Network and Now Showing start visible; the others start hidden. Show or hide any of them from the tiles in **Settings → Widgets**.
+All widgets live in `Documents\Rainmeter\Skins\Loopscape`. Clock, Network and Now Showing start visible; the others start hidden. Show or hide any of them from the cards in **Settings → Widgets**, which show each widget in the view it's in.
 
-| Widget | What it shows |
-|---|---|
-| **Clock** | The time and date, the current weather and a three-day forecast. On laptops and tablets it also shows the battery level and time left; on desktops the battery line is hidden. Settings → Look → *Animate weather icon* makes the current weather icon move: rain and snow fall, stars twinkle and lightning flashes. It is off by default and pauses while a window covers the desktop. |
-| **Network** | On Wi‑Fi, the network name and signal, band, channel, link speed and security. On Ethernet, the adapter, link speed, gateway, DNS server and MAC address. Both show the local IP address, live ping and download and upload speed. |
-| **Now Showing** | The name of the wallpaper style on screen, with buttons to go back, pause, skip ahead or keep the current style. Its Simple view shows when rotation will change it instead of the buttons. |
-| **Sun & Moon** | The sun's path across today's sky, the next sunrise or sunset, and the moon's phase. |
-| **Rain** | Rain or snow in the next 3 hours in 15-minute steps, such as "Rain in ~20 min". |
-| **System** | Processor and memory use, and free space on drive C:. |
-| **Calendar** | This month with today circled. Scroll over it to see other months. The week starts on the day set in Windows. |
+Each widget's picture below shows its **Full** view on the left and its **Simple** view on the right, with the same sample data the Settings panel uses (12:00 on Thursday 31 December, overcast in Lisbon, "Home Wi‑Fi"). Middle-click or right-click a widget to switch views.
 
-**Placement.** Each wallpaper style suggests a calm spot for the widgets, and they move there when the style changes (Settings → Rotation → *Move widgets with wallpaper*). Drop a widget near a screen spot, or next to another widget's edge or corners, and it snaps there; anywhere else it lines up on a grid. Widgets stacked on each other move together and share one width. The calendar stacks only in its Simple view; its full month stands on its own. On the right side of the screen, the widgets line up with the right edge: Sun & Moon and Rain right-align their text, the calendar right-aligns its heading and details (the grid of days stays as it is), and the clock and Now Showing mirror their layout. Settings → Widgets sets how close a drop has to land to snap, a grid for drops that land elsewhere, matching widths, and the height of the bottom snap spots (above the taskbar, over it, at the screen edge, or any number of pixels). It also sets the clock's date format.
+### Clock
 
-**Views.** Middle-click a widget, or right-click it, to pick a view. The Clock, for example, has Full, Simple, Compact and Time only, and Network has Full, Simple and Speeds.
+The time and date, the current weather and a three-day forecast. On laptops and tablets it also shows the battery level and time left; on desktops the battery line is hidden. Simple drops the weather details and the forecast; Compact and Time only (not shown) go further.
 
-**Readability.** Settings → Look controls how the text stands out from the wallpaper. *Panel darkness* puts a dark box behind each widget. With the panel off, the text can sit on pills and turn light or dark to suit the wallpaper. *Text boost* adds anything from a soft shadow to a bold outline.
+![The Clock widget, Full and Simple views](screenshots/widget-clock.png)
+
+#### Animated weather icons
+
+Turn on **Settings → Look → *Animate weather icon*** and the Clock's large weather icon moves: rain and snow fall, drizzle drips, lightning flashes, fog drifts, the sun's rays pulse and stars twinkle by the moon. It is off by default, takes one small redraw every 0.3 seconds, and pauses whenever the wallpaper pauses for a window covering the desktop, and in the Compact and Time only views, which have no large icon.
+
+![The Clock widget with the rain icon animating](screenshots/clock-animated.gif)
+
+Every weather icon, shown here at 3× size:
+
+![All twelve animated weather icons: clear, hot, cool, clear night, partly cloudy by day and night, overcast, fog, drizzle, rain, snow and thunder](screenshots/weather-icons.gif)
+
+The sun icon also changes colour with the temperature: red-orange from 29 °C, amber in between and pale below 13 °C. The overcast icon is the only one that stays still.
+
+### Network
+
+On Wi‑Fi, the network name and signal, band, channel, link speed, Wi‑Fi standard and security. On Ethernet, the adapter, link speed, gateway, DNS server and MAC address. Both show the local IP address, live ping and download and upload speed. Simple keeps just the connection's name and status; a third view, Speeds, shows only the ping and the download and upload speed.
+
+![The Network widget, Full and Simple views](screenshots/widget-wifi.png)
+
+### Now Showing
+
+The name of the wallpaper style on screen, with buttons to go back, pause, skip ahead or keep the current style. Simple shows why it's playing and when rotation will change it instead of the buttons.
+
+![The Now Showing widget, Full and Simple views](screenshots/widget-nowshowing.png)
+
+### Sun & Moon
+
+The sun's path across today's sky, the next sunrise or sunset, and the moon's phase. Simple keeps the next sunrise or sunset.
+
+![The Sun & Moon widget, Full and Simple views](screenshots/widget-sunmoon.png)
+
+### Rain
+
+Rain or snow in the next 3 hours in 15-minute steps, such as "Rain in ~30 min", with a bar chart. Simple leaves out the chart.
+
+![The Rain widget, Full and Simple views](screenshots/widget-rain.png)
+
+### System
+
+Processor and memory use, and free space on drive C:. Simple puts them on one line.
+
+![The System widget, Full and Simple views](screenshots/widget-system.png)
+
+### Calendar
+
+This month with today circled. Scroll over it to see other months. The week starts on the day set in Windows. Simple shows today's date and the week number.
+
+![The Calendar widget, Full and Simple views](screenshots/widget-calendar.png)
+
+### Placement, views and looks
+
+**Placement.** Each wallpaper style suggests a calm spot for the widgets. Turn on Settings → Wallpaper → *Move widgets with wallpaper* and they move there when the style changes (it's off by default). Drop a widget near a screen spot, or next to another widget's edge or corners, and it snaps there; anywhere else it lines up on a grid. Widgets stacked on each other move together and share one width. The calendar stacks only in its Simple view; its full month stands on its own. On the right side of the screen, the widgets line up with the right edge: Sun & Moon and Rain right-align their text, the calendar right-aligns its heading and details (the grid of days stays as it is), and the clock and Now Showing mirror their layout. Settings → Config sets how close a drop has to land to snap, a grid for drops that land elsewhere, matching widths, the height of the bottom snap spots (above the taskbar, over it, at the screen edge, or any number of pixels), and room for a bar at the top of the screen so widgets stay below it.
+
+**Views.** Middle-click a widget, or right-click it, to pick a view. Every widget has Full and Simple; the Clock also has Compact and Time only, and Network has Speeds.
+
+**Readability.** Settings → Look controls how the text stands out from the wallpaper. *Panel darkness* puts a dark box behind each widget. With the panel off, *Text pills* put a dark pill behind each line, and *Adaptive text colour* turns the text light or dark to suit the wallpaper. *Text boost* adds anything from a soft shadow to a bold outline.
 
 **Size.** Settings → Look → *Widget size* makes the widgets bigger. On *Auto* they grow with the screen: 100% up to 1080p, 125% at 1440p, 200% at 4K. You can also pick a fixed size from 100% to 250%.
 
@@ -88,7 +140,7 @@ Click the Loopscape tray icon to open the widgets' Settings panel, or right-clic
 ### Pick and rotate styles
 
 - **Pick a style:** Settings → Wallpaper, or the tray menu's *Change wallpaper*. Right-click a style in Settings to leave it out of rotation.
-- **Rotate day/night:** changes style every hour by default (Settings → Rotation → *Change every*). Night styles take over at a set time or from sunset to sunrise, With *Match the weather* on, rain brings Rainy window, a clear night brings Halftone moon, and overcast or foggy skies bring clouds.
+- **Rotate day/night:** changes style every hour by default (Settings → Rotation → *Change every*). Night styles take over at a set time or from sunset to sunrise. With *Match the weather* on, rain brings Rainy window, a clear night brings Halftone moon, and overcast or foggy skies bring clouds.
 - **Skip to the next style:** Win+Alt+N, the Now Showing widget, or a widget's right-click menu.
 
 ### Battery and performance
@@ -101,8 +153,8 @@ Click the Loopscape tray icon to open the widgets' Settings panel, or right-clic
 
 ### Other settings
 
-- **Weather location:** Settings → Widgets → *Weather location*. Type a city, or use Windows location.
-- **Clock format and temperature unit:** Settings → Widgets.
+- **Weather location:** Settings → Config → *Weather location*. Type a city, or use Windows location.
+- **Clock format, date format and temperature unit:** Settings → Config.
 - **Start with Windows:** a checkbox in the tray menu (also in Task Manager → Startup apps).
 - **Advanced settings:** `%USERPROFILE%\Loopscape\Loopscape.ini`. It's commented, and changes apply on their own.
 
