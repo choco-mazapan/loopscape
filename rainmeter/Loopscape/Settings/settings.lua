@@ -462,17 +462,24 @@ local ddKey = nil    -- what the open list belongs to (a row's variable, or 'pro
 local ddPick = nil   -- function(i) run when item i is picked
 local ddCount = 0    -- how many items the open list shows
 local ddSel = 0      -- the lit item: the current value when it opens, then moved by the arrow keys (0: none)
+local ddAlt = nil    -- function(i) run when item i is right-clicked, or nil
+local pickerChip = nil   -- Colors tab: the chip the colour picker is open for, or nil when it is closed
+
+-- A list or the colour picker is open. Rainmeter still sends mouse-over to meters under them, so the Colors tab's
+-- tiles check this and don't light, preview or pick through a popup.
+local function popupOpen() return ddKey ~= nil or pickerChip ~= nil end
 
 -- Note: the value buttons have no tooltips on purpose. Rainmeter shows a meter's tooltip even under the dropdown,
 -- and changing ToolTipText at runtime leaves orphaned tooltip windows on screen.
 function CloseDropdown()
-  ddKey, ddPick, ddCount, ddSel = nil, nil, 0, 0
+  ddKey, ddPick, ddCount, ddSel, ddAlt = nil, nil, 0, 0, nil
   SKIN:Bang('!HideMeterGroup', 'Dropdown')
   SKIN:Bang('!Redraw')
 end
 
 function ShowTab(name)
   if ddKey then CloseDropdown() end
+  if PickerClose then PickerClose() end
   if clearFocus then clearFocus() end
   for i, t in ipairs(TABS) do
     local on = (t == name)
@@ -739,13 +746,31 @@ end
 
 -- ---------- Colors tab: other colours for Halftone, Riso waves and Halftone moon ----------
 -- Loopscape (ColorVariants.cs) lists the options in %USERPROFILE%\Loopscape\colors\colors.txt, one per line
--- (style|option|name|#swatch,#swatch,#swatch, "original" first), and makes a preview of each, <style>-<option>.png.
--- The choice is WallColors in Settings.inc ("halftone:ember,riso:original,moon:blood"): Loopscape reads it and
--- recolours the playing video right away.
+-- (style|option|name|#swatch,#swatch,#swatch|#all,#its,#colours, "original" first), and makes a preview of each,
+-- <style>-<option>.png. The choice is WallColors in Settings.inc ("halftone:ember,riso:original,moon:blood"):
+-- Loopscape reads it and recolours the playing video right away.
+-- Custom colours: the last tile, Custom, uses colours of the user's own. They are in the option's name, as hex codes
+-- in the order ColorVariants.cs expects ("moon:custom-070402-6b3f1a-ffe3a8"), so Loopscape makes their table and
+-- preview like a preset's. While Custom is chosen a row of chips shows each colour; a click on one opens the colour
+-- picker (Type a code there opens the text box). WallCustomColors keeps each style's last custom colours, so picking a
+-- preset doesn't lose them. Under the chips, Gradients fills every chip from a ready-made gradient, and Saved colours
+-- keeps named sets of custom colours (@Resources\ColorSets.txt) to load later.
 local COLORS_DIR = (os.getenv('USERPROFILE') or '') .. '\\Loopscape\\colors\\'
 local COLOR_STYLES = { 'halftone', 'riso', 'moon' }   -- MeterCSTile1..3
-local COLOR_TILES = 6                                  -- MeterCTile1..6
-local colorOpts = {}      -- style -> list of { id, label, sw = swatch colours }
+local COLOR_TILES = 6                                  -- MeterCTile1..6: the presets
+local CUSTOM_TILE = 7                                  -- MeterCTile7: Custom
+local CHIPS = 6                                        -- MeterCChip1..6: the custom colours
+-- Each style's colours, in ColorVariants.cs's order: the chips' names, which three the Custom tile's swatches show
+-- (as its Style.Swatch), and the note under the chips
+local CUSTOM = {
+  halftone = { names = { 'Back', '1', '2', '3', '4', '5' }, swatch = { 3, 4, 6 },
+               note = 'The background, then the dots from dark (1) to light (5)' },
+  riso     = { names = { 'Paper', 'Ink 1', 'Ink 2' }, swatch = { 1, 2, 3 },
+               note = 'The paper and the two inks printed on it' },
+  moon     = { names = { 'Sky', 'Dark', 'Light' }, swatch = { 1, 2, 3 },
+               note = 'The sky, then the moon\'s dots from dark to light' },
+}
+local colorOpts = {}      -- style -> list of { id, label, sw = swatch colours, all = every colour }
 local colorStyle = nil    -- the style whose options are shown
 local colorHovered = 0    -- the colour tile under the mouse (0: none)
 local lastColorKey = nil
@@ -758,17 +783,21 @@ local function rgb(hex)
   return tonumber(r, 16) .. ',' .. tonumber(g, 16) .. ',' .. tonumber(b, 16) .. ',255'
 end
 
+local colorListOld = false   -- the list has no line with all the colours (written by an older Loopscape)
 local function loadColorList()
   colorOpts = {}
+  colorListOld = false
   local f = io.open(COLORS_DIR .. 'colors.txt', 'r')
   if not f then return end
   for line in f:lines() do
-    local s, id, name, sw = line:match('^(%w+)|(%w+)|([^|]*)|(.*)$')
+    local s, id, name, sw, all = line:match('^(%w+)|(%w+)|([^|]*)|([^|]*)|?(.*)$')
     if s then
       colorOpts[s] = colorOpts[s] or {}
-      local swatches = {}
+      local swatches, colors = {}, {}
       for h in sw:gmatch('#%x+') do swatches[#swatches + 1] = h end
-      table.insert(colorOpts[s], { id = id, label = name, sw = swatches })
+      for h in all:gmatch('#(%x%x%x%x%x%x)') do colors[#colors + 1] = h:lower() end
+      table.insert(colorOpts[s], { id = id, label = name, sw = swatches, all = colors })
+      if #colors == 0 then colorListOld = true end
     end
   end
   f:close()
@@ -784,11 +813,37 @@ local function colorsFromIni()
   f:close()
   return v
 end
-local function colorChoice()
-  local t, text = {}, SKIN:GetVariable('WallColors', '')
-  if text == '' then text = colorsFromIni() end
-  for s, id in text:gmatch('(%w+)%s*:%s*(%w+)') do t[s:lower()] = id:lower() end
+-- The colours of custom option `id` of `style` ("custom-rrggbb-..."), as a list of 6-digit hex codes, or nil if it
+-- isn't one or doesn't have the style's number of colours (Loopscape then plays the style in its own colours)
+local function customColors(style, id)
+  local c = CUSTOM[style]
+  if not c or type(id) ~= 'string' or id:sub(1, 7) ~= 'custom-' then return nil end
+  local list = {}
+  for h in (id:sub(8) .. '-'):gmatch('([^%-]*)%-') do
+    if not h:match('^%x%x%x%x%x%x$') then return nil end
+    list[#list + 1] = h:lower()
+  end
+  return #list == #c.names and list or nil
+end
+local function customId(colors) return 'custom-' .. table.concat(colors, '-') end
+
+-- "halftone:ember,riso:custom-..." as a table: style -> option. Entries that aren't "style:option" through and
+-- through, and broken custom colours, are left out, as Loopscape leaves them out (ColorVariants.cs Parse).
+local function readChoice(text)
+  local t = {}
+  for part in (text .. ','):gmatch('([^,]*),') do
+    local s, id = part:match('^%s*(%w+)%s*:%s*([%w%-]+)%s*$')
+    if s then
+      s, id = s:lower(), id:lower()
+      if id:sub(1, 7) ~= 'custom-' or customColors(s, id) then t[s] = id end
+    end
+  end
   return t
+end
+local function colorChoice()
+  local text = SKIN:GetVariable('WallColors', '')
+  if text == '' then text = colorsFromIni() end
+  return readChoice(text)
 end
 
 -- The still of a style in its chosen colours, for the Wallpaper tab's preview and the Widgets tab's cards: the
@@ -808,19 +863,60 @@ end
 
 local function colorOptions() return colorOpts[colorStyle] or {} end
 local function chosenColor() return colorChoice()[colorStyle] or 'original' end
+local function isCustom(id) return type(id) == 'string' and id:sub(1, 7) == 'custom-' end
 
--- The preview of option i of the shown style (0: the chosen one), with its name under it
+-- A style's custom colours (hex codes, no '#'): the chosen ones, else the ones it had last (WallCustomColors), else
+-- those of the option it uses now, so Custom starts from what plays
+local function customFor(style)
+  local c = CUSTOM[style]
+  local chosen = colorChoice()[style]
+  local list = customColors(style, chosen) or customColors(style, readChoice(SKIN:GetVariable('WallCustomColors', ''))[style])
+  if list then return list end
+  for _, want in ipairs({ chosen or 'original', 'original' }) do
+    for _, o in ipairs(colorOpts[style] or {}) do
+      if o.id == want and #o.all == #c.names then return o.all end
+    end
+  end
+  -- (no colors.txt yet: grey steps)
+  list = {}
+  for k = 1, #c.names do list[k] = string.rep(string.format('%02x', math.floor((k - 1) * 255 / (#c.names - 1))), 3) end
+  return list
+end
+
+-- What colour tile i of the shown style stands for: a preset (1..COLOR_TILES) or Custom (CUSTOM_TILE), or nil
+local function tileOption(i)
+  if i == CUSTOM_TILE then
+    local c = CUSTOM[colorStyle]
+    if not c then return nil end
+    local colors, sw = customFor(colorStyle), {}
+    for k, n in ipairs(c.swatch) do sw[k] = '#' .. colors[n] end
+    return { id = customId(colors), label = 'Custom', sw = sw, custom = true }
+  end
+  if i > COLOR_TILES then return nil end
+  return colorOptions()[i]
+end
+
+-- The preview of tile i of the shown style (0: the chosen option), with its name under it
 local function showColorPreview(i)
-  local o = colorOptions()[i]
+  local o = tileOption(i)
   local id = o and o.id or chosenColor()
-  if not o then for _, x in ipairs(colorOptions()) do if x.id == id then o = x end end end
+  if not o then
+    if isCustom(id) then o = tileOption(CUSTOM_TILE) end
+    for _, x in ipairs(colorOptions()) do if x.id == id then o = x end end
+  end
   local png = COLORS_DIR .. colorStyle .. '-' .. id .. '.png'
   local have = fileExists(png)
   SKIN:Bang('!SetOption', 'MeterColorPreview', 'ImageName', have and png or '')
   local missing = ''
   if not have then
-    missing = fileExists(STYLES_DIR .. colorStyle .. '.png') and 'Making the preview...'
-              or ((NAMES[colorStyle] or colorStyle) .. ' isn\'t on this PC yet. Pick it on the Wallpaper tab to get it.')
+    if not fileExists(STYLES_DIR .. colorStyle .. '.png') then
+      missing = (NAMES[colorStyle] or colorStyle) .. ' isn\'t on this PC yet. Pick it on the Wallpaper tab to get it.'
+    elseif isCustom(id) and id ~= chosenColor() then
+      -- (Loopscape makes the table and preview of custom colours only once they are chosen)
+      missing = 'Click Custom to use colours of your own'
+    else
+      missing = 'Making the preview...'
+    end
   end
   setText('MeterColorMissing', missing)
   setText('MeterColorCaption', (NAMES[colorStyle] or colorStyle) .. '  [\\x00B7]  ' .. (o and o.label or id))
@@ -830,8 +926,8 @@ local function showColorPreview(i)
 end
 
 -- Draws the Colors tab: the style tiles, the shown style's colour tiles (lit: the chosen one, or the one under the
--- mouse) and the preview. Only while the tab is shown: unused colour tiles are hidden, and showing them on another tab
--- would put them there.
+-- mouse), the custom colours' chips while Custom is chosen, and the preview. Only while the tab is shown: unused tiles
+-- and chips are hidden, and showing them on another tab would put them there.
 showColors = function()
   if SKIN:GetVariable('Tab', '') ~= 'Colors' then return end
   if next(colorOpts) == nil then loadColorList() end
@@ -846,11 +942,12 @@ showColors = function()
     SKIN:Bang('!SetVariable', 'CSTileBase' .. i, SKIN:GetVariable(on and 'ColorSel' or 'ColorPill'))
     SKIN:Bang('!SetVariable', 'CSTileFont' .. i, SKIN:GetVariable(on and 'ColorMain' or 'ColorSub'))
   end
-  local opts, sel = colorOptions(), chosenColor()
-  for i = 1, COLOR_TILES do
-    local o, m = opts[i], 'MeterCTile' .. i
+  local sel = chosenColor()
+  for i = 1, CUSTOM_TILE do
+    local o, m = tileOption(i), 'MeterCTile' .. i
     if o then
-      local base = i == colorHovered and 'ColorTileHover' or (o.id == sel and 'ColorSel' or 'ColorPill')
+      local lit = o.custom and isCustom(sel) or o.id == sel
+      local base = i == colorHovered and 'ColorTileHover' or (lit and 'ColorSel' or 'ColorPill')
       SKIN:Bang('!SetVariable', 'CTileBase' .. i, SKIN:GetVariable(base))
       SKIN:Bang('!SetVariable', 'CSw' .. i .. 'a', rgb(o.sw[1]))
       SKIN:Bang('!SetVariable', 'CSw' .. i .. 'b', rgb(o.sw[2] or o.sw[1]))
@@ -864,19 +961,43 @@ showColors = function()
       SKIN:Bang('!HideMeter', m); SKIN:Bang('!HideMeter', 'MeterCTileName' .. i)
     end
   end
+  -- the chips: one per custom colour, while Custom is chosen
+  local c = CUSTOM[colorStyle]
+  local colors = c and customColors(colorStyle, sel)
+  for k = 1, CHIPS do
+    local m = 'MeterCChip' .. k
+    if colors and colors[k] then
+      SKIN:Bang('!SetVariable', 'CChip' .. k, rgb('#' .. colors[k]))
+      SKIN:Bang('!SetOption', m, 'LeftMouseUpAction', '[!CommandMeasure MeasureSettings "PickerOpen(' .. k .. ')"]')
+      setText('MeterCChipName' .. k, c.names[k])
+      SKIN:Bang('!ShowMeter', m); SKIN:Bang('!ShowMeter', 'MeterCChipName' .. k)
+    else
+      SKIN:Bang('!SetOption', m, 'LeftMouseUpAction', '')
+      SKIN:Bang('!HideMeter', m); SKIN:Bang('!HideMeter', 'MeterCChipName' .. k)
+    end
+  end
+  setText('MeterColorCustomNote', colors and (c.note .. '. Click one to pick a colour, or try a gradient.')
+                                  or 'Custom: pick colours of your own')
+  -- Gradients and Saved colours, for any style that has custom colours (hidden ones get no action: Tab skips them)
+  for _, p in ipairs({ { 'MeterColorGradients', 'ColorGradients()' }, { 'MeterColorSaved', 'ColorSaved()' } }) do
+    SKIN:Bang('!SetOption', p[1], 'LeftMouseUpAction', c and ('[!CommandMeasure MeasureSettings "' .. p[2] .. '"]') or '')
+    SKIN:Bang(c and '!ShowMeter' or '!HideMeter', p[1])
+  end
   showColorPreview(colorHovered)
   SKIN:Bang('!UpdateMeterGroup', 'TabColors')
   SKIN:Bang('!Redraw')
 end
 
--- Once a second on the Colors tab: the list and the previews appear a little after Loopscape first starts, and the
--- note under the preview depends on what plays
+-- Once a second on the Colors tab: the list and the previews appear a little after Loopscape first starts (custom
+-- colours' a second or two after they change), and the note under the preview depends on what plays
 refreshColors = function()
   local playing = readStatus().style or ''
+  -- (a list from before Loopscape last started: read the one it writes now, which Custom starts from)
+  if colorListOld then loadColorList() end
   -- the preview shown: the hovered option's, else the chosen one's
-  local o = colorStyle and colorOptions()[colorHovered]
+  local o = colorStyle and tileOption(colorHovered)
   local shown = o and o.id or (colorStyle and chosenColor())
-  local key = playing .. '|' .. tostring(next(colorOpts) ~= nil) .. '|' ..
+  local key = playing .. '|' .. tostring(next(colorOpts) ~= nil) .. '|' .. tostring(shown) .. '|' ..
               tostring(colorStyle and fileExists(COLORS_DIR .. colorStyle .. '-' .. shown .. '.png'))
   if key == lastColorKey then return end
   lastColorKey = key
@@ -886,26 +1007,84 @@ end
 
 function PickColorStyle(i)
   local s = COLOR_STYLES[tonumber(i) or 0]
-  if not s then return end
+  if not s or popupOpen() then return end
   colorStyle, colorHovered = s, 0
+  if PickerClose then PickerClose() end
   showColors()
 end
 
 function ColorHover(i)
-  colorHovered = tonumber(i) or 0
+  i = tonumber(i) or 0
+  if popupOpen() then i = 0 end   -- under the picker or a list: no preview
+  colorHovered = i
   showColors()
 end
 
-function PickColor(i)
-  local o = colorOptions()[tonumber(i) or 0]
-  if not o then return end
+-- A style tile under the mouse lights up, but not through the picker or a list
+function StyleHover(i)
+  if popupOpen() then return end
+  SKIN:Bang('!SetOption', 'MeterCSTile' .. i, 'SolidColor', SKIN:GetVariable('ColorTileHover'))
+  SKIN:Bang('!UpdateMeter', 'MeterCSTile' .. i)
+  SKIN:Bang('!Redraw')
+end
+
+-- Uses option `id` for `style`
+local function chooseColor(style, id)
   local choice = colorChoice()
-  choice[colorStyle] = o.id
+  choice[style] = id
   -- every style is written, also "original", so the panel's value always overrides colors= in Loopscape.ini
   local parts = {}
   for _, s in ipairs(COLOR_STYLES) do parts[#parts + 1] = s .. ':' .. (choice[s] or 'original') end
   setValue('WallColors', table.concat(parts, ','))
   showColors()
+end
+
+-- Uses custom colours for `style`, and keeps them in WallCustomColors for the next time Custom is picked
+local function chooseCustom(style, colors)
+  local id = customId(colors)
+  local keep = readChoice(SKIN:GetVariable('WallCustomColors', ''))
+  keep[style] = id
+  local parts = {}
+  for _, s in ipairs(COLOR_STYLES) do if keep[s] then parts[#parts + 1] = s .. ':' .. keep[s] end end
+  local text = table.concat(parts, ',')
+  SKIN:Bang('!SetVariable', 'WallCustomColors', text)
+  SKIN:Bang('!WriteKeyValue', 'Variables', 'WallCustomColors', text, INC)
+  chooseColor(style, id)
+end
+
+function PickColor(i)
+  local o = tileOption(tonumber(i) or 0)
+  if not o or popupOpen() then return end
+  if PickerClose then PickerClose() end
+  if o.custom then chooseCustom(colorStyle, customFor(colorStyle)) else chooseColor(colorStyle, o.id) end
+end
+
+-- A typed colour as 6 hex digits, or nil: "#FF8800", "ff8800", "#f80", "255, 136, 0" or a few names
+local COLOR_NAMES = {
+  black = '000000', white = 'ffffff', grey = '808080', gray = '808080', silver = 'c0c0c0', red = 'e03131',
+  orange = 'ff8a1f', yellow = 'ffd43b', gold = 'e0b030', green = '2f9e44', lime = '94d82d', mint = '63e6be',
+  teal = '12a4a4', cyan = '3bc9db', blue = '1c7ed6', navy = '14244f', purple = '7048e8', violet = '9c36b5',
+  pink = 'f783ac', magenta = 'e64980', brown = '7a4a26', cream = 'f5f0e3', beige = 'e8dcc0',
+}
+local function parseColor(text)
+  local t = (text or ''):lower():gsub('%s', '')
+  if COLOR_NAMES[t] then return COLOR_NAMES[t] end
+  t = t:gsub('^#', '')
+  if t:match('^%x%x%x%x%x%x$') then return t end
+  if t:match('^%x%x%x$') then return (t:gsub('%x', '%0%0')) end
+  local r, g, b = t:match('^(%d+),(%d+),(%d+)$')
+  r, g, b = tonumber(r), tonumber(g), tonumber(b)
+  if r and g and b and r <= 255 and g <= 255 and b <= 255 then return string.format('%02x%02x%02x', r, g, b) end
+  return nil
+end
+
+-- Custom colour k of the shown style, typed in the text box. Something that isn't a colour changes nothing.
+local function setChip(k, text)
+  local hex = parseColor(text)
+  local colors = colorStyle and customColors(colorStyle, chosenColor())
+  if not hex or not colors or not colors[k] or colors[k] == hex then return end
+  colors[k] = hex
+  chooseCustom(colorStyle, colors)
 end
 
 -- Skip to the next wallpaper: Loopscape watches %LOCALAPPDATA%\Loopscape\wallnext.txt
@@ -924,7 +1103,7 @@ end
 -- One InputText measure (MeasureTextInput) serves every typed field. EditField places it inside the field's value
 -- button; Enter calls FieldEntered (the text is in TextInput), and Enter, Esc and clicking elsewhere all call EndEdit.
 local PAD_X, PAD_Y = 12, 5   -- StyleValue's Padding
-local FIELDS                 -- name -> { meter, minW, number, start(), save(text) }; filled in below
+local FIELDS                 -- name -> { meter, minW, number, place(m), start(), save(text) }; filled in below
 local editing = nil          -- the field being typed in
 
 -- the value buttons' normal hover feedback, also restored by EndEdit
@@ -935,32 +1114,39 @@ end
 
 function EditField(name)
   local f = FIELDS[name]
-  if not f or isDimmed(f.meter) then return end
+  if not f or (not f.place and isDimmed(f.meter)) then return end
   CloseDropdown()
   if editing then EndEdit() end
   local meterName = f.meter
   local m = SKIN:GetMeter(meterName)
-  -- widen the button leftward (it is right-aligned) when its text is short, so there is room to type
-  if m:GetW() < f.minW then
-    SKIN:Bang('!SetOption', meterName, 'W', f.minW - 2 * PAD_X)
+  local x, y, w, h
+  if f.place then
+    -- a field with no value button (a custom colour's chip): the box goes where place() says
+    x, y, w, h = f.place(m)
+  else
+    -- widen the button leftward (it is right-aligned) when its text is short, so there is room to type
+    if m:GetW() < f.minW then
+      SKIN:Bang('!SetOption', meterName, 'W', f.minW - 2 * PAD_X)
+    end
+    -- keep the button as the box's frame: lit, with its text hidden and hover turned off while typing
+    SKIN:Bang('!SetOption', meterName, 'SolidColor', SKIN:GetVariable('ColorPillHover'))
+    SKIN:Bang('!SetOption', meterName, 'FontColor', '0,0,0,0')
+    SKIN:Bang('!SetOption', meterName, 'FontEffectColor', '0,0,0,0')
+    SKIN:Bang('!SetOption', meterName, 'MouseOverAction', '')
+    SKIN:Bang('!SetOption', meterName, 'MouseLeaveAction', '')
+    SKIN:Bang('!UpdateMeter', meterName)
+    SKIN:Bang('!Redraw')
+    -- right edge from the layout: a right-aligned String meter's GetX depends on how it is asked
+    local right = (tonumber(SKIN:GetVariable('PanelWidth')) or 460) - (tonumber(SKIN:GetVariable('Pad')) or 22)
+    local bw, bh = m:GetW(), m:GetH()
+    x, y, w, h = right - bw + PAD_X, ScreenY(m) + PAD_Y, bw - 2 * PAD_X, bh - 2 * PAD_Y
   end
-  -- keep the button as the box's frame: lit, with its text hidden and hover turned off while typing
-  SKIN:Bang('!SetOption', meterName, 'SolidColor', SKIN:GetVariable('ColorPillHover'))
-  SKIN:Bang('!SetOption', meterName, 'FontColor', '0,0,0,0')
-  SKIN:Bang('!SetOption', meterName, 'FontEffectColor', '0,0,0,0')
-  SKIN:Bang('!SetOption', meterName, 'MouseOverAction', '')
-  SKIN:Bang('!SetOption', meterName, 'MouseLeaveAction', '')
-  SKIN:Bang('!UpdateMeter', meterName)
-  SKIN:Bang('!Redraw')
-  -- right edge from the layout: a right-aligned String meter's GetX depends on how it is asked
-  local right = (tonumber(SKIN:GetVariable('PanelWidth')) or 460) - (tonumber(SKIN:GetVariable('Pad')) or 22)
-  local w, h = m:GetW(), m:GetH()
   SKIN:Bang('!SetVariable', 'TextDefault', f.start())
   SKIN:Bang('!SetOption', 'MeasureTextInput', 'InputNumber', f.number and '1' or '0')
-  SKIN:Bang('!SetOption', 'MeasureTextInput', 'X', right - w + PAD_X)
-  SKIN:Bang('!SetOption', 'MeasureTextInput', 'Y', ScreenY(m) + PAD_Y)
-  SKIN:Bang('!SetOption', 'MeasureTextInput', 'W', w - 2 * PAD_X)
-  SKIN:Bang('!SetOption', 'MeasureTextInput', 'H', h - 2 * PAD_Y)
+  SKIN:Bang('!SetOption', 'MeasureTextInput', 'X', x)
+  SKIN:Bang('!SetOption', 'MeasureTextInput', 'Y', y)
+  SKIN:Bang('!SetOption', 'MeasureTextInput', 'W', w)
+  SKIN:Bang('!SetOption', 'MeasureTextInput', 'H', h)
   SKIN:Bang('!UpdateMeasure', 'MeasureTextInput')
   editing = name
   SKIN:Bang('!CommandMeasure', 'MeasureTextInput', 'ExecuteBatch 1')
@@ -968,8 +1154,10 @@ end
 
 function EndEdit()
   if not editing then return end
-  local meterName = FIELDS[editing].meter
+  local f = FIELDS[editing]
   editing = nil
+  if f.place then return end   -- (it changed nothing to put back)
+  local meterName = f.meter
   SKIN:Bang('!SetOption', meterName, 'W', '')
   SKIN:Bang('!SetOption', meterName, 'SolidColor', SKIN:GetVariable('ColorPill'))
   SKIN:Bang('!SetOption', meterName, 'FontColor', SKIN:GetVariable('ColorMain'))
@@ -1012,8 +1200,22 @@ function EditCity() EditField('city') end
 EndEditCity = EndEdit
 
 -- ---------- dropdown (settings with more than two options, and the profile menus) ----------
--- Opens under (or above) value button `meterName`: items are labels, `sel` is the one to light, pick(i) runs on a click
-local function openList(key, meterName, items, sel, pick)
+-- Opens under (or above) value button `meterName`: items are labels, `sel` is the one to light, pick(i) runs on a click.
+-- opts (optional): sw = per item a list of hex colours shown as a strip left of its label (false: none),
+-- alt = function(i) run on a right-click, fixed = the button isn't in the scrolling container (the Colors tab)
+local SW_W = 72   -- room for an item's strip of colours: DDSw is 64 px wide, 10 px in from the item's left
+local function swatchGrad(colors)
+  local parts, n = { '180' }, #colors   -- 180: Rainmeter draws angle 0 right to left
+  for i, h in ipairs(colors) do
+    local c = rgb('#' .. h)
+    parts[#parts + 1] = c .. ' ; ' .. string.format('%.3f', (i - 1) / n + (i > 1 and 0.001 or 0))
+    parts[#parts + 1] = c .. ' ; ' .. string.format('%.3f', i / n)
+  end
+  return table.concat(parts, ' | ')
+end
+local function openList(key, meterName, items, sel, pick, opts)
+  opts = opts or {}
+  local swW = opts.sw and SW_W or 0
   local value = SKIN:GetMeter(meterName)
   local n = math.min(#items, DD_MAX)
   -- As wide as the longest item: each item is 10 px of padding either side of its text, inside 4 px of list. At least
@@ -1028,11 +1230,11 @@ local function openList(key, meterName, items, sel, pick)
     end
   end
   local left = tonumber(SKIN:GetVariable('Left')) or pad
-  local w = math.min(panelW - pad - left, math.max(210, math.ceil(textW) + 2 * 10 + 2 * 4))
+  local w = math.min(panelW - pad - left, math.max(210, math.ceil(textW) + 2 * 10 + 2 * 4 + swW))
   local itemH = tonumber(SKIN:GetVariable('DDItemH')) or 28
   local h = n * itemH + 8
   local x = panelW - pad - w
-  local top = ScreenY(value)   -- (the button may be scrolled)
+  local top = opts.fixed and value:GetY() or ScreenY(value)   -- (the button may be scrolled)
   local y = top + value:GetH() + 4
   -- open upwards when the list would run past the bottom of the panel
   local panelH = tonumber(SKIN:GetVariable('PanelHeight')) or SKIN:GetMeter('MeterPanel'):GetH()
@@ -1044,17 +1246,30 @@ local function openList(key, meterName, items, sel, pick)
   for i = 1, DD_MAX do
     local m = 'DDItem' .. i
     if i <= n then
+      local iw = (opts.sw and opts.sw[i]) and swW or 0   -- room for a swatch only on items that have one
       SKIN:Bang('!SetVariable', 'DDBase' .. i, i == sel and SKIN:GetVariable('ColorPillHover') or '0,0,0,1')
       SKIN:Bang('!SetOption', m, 'Text', items[i])
       SKIN:Bang('!SetOption', m, 'X', x + 4)
       SKIN:Bang('!SetOption', m, 'Y', y + 4 + (i - 1) * itemH)
+      SKIN:Bang('!SetOption', m, 'Padding', (10 + iw) .. ',5,10,5')
+      SKIN:Bang('!SetOption', m, 'W', iw > 0 and (w - 8 - 20 - iw) or '(#DDWidth#-8-20)')
       SKIN:Bang('!ShowMeter', m)
     else
       SKIN:Bang('!HideMeter', m)
     end
+    local sw = i <= n and opts.sw and opts.sw[i]
+    if sw then
+      SKIN:Bang('!SetOption', 'DDSw' .. i, 'Grad', swatchGrad(sw))
+      SKIN:Bang('!SetOption', 'DDSw' .. i, 'X', x + 4 + 10)
+      SKIN:Bang('!SetOption', 'DDSw' .. i, 'Y', y + 4 + (i - 1) * itemH + math.floor((itemH - 16) / 2))
+      SKIN:Bang('!ShowMeter', 'DDSw' .. i)
+    else
+      SKIN:Bang('!HideMeter', 'DDSw' .. i)
+    end
   end
   SKIN:Bang('!ShowMeter', 'DDCatcher'); SKIN:Bang('!ShowMeter', 'DDBack')
   ddKey, ddPick, ddCount, ddSel = key, pick, n, (sel >= 1 and sel <= n) and sel or 0
+  ddAlt = opts.alt
   SKIN:Bang('!UpdateMeter', '*')
   SKIN:Bang('!Redraw')
 end
@@ -1076,6 +1291,277 @@ function PickDropdown(i)
   local pick = ddPick
   CloseDropdown()
   if pick then pick(tonumber(i) or 0) end
+end
+
+-- A right-click on an item, in a list that has a right-click action (the Colors tab's saved colours: delete)
+function PickDropdownAlt(i)
+  local alt = ddAlt
+  if not alt then return end
+  CloseDropdown()
+  alt(tonumber(i) or 0)
+end
+
+-- ---------- Colors tab: ready-made gradients and saved colour sets ----------
+-- Each gradient as every style's custom colours, in ColorVariants.cs's order (see CUSTOM): Halftone's background and
+-- dots from dark to light, Riso waves' paper and two inks, Halftone moon's sky and dots from dark to light
+local GRADIENTS = {
+  { name = 'Sunset',    halftone = '1a0b2e 4a1259 9c2a5b e0503a f59b42 ffe08a', riso = 'fff1e0 e0503a 5a1a6b', moon = '1a0b2e 9c2a5b ffd38a' },
+  { name = 'Ocean',     halftone = '031a2b 05445e 0a7c8c 2eb5a8 8de0c8 e6fff5', riso = 'eef7f6 0a6c8c 053050', moon = '031a2b 0a6c8c bff3ec' },
+  { name = 'Viridis',   halftone = '0d0716 440154 3b528b 21918c 5ec962 fde725', riso = 'f7f7e8 21918c 440154', moon = '0d0716 3b528b fde725' },
+  { name = 'Magma',     halftone = '050310 3b0f70 8c2981 de4968 fe9f6d fcfdbf', riso = 'fcf6e6 de4968 3b0f70', moon = '050310 8c2981 fcfdbf' },
+  { name = 'Synthwave', halftone = '120024 2d0b5a 7a1fa2 ff2e97 ff9e3d fff36b', riso = '1a0533 ff2e97 22e3ff', moon = '120024 ff2e97 22e3ff' },
+  { name = 'Pastel',    halftone = 'fffaf5 9d8fc6 c3a5d9 f4b6c2 ffd6a5 fdffb6', riso = 'fffaf5 f4a6b8 9fc8e8', moon = '3c3f66 b8a4e3 fde2f3' },
+  { name = 'Mono',      halftone = '0a0a0a 333333 666666 999999 cccccc ffffff', riso = 'f2f0ea 1a1a1a 8a8a8a', moon = '000000 555555 f0f0f0' },
+  { name = 'Vaporwave', halftone = '1b1035 6a2c91 b967ff ff71ce 01cdfe 05ffa1', riso = 'fff0f8 ff71ce 01cdfe', moon = '1b1035 b967ff 01cdfe' },
+}
+local function gradientColors(g, style)
+  local list = {}
+  for h in (g[style] or ''):gmatch('%x+') do list[#list + 1] = h end
+  return list
+end
+
+-- Gradients (under the chips): a list of them, each with its colours; a click uses it as the style's custom colours
+function ColorGradients()
+  local style = colorStyle
+  if not style or not CUSTOM[style] then return end
+  if editing then EndEdit() end
+  PickerClose()
+  if ddKey == 'gradients' then CloseDropdown(); return end
+  local items, sw, sel, chosen = {}, {}, 0, chosenColor()
+  for i, g in ipairs(GRADIENTS) do
+    items[i], sw[i] = g.name, gradientColors(g, style)
+    if customId(sw[i]) == chosen then sel = i end
+  end
+  openList('gradients', 'MeterColorGradients', items, sel, function(i)
+    local g = GRADIENTS[i]
+    if g and style == colorStyle then chooseCustom(style, gradientColors(g, style)) end
+  end, { sw = sw, fixed = true })
+end
+
+-- Saved colour sets, in @Resources\ColorSets.txt (not Settings.inc, so loading a widget profile keeps them; sync.ps1
+-- and Update Loopscape leave files they don't ship alone), one per line: style|custom-rrggbb-...|name
+local SETS_MAX = 7   -- per style: with "Save these colours" the list shows all 8 items
+local function setsPath() return SKIN:GetVariable('@') .. 'ColorSets.txt' end
+local function readSets()
+  local sets, seen = {}, {}
+  local f = io.open(setsPath(), 'r')
+  if not f then return sets end
+  for line in f:lines() do
+    local st, id, name = line:match('^%s*(%w+)|(custom%-[%x%-]+)|(.-)%s*$')
+    if st then
+      st, id = st:lower(), id:lower()
+      if customColors(st, id) and not seen[st .. '|' .. id] then
+        seen[st .. '|' .. id] = true
+        sets[#sets + 1] = { style = st, id = id, name = name ~= '' and name or 'Saved' }
+      end
+    end
+  end
+  f:close()
+  return sets
+end
+-- (written to a .tmp file first and swapped in only when that worked, so a failed write keeps the sets there were)
+local function writeSets(sets)
+  local path = setsPath()
+  local tmp = path .. '.tmp'
+  local f = io.open(tmp, 'w')
+  if not f then return end
+  local ok = f:write('; Loopscape saved colours (Settings panel > Colors > Saved colours): style|colours|name\n')
+  for _, x in ipairs(sets) do ok = ok and f:write(x.style, '|', x.id, '|', x.name, '\n') end
+  ok = f:close() and ok
+  if not ok then os.remove(tmp); return end
+  os.remove(path)
+  os.rename(tmp, path)
+end
+local function setsOf(style)
+  local list = {}
+  for _, x in ipairs(readSets()) do if x.style == style then list[#list + 1] = x end end
+  return list
+end
+
+-- Saves the shown style's colours (its custom ones, or the preset's it uses) as `text`. The same colours saved again
+-- get the new name; a style with SETS_MAX sets saves no more.
+local function saveSet(text)
+  local style = colorStyle
+  if not style or not CUSTOM[style] then return end
+  -- (no , : ; or |: the file splits on |)
+  local name = cleanText((cleanText(text):gsub('[,:;|]', ' '))):sub(1, 32):match('^(.-)%s*$')
+  if name == '' then return end
+  -- the colours in use: a preset's own (not the custom ones remembered from before), else the custom ones
+  local list, chosen = nil, colorChoice()[style] or 'original'
+  if not isCustom(chosen) then
+    for _, o in ipairs(colorOpts[style] or {}) do
+      if o.id == chosen and #o.all == #CUSTOM[style].names then list = o.all end
+    end
+  end
+  local id = customId(list or customFor(style))
+  local sets, count, found = readSets(), 0, false
+  for _, x in ipairs(sets) do
+    if x.style == style then
+      count = count + 1
+      if x.id == id then x.name, found = name, true end
+    end
+  end
+  if not found then
+    if count >= SETS_MAX then return end
+    sets[#sets + 1] = { style = style, id = id, name = name }
+  end
+  writeSets(sets)
+end
+
+-- Saved colours (under the chips): save the colours in use, or load or (right-click) delete a set of the shown style
+function ColorSaved()
+  local style = colorStyle
+  if not style or not CUSTOM[style] then return end
+  if editing then EndEdit() end
+  PickerClose()
+  if ddKey == 'colorsets' then CloseDropdown(); return end
+  local sets = setsOf(style)
+  local full = #sets >= SETS_MAX
+  local items, sw, sel, chosen = {}, { false }, 0, chosenColor()
+  items[1] = full and 'Full: right-click a set to delete it'
+             or (#sets > 0 and '+ Save these (right-click a set to delete)' or '+ Save these colours')
+  for i, x in ipairs(sets) do
+    items[i + 1], sw[i + 1] = x.name, customColors(style, x.id)
+    if x.id == chosen then sel = i + 1 end
+  end
+  openList('colorsets', 'MeterColorSaved', items, sel, function(i)
+    if style ~= colorStyle then return end
+    if i == 1 then
+      if not full then EditField('colorset') end
+    elseif sets[i - 1] then
+      chooseCustom(style, customColors(style, sets[i - 1].id))
+    end
+  end, { sw = sw, fixed = true, alt = function(i)
+    local x = sets[i - 1]
+    if not x then return end
+    local all = readSets()
+    for j = #all, 1, -1 do
+      if all[j].style == x.style and all[j].id == x.id then table.remove(all, j) end
+    end
+    writeSets(all)
+    ColorSaved()
+  end })
+end
+
+-- ---------- Colors tab: the colour picker for a custom colour's chip ----------
+-- A square of saturation (left to right) and brightness (top to bottom) for the hue picked on the strip under it, the
+-- new colour and its code beside them, Use and Type a code (the text box, for a code or a name). Only Use changes the
+-- wallpaper, so trying colours costs nothing. The meters (Group ColorPicker) are drawn from PickerX/PickerY.
+local PICK_W, PICK_H, SQ_W, SQ_H, STRIP_W = 300, 170, 180, 120, 180
+-- pickerChip (declared with the dropdown's state): the chip it picks for, or nil when it is closed
+local ph, ps, pv = 0, 0, 0     -- hue (0 to 360), saturation and brightness (0 to 1)
+
+local function hsvToHex(h, s, v)
+  h = (h % 360) / 60
+  local i = math.floor(h)
+  local f = h - i
+  local p, q, t = v * (1 - s), v * (1 - s * f), v * (1 - s * (1 - f))
+  local r, g, b
+  if i == 0 then r, g, b = v, t, p elseif i == 1 then r, g, b = q, v, p elseif i == 2 then r, g, b = p, v, t
+  elseif i == 3 then r, g, b = p, q, v elseif i == 4 then r, g, b = t, p, v else r, g, b = v, p, q end
+  local function byte(x) return math.max(0, math.min(255, math.floor(x * 255 + 0.5))) end
+  return string.format('%02x%02x%02x', byte(r), byte(g), byte(b))
+end
+local function hexToHsv(hex)
+  local r, g, b = tonumber(hex:sub(1, 2), 16) / 255, tonumber(hex:sub(3, 4), 16) / 255, tonumber(hex:sub(5, 6), 16) / 255
+  local mx, mn = math.max(r, g, b), math.min(r, g, b)
+  local d, h = mx - mn, 0
+  if d > 0 then
+    if mx == r then h = 60 * (((g - b) / d) % 6)
+    elseif mx == g then h = 60 * ((b - r) / d + 2)
+    else h = 60 * ((r - g) / d + 4) end
+  end
+  return h, mx > 0 and d / mx or 0, mx
+end
+local function clamp01(x) return math.max(0, math.min(1, x)) end
+
+local function drawPicker()
+  local px, py = tonumber(SKIN:GetVariable('PickerX')) or 0, tonumber(SKIN:GetVariable('PickerY')) or 0
+  local hex = hsvToHex(ph, ps, pv)
+  SKIN:Bang('!SetVariable', 'PickerHue', rgb('#' .. hsvToHex(ph, 1, 1)))
+  SKIN:Bang('!SetVariable', 'PickerNew', rgb('#' .. hex))
+  SKIN:Bang('!SetVariable', 'PickerMX', math.floor(px + 12 + ps * SQ_W + 0.5))
+  SKIN:Bang('!SetVariable', 'PickerMY', math.floor(py + 12 + (1 - pv) * SQ_H + 0.5))
+  SKIN:Bang('!SetVariable', 'PickerHX', math.floor(px + 12 + ph / 360 * STRIP_W + 0.5))
+  SKIN:Bang('!SetOption', 'PickerHexText', 'Text', '#' .. hex:upper())
+  SKIN:Bang('!UpdateMeterGroup', 'ColorPicker')
+  SKIN:Bang('!Redraw')
+end
+
+function PickerClose()
+  if not pickerChip then return end
+  pickerChip = nil
+  SKIN:Bang('!HideMeterGroup', 'ColorPicker')
+  SKIN:Bang('!Redraw')
+end
+
+-- Opens the picker for chip k, above it (below it when there's no room), starting from the chip's colour
+function PickerOpen(k)
+  k = tonumber(k)
+  local colors = colorStyle and customColors(colorStyle, chosenColor())
+  if not k or not colors or not colors[k] then return end
+  if editing then EndEdit() end
+  if ddKey then CloseDropdown() end
+  if pickerChip == k then PickerClose(); return end
+  local m = SKIN:GetMeter('MeterCChip' .. k)
+  local panelW, pad = tonumber(SKIN:GetVariable('PanelWidth')) or 460, tonumber(SKIN:GetVariable('Pad')) or 22
+  local py = m:GetY() - PICK_H - 8
+  if py < 4 then py = m:GetY() + m:GetH() + 8 end
+  SKIN:Bang('!SetVariable', 'PickerX', panelW - pad - PICK_W)
+  SKIN:Bang('!SetVariable', 'PickerY', py)
+  pickerChip = k
+  ph, ps, pv = hexToHsv(colors[k])
+  SKIN:Bang('!ShowMeterGroup', 'ColorPicker')
+  drawPicker()
+end
+
+-- A click in the square (x, y from its top left corner): saturation and brightness
+function PickerSV(x, y)
+  if not pickerChip then return end
+  ps, pv = clamp01((tonumber(x) or 0) / SQ_W), clamp01(1 - (tonumber(y) or 0) / SQ_H)
+  drawPicker()
+end
+
+-- A click on the strip (x from its left end): the hue. On a grey, white or black, the hue at full colour, so it shows.
+function PickerHue(x)
+  if not pickerChip then return end
+  ph = math.max(0, math.min(STRIP_W - 0.01, tonumber(x) or 0)) / STRIP_W * 360
+  if ps == 0 then ps = 1 end
+  if pv == 0 then pv = 1 end
+  drawPicker()
+end
+
+-- The arrow keys: Left / Right move the hue, Up / Down the brightness. True if the key was one of them.
+function PickerStep(name)
+  if not pickerChip then return false end
+  if name == 'left' or name == 'right' then
+    ph = (ph + (name == 'right' and 10 or -10)) % 360
+    if ps == 0 then ps = 1 end
+    if pv == 0 then pv = 1 end
+  elseif name == 'up' or name == 'down' then
+    pv = clamp01(pv + (name == 'up' and 0.1 or -0.1))
+  else
+    return false
+  end
+  drawPicker()
+  return true
+end
+
+-- Use: puts the new colour on the chip, which changes the wallpaper
+function PickerUse()
+  local k = pickerChip
+  if not k then return end
+  local hex = hsvToHex(ph, ps, pv)
+  PickerClose()
+  setChip(k, hex)
+end
+
+-- Type a code: the text box over the chip, for a code like FF8800 or a name like teal
+function PickerType()
+  local k = pickerChip
+  if not k then return end
+  PickerClose()
+  EditField('chip' .. k)
 end
 
 -- Clicking a value: two options toggle; more options open a dropdown list
@@ -1249,6 +1735,31 @@ FIELDS = {
   bottom = { meter = 'MeterVal19', minW = 120, number = true,
              start = function() return SKIN:GetVariable('SnapBottomMargin', '76') end, save = setBottom },
 }
+-- the custom colours' chips (Colors tab): a box a little wider than the chip, over it, kept inside the panel
+for k = 1, CHIPS do
+  FIELDS['chip' .. k] = { meter = 'MeterCChip' .. k,
+    place = function(m)
+      local right = (tonumber(SKIN:GetVariable('PanelWidth')) or 460) - (tonumber(SKIN:GetVariable('Pad')) or 22)
+      local w = 96
+      return math.min(m:GetX(), right - w), m:GetY() + 2, w, 18
+    end,
+    start = function()
+      local colors = colorStyle and customColors(colorStyle, colorChoice()[colorStyle])
+      return colors and colors[k] and ('#' .. colors[k]:upper()) or ''
+    end,
+    save = function(text) setChip(k, text) end }
+end
+-- a saved colour set's name: a box over Saved colours, which opens with the next free "Mine N"
+FIELDS.colorset = { meter = 'MeterColorSaved',
+  place = function(m) return m:GetX(), m:GetY() + 4, 200, 18 end,
+  start = function()
+    local names = {}
+    for _, x in ipairs(setsOf(colorStyle)) do names[x.name] = true end
+    local n = 1
+    while names['Mine ' .. n] do n = n + 1 end
+    return 'Mine ' .. n
+  end,
+  save = saveSet }
 for i = 1, PROFILES do
   FIELDS['profile' .. i] = { meter = 'MeterVal' .. (23 + i), minW = 180,
     start = function() return profileName(i, readProfile(i)) end,
@@ -1398,7 +1909,9 @@ local function focusable()
   for i = 1, #TILES do take('MeterTile' .. i) end
   for i = 1, #WIDGET_TILES do take('MeterWTile' .. i) end
   for i = 1, 3 do take('MeterCSTile' .. i) end
-  for i = 1, 6 do take('MeterCTile' .. i) end
+  for i = 1, 7 do take('MeterCTile' .. i) end
+  for i = 1, 6 do take('MeterCChip' .. i) end
+  take('MeterColorGradients'); take('MeterColorSaved')
   table.sort(list, function(a, b)
     if a.y ~= b.y then return a.y < b.y end
     return a.x < b.x
@@ -1469,6 +1982,15 @@ end
 
 function Key(name)
   if editing then return end   -- (the text box has the keys: Loopscape sends none while it is open)
+  if pickerChip then
+    -- the colour picker: Left and Right change the hue, Up and Down the brightness, Enter or Space uses the colour,
+    -- Tab types a code, Esc closes it, any other key closes it and does its own thing
+    if name == 'enter' or name == 'space' then PickerUse(); return end
+    if name == 'tab' then PickerType(); return end
+    if PickerStep(name) then return end
+    PickerClose()
+    if name == 'escape' then return end
+  end
   if name == 'ctrl+tab' then nextTab(1)
   elseif name == 'ctrl+shift+tab' then nextTab(-1)
   elseif name == 'tab' then moveFocus(1)

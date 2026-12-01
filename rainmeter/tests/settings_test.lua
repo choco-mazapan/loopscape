@@ -246,4 +246,146 @@ return {
     run(skin, "Key('ctrl+tab')")
     t.check(var(skin, 'Tab') == tab, 'Ctrl+Tab should not switch tabs while typing')
   end },
+
+  { 'Colors tab: Custom keeps colours of your own, typed into its chips, and broken ones fall back', function(t)
+    local skin = panel(t)
+    local function shown(name) return not skin.meters[name:lower()]:hidden() end
+    local function chosen(style) return (var(skin, 'WallColors') or ''):match(style .. ':([%w%-]+)') end
+    -- the list Loopscape writes (ColorVariants.cs WriteList), cut down to a few options
+    local dir = skin.sandbox .. '/Home/Loopscape/colors'
+    os.execute("mkdir -p '" .. dir .. "'")
+    local f = assert(io.open(dir .. '/colors.txt', 'w'))
+    f:write('; Colour options\n',
+      'halftone|original|Original|#051A4D,#0F52A6,#EDF2E0|#030408,#03050F,#051A4D,#0F52A6,#73B3E0,#EDF2E0\n',
+      'halftone|ember|Ember|#4A0D06,#B8360F,#FBE7C6|#050302,#0A0503,#4A0D06,#B8360F,#F29A3A,#FBE7C6\n',
+      'riso|original|Original|#F5F0E3,#F5428C,#0C82A3|#F5F0E3,#F5428C,#0C82A3\n',
+      'moon|original|Original|#030408,#4D5C8F,#F2F0DB|#030408,#4D5C8F,#F2F0DB\n')
+    f:close()
+    run(skin, "ShowTab('Colors')")
+    run(skin, 'PickColorStyle(1)')   -- halftone: a background and five dot colours
+    t.check(not shown('MeterCChip1'), 'the chips should be hidden until Custom is picked')
+    run(skin, 'PickColor(7)')
+    local id = chosen('halftone') or ''
+    t.check(id:match('^custom%-%x%x%x%x%x%x' .. string.rep('%-%x%x%x%x%x%x', 5) .. '$') ~= nil,
+      'Custom should store six hex codes for halftone, stored ' .. id)
+    for k = 1, 6 do t.check(shown('MeterCChip' .. k), 'chip ' .. k .. ' should show while Custom is chosen') end
+    t.check(var(skin, 'WallCustomColors'):find(id, 1, true) ~= nil, 'the custom colours should be kept in WallCustomColors')
+
+    -- type a colour into the second chip, as the text box would
+    for _, typed in ipairs({ { 'teal', '12a4a4' }, { '#F80', 'ff8800' }, { '10, 20, 30', '0a141e' } }) do
+      run(skin, "EditField('chip2')")
+      skin:setVariable('TextInput', typed[1])
+      run(skin, 'FieldEntered()'); run(skin, 'EndEdit()')
+      local second = (chosen('halftone') or ''):match('^custom%-%x+%-(%x+)')
+      t.check(second == typed[2], 'typing ' .. typed[1] .. ' should set the second colour to ' .. typed[2] .. ', not ' .. tostring(second))
+    end
+    local before = chosen('halftone')
+    run(skin, "EditField('chip2')")
+    skin:setVariable('TextInput', 'not a colour')
+    run(skin, 'FieldEntered()'); run(skin, 'EndEdit()')
+    t.check(chosen('halftone') == before, 'something that is not a colour should change nothing')
+
+    -- a preset, then Custom again: the custom colours come back
+    run(skin, 'PickColor(2)')
+    t.check(not shown('MeterCChip1'), 'the chips should hide for a preset')
+    run(skin, 'PickColor(7)')
+    t.check(chosen('halftone') == before, 'picking Custom again should bring back the last custom colours')
+
+    -- riso has three colours; a broken value shows the original colours' tile lit and no chips
+    run(skin, 'PickColorStyle(2)')
+    run(skin, 'PickColor(7)')
+    t.check((chosen('riso') or ''):match('^custom%-%x+%-%x+%-%x+$') ~= nil, 'riso custom should have three colours')
+    t.check(not shown('MeterCChip4'), 'riso should show only three chips')
+    skin:setVariable('WallColors', 'halftone:custom-040208-08040f-2a0f52-7a32b0-e08ad0-fbe8f0!,riso:custom-123456,moon:original')
+    run(skin, 'PickColorStyle(1)')
+    t.check(not shown('MeterCChip1'), 'broken custom colours should not show chips')
+    t.check(var(skin, 'CTileBase1') == var(skin, 'ColorSel'), 'broken custom colours should light Original')
+  end },
+
+  { 'Colors tab: the colour picker, ready-made gradients and saved colour sets', function(t)
+    local skin = panel(t)
+    local function shown(name) return not skin.meters[name:lower()]:hidden() end
+    local function chosen(style) return (var(skin, 'WallColors') or ''):match(style .. ':([%w%-]+)') end
+    local dir = skin.sandbox .. '/Home/Loopscape/colors'
+    os.execute("mkdir -p '" .. dir .. "'")
+    local f = assert(io.open(dir .. '/colors.txt', 'w'))
+    f:write('; Colour options\n',
+      'halftone|original|Original|#051A4D,#0F52A6,#EDF2E0|#030408,#03050F,#051A4D,#0F52A6,#73B3E0,#EDF2E0\n',
+      'riso|original|Original|#F5F0E3,#F5428C,#0C82A3|#F5F0E3,#F5428C,#0C82A3\n',
+      'moon|original|Original|#030408,#4D5C8F,#F2F0DB|#030408,#4D5C8F,#F2F0DB\n')
+    f:close()
+    run(skin, "ShowTab('Colors')")
+    run(skin, 'PickColorStyle(1)')
+    t.check(shown('MeterColorGradients') and shown('MeterColorSaved'), 'Gradients and Saved colours should show for halftone')
+    run(skin, 'PickColor(7)')
+
+    -- the picker: opens on a chip at its colour, a click in the square and on the strip, Use puts it on the chip
+    run(skin, 'PickerOpen(2)')
+    t.check(shown('PickerSquare') and shown('PickerUse'), 'a click on a chip should open the colour picker')
+    run(skin, 'PickerHue(60)')      -- a third of the way: green
+    run(skin, 'PickerSV(180,0)')    -- top right: full colour
+    t.check(skin:option('PickerHexText', 'Text') == '#00FF00', 'the picker should show #00FF00, shows ' .. tostring(skin:option('PickerHexText', 'Text')))
+    local before = chosen('halftone')
+    t.check(before:match('^custom%-%x+%-(%x+)') ~= '00ff00', 'the colour should not change before Use')
+    run(skin, 'PickerUse()')
+    t.check(not shown('PickerSquare'), 'Use should close the picker')
+    t.check((chosen('halftone') or ''):match('^custom%-%x+%-(%x+)') == '00ff00', 'Use should set the second colour to 00ff00, set ' .. tostring(chosen('halftone')))
+    run(skin, 'PickerOpen(1)'); run(skin, "Key('escape')")
+    t.check(not shown('PickerSquare'), 'Esc should close the picker')
+    run(skin, 'PickerOpen(1)'); run(skin, 'PickerType()')
+    t.check(not shown('PickerSquare'), 'Type a code should close the picker for the text box')
+    run(skin, 'EndEdit()')
+    -- by keyboard: arrows change the colour, Enter uses it, Tab goes to the text box
+    local keyed = chosen('halftone')
+    run(skin, 'PickerOpen(3)')
+    local start = var(skin, 'PickerNew')
+    run(skin, "Key('right')")
+    t.check(var(skin, 'PickerNew') ~= start, 'the right arrow should change the colour in the picker')
+    run(skin, "Key('enter')")
+    t.check(not shown('PickerSquare'), 'Enter should close the picker')
+    t.check(chosen('halftone') ~= keyed, 'Enter should put the new colour on the chip')
+    run(skin, 'PickerOpen(1)'); run(skin, "Key('tab')")
+    t.check(not shown('PickerSquare'), 'Tab should go from the picker to the text box')
+    run(skin, 'EndEdit()')
+    -- the tiles under the picker or a list don't react: no lit tile, no preview, no pick
+    local tilesBefore, under = chosen('halftone'), var(skin, 'CTileBase1')
+    run(skin, 'PickerOpen(1)')
+    run(skin, 'ColorHover(1)')
+    t.check(var(skin, 'CTileBase1') == under, 'a tile under the picker should not light up')
+    run(skin, 'PickColor(1)'); run(skin, 'PickColorStyle(2)')
+    t.check(chosen('halftone') == tilesBefore and shown('PickerSquare'), 'a click on a tile under the picker should do nothing')
+    run(skin, 'PickerClose()')
+    run(skin, 'ColorGradients()'); run(skin, 'ColorHover(1)')
+    t.check(var(skin, 'CTileBase1') == under, 'a tile under the Gradients list should not light up')
+    run(skin, 'CloseDropdown()'); run(skin, 'ColorHover(1)')
+    t.check(var(skin, 'CTileBase1') == var(skin, 'ColorTileHover'), 'with nothing open, the tile should light up again')
+    run(skin, 'ColorHover(0)')
+
+    -- a gradient fills every chip, for each style its own number of colours
+    run(skin, 'ColorGradients()')
+    t.check(listOpen(skin), 'Gradients should open a list')
+    t.check(shown('DDSw1'), 'each gradient should show its colours')
+    run(skin, 'PickDropdown(7)')   -- Mono
+    t.check(chosen('halftone') == 'custom-0a0a0a-333333-666666-999999-cccccc-ffffff', 'Mono should fill the six chips, got ' .. tostring(chosen('halftone')))
+    run(skin, 'PickColorStyle(2)')
+    run(skin, 'ColorGradients()'); run(skin, 'PickDropdown(1)')   -- Sunset
+    t.check(chosen('riso') == 'custom-fff1e0-e0503a-5a1a6b', 'Sunset should fill riso\'s three chips, got ' .. tostring(chosen('riso')))
+
+    -- saved colours: save, change, load back, delete; in their own file, so a widget profile does not overwrite them
+    run(skin, 'ColorSaved()'); run(skin, 'PickDropdown(1)')
+    skin:setVariable('TextInput', 'Warm, | dusk')
+    run(skin, 'FieldEntered()'); run(skin, 'EndEdit()')
+    local sets = io.open(var(skin, '@') .. 'ColorSets.txt', 'r')
+    local text = sets and sets:read('*a') or ''
+    if sets then sets:close() end
+    t.check(text:find('riso|custom-fff1e0-e0503a-5a1a6b|Warm dusk', 1, true) ~= nil, 'the set should be saved with its name, file: ' .. text)
+    run(skin, 'ColorGradients()'); run(skin, 'PickDropdown(7)')   -- Mono
+    run(skin, 'ColorSaved()')
+    t.check(skin:option('DDItem2', 'Text') == 'Warm dusk', 'the saved set should be listed, item 2 is ' .. tostring(skin:option('DDItem2', 'Text')))
+    run(skin, 'PickDropdown(2)')
+    t.check(chosen('riso') == 'custom-fff1e0-e0503a-5a1a6b', 'loading the set should bring its colours back')
+    run(skin, 'ColorSaved()'); run(skin, 'PickDropdownAlt(2)')
+    t.check(listOpen(skin) and shown('DDItem1') and not shown('DDItem2'), 'a right-click should delete the set and show the list again')
+    run(skin, 'CloseDropdown()')
+  end },
 }

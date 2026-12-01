@@ -118,6 +118,13 @@ static partial class Loopscape
         return cube;
     }
 
+    // True while the table of the colours picked for a video is still being made (LutFor gives "" meanwhile)
+    static bool LutPending(string video)
+    {
+        string id = ColorOption(video);
+        return id != null && ColorVariants.ReadyCube(StyleName(video), id) == null;
+    }
+
     // Every style Loopscape knows (bundled, or downloadable via styles.json), split into day and night
     static List<string> KnownStyles(bool night)
     {
