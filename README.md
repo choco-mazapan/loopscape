@@ -61,7 +61,9 @@ Bouncing logo is also a night style.
 
 Halftone, Riso waves and Halftone moon come in other colours too. Pick one in **Settings → Colors**: hover a colour tile to preview it, click it to use it. The video is recoloured while it plays, so there's nothing extra to download.
 
-To use your own colours, click **Custom**, then click one of the colour chips beside it and type a colour: a code such as `#FF8800`, or a name such as *teal*. Loopscape remembers your custom colours when you switch to another option.
+To use your own colours, click **Custom**, then click one of the colour chips beside it. A colour picker opens: pick a shade on the strip and the square, then click **Use**. To enter a code such as `#FF8800` or a name such as *teal*, click **Type**. Loopscape remembers your custom colours when you switch to another option.
+
+**Gradients** fills every chip at once from a ready-made gradient, such as Sunset, Ocean, Viridis or Vaporwave. **Saved colours** keeps the colours you like as a named set: click **+ Save these colours** to save them, click a set to load it again, or right-click a set to delete it.
 
 ## Widgets
 
