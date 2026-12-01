@@ -406,7 +406,7 @@ for ($i = 1; $i -le 3; $i++) {
   A "[MeterCSTile$i]"; A 'Meter=String'; A 'MeterStyle=StyleText | StyleTile'; A 'Group=TabColors'; A 'Hidden=1'
   A "Text=$($colorStyles[$i-1])"; A "X=(#Left#+#TileW#/2+$($i-1)*(#TileW#+#TileGap#))"; A "Y=($CY+22+#TileH#/2)"
   A "SolidColor=[#CSTileBase$i]"; A "FontColor=[#CSTileFont$i]"
-  A "MouseOverAction=[!SetOption MeterCSTile$i SolidColor #ColorTileHover#][!UpdateMeter MeterCSTile$i][!Redraw]"
+  A "MouseOverAction=[!CommandMeasure MeasureSettings `"StyleHover($i)`"]"
   A "MouseLeaveAction=[!SetOption MeterCSTile$i SolidColor `"[#*CSTileBase$i*]`"][!UpdateMeter MeterCSTile$i][!Redraw]"
   A "LeftMouseUpAction=[!CommandMeasure MeasureSettings `"PickColorStyle($i)`"]"
   A ''

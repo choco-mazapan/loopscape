@@ -463,6 +463,11 @@ local ddPick = nil   -- function(i) run when item i is picked
 local ddCount = 0    -- how many items the open list shows
 local ddSel = 0      -- the lit item: the current value when it opens, then moved by the arrow keys (0: none)
 local ddAlt = nil    -- function(i) run when item i is right-clicked, or nil
+local pickerChip = nil   -- Colors tab: the chip the colour picker is open for, or nil when it is closed
+
+-- A list or the colour picker is open. Rainmeter still sends mouse-over to meters under them, so the Colors tab's
+-- tiles check this and don't light, preview or pick through a popup.
+local function popupOpen() return ddKey ~= nil or pickerChip ~= nil end
 
 -- Note: the value buttons have no tooltips on purpose. Rainmeter shows a meter's tooltip even under the dropdown,
 -- and changing ToolTipText at runtime leaves orphaned tooltip windows on screen.
@@ -1002,15 +1007,25 @@ end
 
 function PickColorStyle(i)
   local s = COLOR_STYLES[tonumber(i) or 0]
-  if not s then return end
+  if not s or popupOpen() then return end
   colorStyle, colorHovered = s, 0
   if PickerClose then PickerClose() end
   showColors()
 end
 
 function ColorHover(i)
-  colorHovered = tonumber(i) or 0
+  i = tonumber(i) or 0
+  if popupOpen() then i = 0 end   -- under the picker or a list: no preview
+  colorHovered = i
   showColors()
+end
+
+-- A style tile under the mouse lights up, but not through the picker or a list
+function StyleHover(i)
+  if popupOpen() then return end
+  SKIN:Bang('!SetOption', 'MeterCSTile' .. i, 'SolidColor', SKIN:GetVariable('ColorTileHover'))
+  SKIN:Bang('!UpdateMeter', 'MeterCSTile' .. i)
+  SKIN:Bang('!Redraw')
 end
 
 -- Uses option `id` for `style`
@@ -1039,7 +1054,7 @@ end
 
 function PickColor(i)
   local o = tileOption(tonumber(i) or 0)
-  if not o then return end
+  if not o or popupOpen() then return end
   if PickerClose then PickerClose() end
   if o.custom then chooseCustom(colorStyle, customFor(colorStyle)) else chooseColor(colorStyle, o.id) end
 end
@@ -1433,7 +1448,7 @@ end
 -- new colour and its code beside them, Use and Type a code (the text box, for a code or a name). Only Use changes the
 -- wallpaper, so trying colours costs nothing. The meters (Group ColorPicker) are drawn from PickerX/PickerY.
 local PICK_W, PICK_H, SQ_W, SQ_H, STRIP_W = 300, 170, 180, 120, 180
-local pickerChip = nil         -- the chip it picks for, or nil when it is closed
+-- pickerChip (declared with the dropdown's state): the chip it picks for, or nil when it is closed
 local ph, ps, pv = 0, 0, 0     -- hue (0 to 360), saturation and brightness (0 to 1)
 
 local function hsvToHex(h, s, v)

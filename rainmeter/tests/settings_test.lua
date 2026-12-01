@@ -347,6 +347,19 @@ return {
     run(skin, 'PickerOpen(1)'); run(skin, "Key('tab')")
     t.check(not shown('PickerSquare'), 'Tab should go from the picker to the text box')
     run(skin, 'EndEdit()')
+    -- the tiles under the picker or a list don't react: no lit tile, no preview, no pick
+    local tilesBefore, under = chosen('halftone'), var(skin, 'CTileBase1')
+    run(skin, 'PickerOpen(1)')
+    run(skin, 'ColorHover(1)')
+    t.check(var(skin, 'CTileBase1') == under, 'a tile under the picker should not light up')
+    run(skin, 'PickColor(1)'); run(skin, 'PickColorStyle(2)')
+    t.check(chosen('halftone') == tilesBefore and shown('PickerSquare'), 'a click on a tile under the picker should do nothing')
+    run(skin, 'PickerClose()')
+    run(skin, 'ColorGradients()'); run(skin, 'ColorHover(1)')
+    t.check(var(skin, 'CTileBase1') == under, 'a tile under the Gradients list should not light up')
+    run(skin, 'CloseDropdown()'); run(skin, 'ColorHover(1)')
+    t.check(var(skin, 'CTileBase1') == var(skin, 'ColorTileHover'), 'with nothing open, the tile should light up again')
+    run(skin, 'ColorHover(0)')
 
     -- a gradient fills every chip, for each style its own number of colours
     run(skin, 'ColorGradients()')
