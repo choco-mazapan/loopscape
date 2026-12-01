@@ -98,6 +98,14 @@ A 'DDY=0'
 A 'DDCount=0'
 A 'DDBackW=210'
 foreach ($i in 1..8) { A "DDBase$i=0,0,0,1" }
+A '; Colors tab: the colour picker (settings.lua Picker*): where it is, the hue at full colour, the markers, the new colour'
+A 'PickerX=0'
+A 'PickerY=0'
+A 'PickerHue=255,0,0,255'
+A 'PickerMX=0'
+A 'PickerMY=0'
+A 'PickerHX=0'
+A 'PickerNew=0,0,0,255'
 A '; The text box (MeasureTextInput): what it starts with, and what was typed (settings.lua sets / reads them)'
 A 'TextDefault='
 A 'TextInput='
@@ -398,7 +406,7 @@ for ($i = 1; $i -le 3; $i++) {
   A "[MeterCSTile$i]"; A 'Meter=String'; A 'MeterStyle=StyleText | StyleTile'; A 'Group=TabColors'; A 'Hidden=1'
   A "Text=$($colorStyles[$i-1])"; A "X=(#Left#+#TileW#/2+$($i-1)*(#TileW#+#TileGap#))"; A "Y=($CY+22+#TileH#/2)"
   A "SolidColor=[#CSTileBase$i]"; A "FontColor=[#CSTileFont$i]"
-  A "MouseOverAction=[!SetOption MeterCSTile$i SolidColor #ColorTileHover#][!UpdateMeter MeterCSTile$i][!Redraw]"
+  A "MouseOverAction=[!CommandMeasure MeasureSettings `"StyleHover($i)`"]"
   A "MouseLeaveAction=[!SetOption MeterCSTile$i SolidColor `"[#*CSTileBase$i*]`"][!UpdateMeter MeterCSTile$i][!Redraw]"
   A "LeftMouseUpAction=[!CommandMeasure MeasureSettings `"PickColorStyle($i)`"]"
   A ''
@@ -427,7 +435,7 @@ for ($i = 1; $i -le 7; $i++) {
   A ''
 }
 # while Custom is chosen: a chip per custom colour beside its tile (halftone has six: 6 x 40 + 5 x 7 fits the two
-# columns), each with its name under it. A click opens the text box over the chip (settings.lua EditField).
+# columns), each with its name under it. A click opens the colour picker (settings.lua PickerOpen).
 $KY = "($CY+88+88)"
 for ($i = 1; $i -le 6; $i++) {
   $x = "(#Left#+#TileW#+#TileGap#+$($i-1)*47)"
@@ -435,7 +443,7 @@ for ($i = 1; $i -le 6; $i++) {
   A "Shape=Rectangle 0.5,0.5,39,21,5 | Fill Color [#CChip$i] | StrokeWidth 1 | Stroke Color [#CChipLine$i]"
   A "MouseOverAction=[!SetVariable CChipLine$i 255,255,255,220][!UpdateMeter MeterCChip$i][!Redraw]"
   A "MouseLeaveAction=[!SetVariable CChipLine$i 255,255,255,70][!UpdateMeter MeterCChip$i][!Redraw]"
-  A "LeftMouseUpAction=[!CommandMeasure MeasureSettings `"EditField('chip$i')`"]"
+  A "LeftMouseUpAction=[!CommandMeasure MeasureSettings `"PickerOpen($i)`"]"
   A ''
   A "[MeterCChipName$i]"; A 'Meter=String'; A 'MeterStyle=StyleText | StyleHint'; A 'Group=TabColors'; A 'Hidden=1'
   A 'Text='; A "X=($x+20)"; A "Y=($KY+24)"; A 'W=46'; A 'StringAlign=Center'; A 'FontSize=9'
@@ -444,6 +452,17 @@ for ($i = 1; $i -le 6; $i++) {
 A '; under the Custom row: what the chips are, or what Custom is'
 A '[MeterColorCustomNote]'; A 'Meter=String'; A 'MeterStyle=StyleText | StyleHint'; A 'Group=TabColors'; A 'Hidden=1'
 A 'Text='; A "Y=($KY+46)"; A "W=$CW"; A 'ClipString=2'; A ''
+A '; under it: ready-made gradients and the saved colour sets, each a list (settings.lua ColorGradients, ColorSaved)'
+A '[MeterColorGradients]'; A 'Meter=String'; A 'MeterStyle=StyleText'; A 'Group=TabColors'; A 'Hidden=1'
+A 'Text=Gradients'; A 'X=#Left#'; A "Y=($KY+88)"; A 'FontSize=12'; A 'Padding=12,5,12,5'; A 'SolidColor=#ColorPill#'
+A 'MouseOverAction=[!SetOption MeterColorGradients SolidColor #ColorPillHover#][!UpdateMeter MeterColorGradients][!Redraw]'
+A 'MouseLeaveAction=[!SetOption MeterColorGradients SolidColor #ColorPill#][!UpdateMeter MeterColorGradients][!Redraw]'
+A 'LeftMouseUpAction=[!CommandMeasure MeasureSettings "ColorGradients()"]'; A ''
+A '[MeterColorSaved]'; A 'Meter=String'; A 'MeterStyle=StyleText'; A 'Group=TabColors'; A 'Hidden=1'
+A 'Text=Saved colours'; A 'X=8R'; A 'Y=r'; A 'FontSize=12'; A 'Padding=12,5,12,5'; A 'SolidColor=#ColorPill#'
+A 'MouseOverAction=[!SetOption MeterColorSaved SolidColor #ColorPillHover#][!UpdateMeter MeterColorSaved][!Redraw]'
+A 'MouseLeaveAction=[!SetOption MeterColorSaved SolidColor #ColorPill#][!UpdateMeter MeterColorSaved][!Redraw]'
+A 'LeftMouseUpAction=[!CommandMeasure MeasureSettings "ColorSaved()"]'; A ''
 # an (i) after the COLOURS heading; its tooltip says how the recolouring works. One meter with fixed text: Rainmeter
 # leaves tooltip windows behind when ToolTipText changes at runtime or when two tooltip meters overlap. The circle is
 # filled at alpha 1 so the mouse is over it (not through it) anywhere inside.
@@ -522,7 +541,57 @@ foreach ($i in 1..8) {
   A "MouseOverAction=[!SetOption DDItem$i SolidColor #ColorPill#][!UpdateMeter DDItem$i][!Redraw]"
   A "MouseLeaveAction=[!SetOption DDItem$i SolidColor #DDBase$i#][!UpdateMeter DDItem$i][!Redraw]"
   A "LeftMouseUpAction=[!CommandMeasure MeasureSettings `"PickDropdown($i)`"]"
+  A "RightMouseUpAction=[!CommandMeasure MeasureSettings `"PickDropdownAlt($i)`"]"
   A 'DynamicVariables=1'; A ''
+}
+A '; a strip of colours at the left of an item, for the Colors tab gradients and saved sets (settings.lua sets X, Y'
+A '; and the gradient). No mouse actions, so clicks reach the item under it.'
+foreach ($i in 1..8) {
+  A "[DDSw$i]"; A 'Meter=Shape'; A 'Group=Dropdown'; A 'Hidden=1'; A 'X=0'; A 'Y=0'
+  A 'Shape=Rectangle 0.5,0.5,63,15,4 | Fill LinearGradient Grad | StrokeWidth 1 | Stroke Color 255,255,255,60'
+  A 'Grad=180 | 0,0,0,255 ; 0.0 | 0,0,0,255 ; 1.0'; A ''
+}
+
+# ---- colour picker (Colors tab) ----
+A '; ----- colour picker for a custom colour chip, drawn on top (settings.lua PickerOpen / PickerClose). A square of'
+A '; (Rainmeter draws a gradient angle 0 right to left, so these use 180 and 270.)'
+A '; saturation (left to right) and brightness (top to bottom) for the hue picked on the strip under it. A click sets'
+A '; the new colour; Use puts it on the chip. -----'
+A '[PickerCatcher]'; A 'Meter=Image'; A 'Group=ColorPicker'; A 'Hidden=1'; A 'X=0'; A 'Y=0'; A 'W=#PanelWidth#'; A 'H=#PanelHeight#'
+A 'SolidColor=0,0,0,1'; A 'LeftMouseUpAction=[!CommandMeasure MeasureSettings "PickerClose()"]'; A ''
+A '[PickerBack]'; A 'Meter=Shape'; A 'Group=ColorPicker'; A 'Hidden=1'; A 'X=#PickerX#'; A 'Y=#PickerY#'
+A 'Shape=Rectangle 0,0,300,170,10 | Fill Color 16,18,28,250 | StrokeWidth 1 | Stroke Color 255,255,255,55'
+A 'LeftMouseUpAction=[!Redraw]'; A 'DynamicVariables=1'; A ''
+A '[PickerSquare]'; A 'Meter=Shape'; A 'Group=ColorPicker'; A 'Hidden=1'; A 'X=(#PickerX#+12)'; A 'Y=(#PickerY#+12)'
+A 'Shape=Rectangle 0,0,180,120,3 | Fill LinearGradient White | StrokeWidth 0'
+A 'White=180 | 255,255,255,255 ; 0.0 | #PickerHue# ; 1.0'
+A 'Shape2=Rectangle 0,0,180,120,3 | Fill LinearGradient Dark | StrokeWidth 1 | Stroke Color 255,255,255,50'
+A 'Dark=270 | 0,0,0,0 ; 0.0 | 0,0,0,255 ; 1.0'
+A 'LeftMouseUpAction=[!CommandMeasure MeasureSettings "PickerSV($MouseX$,$MouseY$)"]'
+A 'DynamicVariables=1'; A ''
+A '[PickerSquareMark]'; A 'Meter=Shape'; A 'Group=ColorPicker'; A 'Hidden=1'; A 'X=(#PickerMX#-7)'; A 'Y=(#PickerMY#-7)'
+A 'Shape=Ellipse 7,7,5 | Fill Color 0,0,0,0 | StrokeWidth 2 | Stroke Color 255,255,255,255'
+A 'Shape2=Ellipse 7,7,6.5 | Fill Color 0,0,0,0 | StrokeWidth 1 | Stroke Color 0,0,0,160'
+A 'DynamicVariables=1'; A ''
+A '[PickerStrip]'; A 'Meter=Shape'; A 'Group=ColorPicker'; A 'Hidden=1'; A 'X=(#PickerX#+12)'; A 'Y=(#PickerY#+142)'
+A 'Shape=Rectangle 0,0,180,16,3 | Fill LinearGradient Hues | StrokeWidth 1 | Stroke Color 255,255,255,50'
+A 'Hues=180 | 255,0,0,255 ; 0.0 | 255,255,0,255 ; 0.1667 | 0,255,0,255 ; 0.3333 | 0,255,255,255 ; 0.5 | 0,0,255,255 ; 0.6667 | 255,0,255,255 ; 0.8333 | 255,0,0,255 ; 1.0'
+A 'LeftMouseUpAction=[!CommandMeasure MeasureSettings "PickerHue($MouseX$)"]'; A 'DynamicVariables=1'; A ''
+A '[PickerStripMark]'; A 'Meter=Shape'; A 'Group=ColorPicker'; A 'Hidden=1'; A 'X=(#PickerHX#-3)'; A 'Y=(#PickerY#+139)'
+A 'Shape=Rectangle 0.5,0.5,5,21,2 | Fill Color 0,0,0,0 | StrokeWidth 2 | Stroke Color 255,255,255,255'
+A 'DynamicVariables=1'; A ''
+A '[PickerNewColor]'; A 'Meter=Shape'; A 'Group=ColorPicker'; A 'Hidden=1'; A 'X=(#PickerX#+204)'; A 'Y=(#PickerY#+12)'
+A 'Shape=Rectangle 0.5,0.5,83,39,5 | Fill Color #PickerNew# | StrokeWidth 1 | Stroke Color 255,255,255,70'
+A 'DynamicVariables=1'; A ''
+A '[PickerHexText]'; A 'Meter=String'; A 'MeterStyle=StyleText'; A 'Group=ColorPicker'; A 'Hidden=1'
+A 'Text='; A 'X=(#PickerX#+246)'; A 'Y=(#PickerY#+57)'; A 'StringAlign=Center'; A 'FontSize=11'; A 'DynamicVariables=1'; A ''
+foreach ($b in @(@('PickerUse', 'Use', 84, 'PickerUse()'), @('PickerType', 'Type', 118, 'PickerType()'))) {
+  A "[$($b[0])]"; A 'Meter=String'; A 'MeterStyle=StyleText'; A 'Group=ColorPicker'; A 'Hidden=1'
+  A "Text=$($b[1])"; A 'X=(#PickerX#+204)'; A "Y=(#PickerY#+$($b[2]))"; A 'W=60'; A 'H=16'
+  A 'FontSize=11'; A 'Padding=12,5,12,5'; A 'SolidColor=#ColorPill#'; A 'DynamicVariables=1'
+  A "MouseOverAction=[!SetOption $($b[0]) SolidColor #ColorPillHover#][!UpdateMeter $($b[0])][!Redraw]"
+  A "MouseLeaveAction=[!SetOption $($b[0]) SolidColor #ColorPill#][!UpdateMeter $($b[0])][!Redraw]"
+  A "LeftMouseUpAction=[!CommandMeasure MeasureSettings `"$($b[3])`"]"; A ''
 }
 [IO.File]::WriteAllText($Out, ($L -join "`r`n") + "`r`n", (New-Object Text.UTF8Encoding $false))
 "wrote $($L.Count) lines"
