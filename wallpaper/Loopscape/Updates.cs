@@ -22,6 +22,30 @@ static partial class Loopscape
     // .\sync.ps1.
     const string ReleasesUrl = "https://github.com/choco-mazapan/loopscape/releases/latest";
 
+    // Which build this Loopscape.exe is (build\build.ps1 compiles it in): the release tag ("v1.2.0") for a release,
+    // otherwise git describe ("v1.1.0-14-g2c5102c", "-dirty" with uncommitted changes). "unknown" for a build made
+    // some other way.
+    static string buildId;
+    internal static string BuildId()
+    {
+        if (buildId != null) return buildId;
+        string id = null;
+        try
+        {
+            using (var s = typeof(Loopscape).Assembly.GetManifestResourceStream("BuildId.txt"))
+                if (s != null) using (var r = new StreamReader(s)) id = r.ReadToEnd().Trim();
+        }
+        catch { }
+        return buildId = string.IsNullOrEmpty(id) ? "unknown" : id;
+    }
+    // True when this exe is the release the setup program installed: a dev build copied over it by sync.ps1 has
+    // another build ID, though Settings > Apps still lists the installed version
+    internal static bool IsReleaseBuildOf(Version installed)
+    {
+        Version v = ParseVersion(BuildId());
+        return v != null && installed != null && CompareVersions(v, installed) == 0;
+    }
+
     // What the last Update Loopscape found (%LOCALAPPDATA%\Loopscape\updatestatus.txt, written by InstallerUpdate.cs).
     // It describes the copy installed on this PC, so it's shown until the next Update Loopscape. null when there's no
     // file or it can't be read.

@@ -28,7 +28,7 @@ using Microsoft.Win32;
 
 static partial class Loopscape
 {
-    const string ReleasesApi = "https://api.github.com/repos/choco-mazapan/loopscape/releases?per_page=30";
+    const string ReleasesApi = "https://api.github.com/repos/choco-mazapan/loopscape/releases?per_page=100";
     // every download must come from this project's releases (GitHub then redirects to its file storage)
     const string DownloadPrefix = "https://github.com/choco-mazapan/loopscape/releases/download/";
     // the setup program's Settings > Apps entry: AppId in installer\Loopscape.iss plus "_is1"; per-user (HKCU)
@@ -352,7 +352,7 @@ static partial class Loopscape
             };
             Controls.Add(releasesLink);
             FormClosing += delegate { cancelled = true; };
-            versions.Text = here != null ? "This PC: " + Short(here) : "";
+            versions.Text = here != null ? "This PC: " + HereText() : "";
             StartCheck();
             ResumeLayout(false);
 
@@ -389,6 +389,12 @@ static partial class Loopscape
             primary.Text = "Update"; primary.Enabled = false; primary.Visible = true; primary.Left = S(290);
             cancel.Text = "Cancel"; cancel.Enabled = true; cancel.Visible = true;
             releasesLink.Visible = false;
+        }
+
+        // "1.1.0", or "1.1.0 (dev build v1.1.0-14-g2c5102c)" when sync.ps1 put a development build over the installed copy
+        string HereText()
+        {
+            return Short(here) + (IsReleaseBuildOf(here) ? "" : " (dev build " + BuildId() + ")");
         }
 
         void StartCheck()
@@ -474,9 +480,17 @@ static partial class Loopscape
         void ShowFound(Release r, string error)
         {
             if (error != null) { End("Couldn't check for updates", error, true, StartCheckAgain); return; }
-            if (r == null || CompareVersions(r.Version, here) <= 0)
+            if (r == null)
             {
-                Log("update: up to date (" + Short(here) + (r != null ? ", latest release " + r.Tag : ", no release") + ")");
+                // not "up to date": GitHub answered, but none of its newest releases has an installer this window can use
+                Log("update: no release with an installer and SHA256SUMS.txt among the newest 100");
+                End("Couldn't find a release", "GitHub lists no published release with an installer Loopscape can check. " +
+                    "The releases page may have one to download by hand.", true, StartCheckAgain);
+                return;
+            }
+            if (CompareVersions(r.Version, here) <= 0)
+            {
+                Log("update: up to date (" + Short(here) + ", latest release " + r.Tag + ", build " + BuildId() + ")");
                 SaveUpdateStatus("uptodate", here, here);
                 End("Loopscape is up to date", "There's no newer version on GitHub.", false);
                 return;
@@ -486,7 +500,7 @@ static partial class Loopscape
             SaveUpdateStatus("available", here, r.Version);
             step = "confirm";
             title.Text = "Loopscape " + Short(r.Version) + " is available";
-            versions.Text = "This PC: " + Short(here) + "     →     Latest: " + Short(r.Version);
+            versions.Text = "This PC: " + HereText() + "     →     Latest: " + Short(r.Version);
             notes.Text = ReleaseNotesText(r.Notes);
             bar.Visible = false;
             Arrange(true);

@@ -168,9 +168,13 @@ Click the Loopscape tray icon to open the widgets' Settings panel, or right-clic
 
 *Update Loopscape* is in the tray menu and in Settings → Look.
 
-It opens a window that asks GitHub for the newest published release and compares it with your version. Press **Update** to download its installer: Loopscape checks the file against the release's `SHA256SUMS.txt` and the size and version GitHub lists, then runs it. Setup shows only its progress bar and starts the new Loopscape, which then says it was updated. It keeps your settings, where each widget is and which view it shows, your styles and *Start with Windows*, and adds any settings the new version introduced. Versions 1.0.0 and older open the [newest release](https://github.com/choco-mazapan/loopscape/releases/latest) instead, so install the next version from there once.
+It opens a window that asks GitHub for the newest published release and compares it with your version. Press **Update** to download its installer: Loopscape checks the file against the release's `SHA256SUMS.txt` and the size and version GitHub lists, then runs it. Setup shows only its progress bar and starts the new Loopscape, which then says it was updated. It keeps your settings, where each widget is and which view it shows, your styles and videos (including a `loop.mp4` you replaced) and *Start with Windows*, and adds any settings the new version introduced. Versions 1.0.0 and older open the [newest release](https://github.com/choco-mazapan/loopscape/releases/latest) instead, so install the next version from there once.
 
-A copy that wasn't installed with the setup program, such as one built from a clone (see [Building from source](#building-from-source)), can't update itself. *Update Loopscape* says so and offers the releases page.
+A copy that wasn't installed with the setup program, such as one built from a clone (see [Building from source](#building-from-source)), can't update itself. *Update Loopscape* says so and offers the releases page. If a development build was copied over an installed one, the update window shows its build next to the version.
+
+#### If an update goes wrong
+
+If setup stops partway, it puts the previous program files back and starts the Loopscape that was running again. Before it changes anything, it saves a copy of your settings and widget layout in `%LOCALAPPDATA%\Loopscape\upgrade-backup`: `Loopscape.ini`, `Rainmeter.ini`, the widgets' `Settings.inc`, the files in `@Resources\Layout` and each widget's `.ini`. Each upgrade replaces the previous copy. To repair an installation, run the newest setup program again without uninstalling first; it keeps your settings and layout. If a widget's place or settings are still wrong, quit Rainmeter, copy the files back from `upgrade-backup` and start Rainmeter again.
 
 After it has checked once, the tray menu and Settings → Look show the result: *Loopscape is up to date* with this PC's version, or what's waiting. The result is from the last time you chose *Update Loopscape*; Loopscape doesn't check by itself.
 
@@ -197,7 +201,7 @@ There's no IP-address location lookup, telemetry or automatic update check. Loop
 |---|---|---|
 | The program (Loopscape, mpv video player, list of downloadable styles) | `%LOCALAPPDATA%\Programs\Loopscape` | Yes |
 | Videos, stills, Loopscape.ini, log | `%USERPROFILE%\Loopscape` | If you choose to |
-| Status files Loopscape and the widgets share while they run, weather cache | `%LOCALAPPDATA%\Loopscape` | Yes |
+| Status files Loopscape and the widgets share while they run, weather cache, the last upgrade's backup | `%LOCALAPPDATA%\Loopscape` | Yes |
 | The widgets, with your widget settings (`@Resources\Settings.inc`) and where each widget is (`@Resources\Layout`) | `Documents\Rainmeter\Skins\Loopscape` | Yes (your widget settings and layout only if you choose to) |
 | Start with Windows | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` → `Loopscape` | Yes |
 | Apps list entry | Settings → Apps → Installed apps | Yes |

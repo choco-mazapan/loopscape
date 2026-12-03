@@ -87,6 +87,7 @@ static partial class Loopscape
         {
             if (!created) return; // already running
             EnableDpiAwareness();
+            Log("Loopscape " + BuildId() + " starting");
             try { Directory.CreateDirectory(Path.Combine(Dir, "styles")); } catch { }
             try { Directory.CreateDirectory(State); } catch { }
             RemoveOldStateFiles();
