@@ -79,8 +79,10 @@ A 'ColorSel=120,175,255,150'
 A 'ColorTileHover=255,255,255,60'
 A '; The line between groups of rows (fainter than the line under the tabs)'
 A 'ColorRule=255,255,255,28'
-A '; Last tab shown (settings.lua writes it back)'
+A '; Last tab shown: settings.lua saves it in the panel''s layout file, which updates leave alone and which overrides this'
 A 'Tab=Wallpaper'
+A 'LayoutFile=#@#Layout\Settings.inc'
+A '@Include2=#@#Layout\Settings.inc'
 A '; Set by settings.lua'
 foreach ($i in 1..7)  { A "TabBase$i=255,255,255,28"; A "TabFont$i=255,255,255,150" }
 foreach ($i in 1..21) { A "TileBase$i=255,255,255,28"; A "TileFont$i=255,255,255,255" }

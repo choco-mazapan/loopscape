@@ -40,6 +40,16 @@ local function parse(out)
   return t
 end
 
+-- The time now at the forecast location as an os.date table: the weather times (sunrise, sunset, the rain series) are
+-- local to it, and it can be in another time zone than this PC. This PC's time when utcoffset= is missing.
+local function locationNow(w)
+  local offset = tonumber(w.utcoffset or '')
+  if not offset then return os.date('*t') end
+  local t = os.date('!*t', os.time() + offset)
+  t.isdst = nil   -- read back by os.time like the weather's own times, which carry no daylight-saving flag
+  return t
+end
+
 local function clock(t)
   local d = os.date('*t', t)
   if SKIN:GetVariable('ClockFormat', '24') == '12' then
@@ -82,7 +92,7 @@ function Update()
     local start = os.time({ year = tonumber(y), month = tonumber(mo), day = tonumber(d), hour = tonumber(h), min = tonumber(mi), sec = 0 })
     local series = {}
     for v in (w.rain:match('|(.*)$') or ''):gmatch('[^,]+') do series[#series + 1] = tonumber(v) or 0 end
-    local now = os.time()
+    local now = os.time(locationNow(w))   -- the same clock as start
     local first = math.floor((now - start) / 900) + 1          -- the step we're in
     local into = ((now - start) % 900) / 60                    -- minutes into it
     local vals = {}

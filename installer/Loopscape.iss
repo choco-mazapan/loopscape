@@ -4,7 +4,8 @@
 ; What it changes (README "What it changes on your PC"):
 ;   %LOCALAPPDATA%\Programs\Loopscape     the program (Loopscape.exe, mpv, styles.json)
 ;   %USERPROFILE%\Loopscape                 videos, stills, Loopscape.ini (kept on upgrade)
-;   Documents\Rainmeter\Skins\Loopscape        the widgets (Settings.inc kept on upgrade)
+;   Documents\Rainmeter\Skins\Loopscape        the widgets (Settings.inc and the widget layouts in
+;                                              @Resources\Layout kept on upgrade)
 ;   HKCU\...\CurrentVersion\Run "Loopscape" only with "Start with Windows" (also a tray menu toggle)
 ;   Settings > Apps entry with an uninstaller
 
@@ -85,13 +86,16 @@ Name: rainmeter; Description: "Install Rainmeter (free and open source; runs the
 [Files]
 ; program
 Source: "{#Stage}\app\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
-; data: settings only if missing; videos and stills are left in place on uninstall unless the user says otherwise
-Source: "{#Stage}\data\Loopscape.ini"; DestDir: "{%USERPROFILE}\Loopscape"; Flags: onlyifdoesntexist uninsneveruninstall
-Source: "{#Stage}\data\*"; Excludes: "Loopscape.ini"; DestDir: "{%USERPROFILE}\Loopscape"; Flags: ignoreversion recursesubdirs createallsubdirs uninsneveruninstall
-; widgets: Settings.inc only if missing (it holds the user's choices); fonts only if missing (Rainmeter locks them)
+; data: settings, videos and stills only if missing, and left in place on uninstall unless the user says otherwise.
+; An upgrade doesn't put the bundled videos back: the user may have replaced loop.mp4, and Loopscape may have
+; downloaded a style again in another video format (StyleDownloads.cs), which it would then download once more.
+Source: "{#Stage}\data\*"; DestDir: "{%USERPROFILE}\Loopscape"; Flags: onlyifdoesntexist recursesubdirs createallsubdirs uninsneveruninstall
+; widgets: Settings.inc and the layout files only if missing (they hold the user's choices and where each widget
+; is); fonts only if missing (Rainmeter locks them)
 Source: "{#Stage}\skin\@Resources\Settings.inc"; DestDir: "{userdocs}\Rainmeter\Skins\Loopscape\@Resources"; Flags: onlyifdoesntexist uninsneveruninstall
+Source: "{#Stage}\skin\@Resources\Layout\*"; DestDir: "{userdocs}\Rainmeter\Skins\Loopscape\@Resources\Layout"; Flags: onlyifdoesntexist uninsneveruninstall
 Source: "{#Stage}\skin\@Resources\Fonts\*"; DestDir: "{userdocs}\Rainmeter\Skins\Loopscape\@Resources\Fonts"; Flags: onlyifdoesntexist
-Source: "{#Stage}\skin\*"; Excludes: "\@Resources\Settings.inc,\@Resources\Fonts\*"; DestDir: "{userdocs}\Rainmeter\Skins\Loopscape"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#Stage}\skin\*"; Excludes: "\@Resources\Settings.inc,\@Resources\Layout\*,\@Resources\Fonts\*"; DestDir: "{userdocs}\Rainmeter\Skins\Loopscape"; Flags: ignoreversion recursesubdirs createallsubdirs
 #ifexist Stage + "\redist\Rainmeter-setup.exe"
 Source: "{#Stage}\redist\Rainmeter-setup.exe"; Flags: dontcopy
 #endif
@@ -104,6 +108,13 @@ Type: files; Name: "{app}\*.log"
 var
   CityPage: TInputQueryWizardPage;
   UseWindowsLocation: TNewCheckBox;
+  // set by PrepareToInstall and MigrateLaptopInfo, read by DeinitializeSetup
+  StoppedLoopscape, StoppedRainmeter, UpgradeDone: Boolean;
+
+function SkinDir: String;
+begin
+  Result := ExpandConstant('{userdocs}\Rainmeter\Skins\Loopscape');
+end;
 
 function SettingsInc: String;
 begin
@@ -133,15 +144,25 @@ begin
   Result := FindWindowByClassName('DummyRainWClass') <> 0;
 end;
 
-// Asks a running Loopscape to stop, then makes sure it's gone
+function GetCurrentProcessId: Cardinal; external 'GetCurrentProcessId@kernel32.dll stdcall';
+function ProcessIdToSessionId(ProcessId: Cardinal; var SessionId: Cardinal): Integer; external 'ProcessIdToSessionId@kernel32.dll stdcall';
+
+// Asks a running Loopscape to stop, then makes sure it's gone. Loopscape runs once per Windows session, and "--quit"
+// reaches only this session's copy, so the fallback is limited to this session too: another signed-in user's
+// Loopscape keeps running.
 procedure StopLoopscape;
 var
   rc: Integer;
+  session: Cardinal;
 begin
   if FileExists(ExpandConstant('{app}\Loopscape.exe')) then
     Exec(ExpandConstant('{app}\Loopscape.exe'), '--quit', '', SW_HIDE, ewWaitUntilTerminated, rc);
   // in case it didn't exit
-  Exec(ExpandConstant('{sys}\taskkill.exe'), '/IM Loopscape.exe /F', '', SW_HIDE, ewWaitUntilTerminated, rc);
+  if ProcessIdToSessionId(GetCurrentProcessId, session) <> 0 then
+    Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM Loopscape.exe /FI "SESSION eq ' + IntToStr(session) + '"', '',
+         SW_HIDE, ewWaitUntilTerminated, rc)
+  else
+    Log('Couldn''t read this Windows session''s number; not force-stopping Loopscape');
 end;
 
 procedure InitializeWizard;
@@ -189,6 +210,80 @@ begin
   Result := GetIniString('Variables', 'Show' + name, WidgetDefault(name), SettingsInc) <> '0';
 end;
 
+// Versions 1.1 and older saved each widget's view and place (and the Settings panel's last tab) in the widget's own
+// .ini, which this setup replaces. Copy them from the skin folder fromDir (Skins\Loopscape, or Skins\LaptopInfo before
+// 1.1) to the widget's layout file in Skins\Loopscape, unless it already has one.
+procedure MigrateLayouts(fromDir: String);
+var
+  names, keys: TArrayOfString;
+  i, j: Integer;
+  ini, layout: String;
+begin
+  names := Widgets;
+  SetArrayLength(names, GetArrayLength(names) + 1);
+  names[GetArrayLength(names) - 1] := 'Settings';
+  keys := ['View', 'SnapAttach', 'SnapPlace', 'SnapSize', 'Tab'];
+  for i := 0 to GetArrayLength(names) - 1 do
+  begin
+    ini := fromDir + '\' + names[i] + '\' + names[i] + '.ini';
+    layout := SkinDir + '\@Resources\Layout\' + names[i] + '.inc';
+    if FileExists(ini) and not FileExists(layout) then
+    begin
+      ForceDirectories(ExtractFileDir(layout));
+      SaveStringToFile(layout, '; Where this widget is and how it looks, saved as you change it. Updates never replace this file.' + #13#10 +
+                               '[Variables]' + #13#10, False);
+      for j := 0 to GetArrayLength(keys) - 1 do
+        if IniKeyExists('Variables', keys[j], ini) then
+          SetIniString('Variables', keys[j], GetIniString('Variables', keys[j], '', ini), layout);
+    end;
+  end;
+end;
+
+// Before anything is migrated or replaced, a copy of what holds the user's choices and layout, in
+// %LOCALAPPDATA%\Loopscape\upgrade-backup (the previous one is replaced). Settings.inc and the layout files are never
+// replaced by setup; this is for a migration that goes wrong (README: "If an update goes wrong").
+procedure CopyIfExists(src, dst: String);
+begin
+  if FileExists(src) then
+  begin
+    ForceDirectories(ExtractFileDir(dst));
+    if not FileCopy(src, dst, False) then Log('Backup: couldn''t copy ' + src);
+  end;
+end;
+
+procedure BackupUserFiles;
+var
+  backup, skins: String;
+  names: TArrayOfString;
+  i: Integer;
+  f: TFindRec;
+begin
+  backup := ExpandConstant('{localappdata}\Loopscape\upgrade-backup');
+  skins := ExpandConstant('{userdocs}\Rainmeter\Skins');
+  DelTree(backup, True, True, True);
+  ForceDirectories(backup);
+  CopyIfExists(ExpandConstant('{%USERPROFILE}\Loopscape\Loopscape.ini'), backup + '\Loopscape.ini');
+  CopyIfExists(RainmeterIni, backup + '\Rainmeter.ini');
+  CopyIfExists(SkinDir + '\@Resources\Settings.inc', backup + '\Skins\Loopscape\@Resources\Settings.inc');
+  CopyIfExists(skins + '\LaptopInfo\@Resources\Settings.inc', backup + '\Skins\LaptopInfo\@Resources\Settings.inc');
+  if FindFirst(SkinDir + '\@Resources\Layout\*.inc', f) then
+  try
+    repeat
+      CopyIfExists(SkinDir + '\@Resources\Layout\' + f.Name, backup + '\Skins\Loopscape\@Resources\Layout\' + f.Name);
+    until not FindNext(f);
+  finally
+    FindClose(f);
+  end;
+  names := Widgets;
+  SetArrayLength(names, GetArrayLength(names) + 1);
+  names[GetArrayLength(names) - 1] := 'Settings';
+  for i := 0 to GetArrayLength(names) - 1 do
+  begin
+    CopyIfExists(SkinDir + '\' + names[i] + '\' + names[i] + '.ini', backup + '\Skins\Loopscape\' + names[i] + '\' + names[i] + '.ini');
+    CopyIfExists(skins + '\LaptopInfo\' + names[i] + '\' + names[i] + '.ini', backup + '\Skins\LaptopInfo\' + names[i] + '\' + names[i] + '.ini');
+  end;
+end;
+
 // Versions before 1.1 kept the widgets in Skins\LaptopInfo. Move the user's choices (Settings.inc) and each
 // widget's place (its Rainmeter.ini section) to Skins\Loopscape, then remove the old folder so Rainmeter doesn't
 // list both.
@@ -218,10 +313,18 @@ begin
     Exec(rm, '!Quit', '', SW_HIDE, ewWaitUntilTerminated, rc);
     for i := 1 to 50 do
       if RainmeterRunning then Sleep(200);
+    StoppedRainmeter := True;
   end;
 
+  // Nothing is deleted unless the user's choices arrived in the new folder (a copy is in upgrade-backup too)
   ForceDirectories(newDir + '\@Resources');
-  FileCopy(oldDir + '\@Resources\Settings.inc', newDir + '\@Resources\Settings.inc', False);
+  if FileExists(oldDir + '\@Resources\Settings.inc') and
+     not FileCopy(oldDir + '\@Resources\Settings.inc', newDir + '\@Resources\Settings.inc', False) then
+  begin
+    Log('LaptopInfo: couldn''t copy Settings.inc; leaving the old folder in place');
+    Exit;
+  end;
+  MigrateLayouts(oldDir);
 
   if FileExists(ini) then
     for i := 0 to GetArrayLength(configs) - 1 do
@@ -241,21 +344,31 @@ end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
+  BackupUserFiles;
+  StoppedLoopscape := FileExists(ExpandConstant('{app}\Loopscape.exe'));
   StopLoopscape;
   MigrateLaptopInfo;
+  MigrateLayouts(SkinDir);
   Result := '';
 end;
 
-// Settings.inc kept from an older version: add the settings it doesn't have yet (the panel shows them)
-procedure AddMissingSettings;
+// Setup ends: if it stopped Loopscape (or Rainmeter) for an upgrade that didn't finish (an error, or Update
+// Loopscape's silent run failing), start them again. Setup has rolled the program files back by then, so the
+// version that was running comes back instead of leaving the desktop without its wallpaper until the next sign-in.
+procedure DeinitializeSetup;
 var
-  names: TArrayOfString;
-  i: Integer;
+  rc: Integer;
+  rm: String;
 begin
-  names := Widgets;
-  for i := 0 to GetArrayLength(names) - 1 do
-    if not IniKeyExists('Variables', 'Show' + names[i], SettingsInc) then
-      SetIniString('Variables', 'Show' + names[i], WidgetDefault(names[i]), SettingsInc);
+  if UpgradeDone then Exit;
+  if StoppedLoopscape and FileExists(ExpandConstant('{app}\Loopscape.exe')) then
+  begin
+    Log('Setup didn''t finish: starting the Loopscape that was running again');
+    ExecAsOriginalUser(ExpandConstant('{app}\Loopscape.exe'), '', '', SW_SHOWNORMAL, ewNoWait, rc);
+  end;
+  rm := RainmeterExe;
+  if StoppedRainmeter and (rm <> '') and not RainmeterRunning then
+    ExecAsOriginalUser(rm, '', '', SW_SHOWNORMAL, ewNoWait, rc);
 end;
 
 // Rainmeter.ini: the widgets the Settings panel has on, active. Written before Rainmeter first runs, so a fresh
@@ -300,7 +413,10 @@ var
   names: TArrayOfString;
 begin
   if CurStep <> ssPostInstall then Exit;
-  AddMissingSettings;
+  UpgradeDone := True;   // the files are in place; this step starts Loopscape and Rainmeter itself
+  // Loopscape.ini and Settings.inc kept from an older version: add the settings this version introduced, keeping
+  // the user's values (wallpaper\Loopscape\DefaultSettings.cs; the same code runs when Loopscape starts)
+  Exec(ExpandConstant('{app}\Loopscape.exe'), '--merge-settings', '', SW_HIDE, ewWaitUntilTerminated, rc);
 
   // weather city (letters, digits, spaces and , . ' - are all WeatherFetch uses)
   city := Trim(CityPage.Values[0]);

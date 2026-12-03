@@ -168,8 +168,13 @@ Click the Loopscape tray icon to open the widgets' Settings panel, or right-clic
 
 *Update Loopscape* is in the tray menu and in Settings → Look.
 
-- If you installed with the setup program, it opens a window that asks GitHub for the newest published release and compares it with your version. Press **Update** to download its installer: Loopscape checks the file against the release's `SHA256SUMS.txt` and the size and version GitHub lists, then runs it. Setup shows only its progress bar, keeps your settings, widgets, styles and *Start with Windows*, and starts the new Loopscape, which then says it was updated. Versions 1.0.0 and older open the [newest release](https://github.com/choco-mazapan/loopscape/releases/latest) instead, so install the next version from there once.
-- If you run Loopscape from a git clone of this repository (see [Building from source](#building-from-source)), it opens a window that lists the new changes to Loopscape and its widgets, with this PC's version and the new one. **Update** turns on once GitHub reports that the new version passed its build checks, which takes a few minutes after a change. Press it to get them: a progress bar follows the rebuild, and the window then shows what was updated. Changes only to files Loopscape doesn't use, such as this README, the screenshots or the installer, aren't listed and don't count as an update.
+It opens a window that asks GitHub for the newest published release and compares it with your version. Press **Update** to download its installer: Loopscape checks the file against the release's `SHA256SUMS.txt` and the size and version GitHub lists, then runs it. Setup shows only its progress bar and starts the new Loopscape, which then says it was updated. It keeps your settings, where each widget is and which view it shows, your styles and videos (including a `loop.mp4` you replaced) and *Start with Windows*, and adds any settings the new version introduced. Versions 1.0.0 and older open the [newest release](https://github.com/choco-mazapan/loopscape/releases/latest) instead, so install the next version from there once.
+
+A copy that wasn't installed with the setup program, such as one built from a clone (see [Building from source](#building-from-source)), can't update itself. *Update Loopscape* says so and offers the releases page. If a development build was copied over an installed one, the update window shows its build next to the version.
+
+#### If an update goes wrong
+
+If setup stops partway, it puts the previous program files back and starts the Loopscape that was running again. Before it changes anything, it saves a copy of your settings and widget layout in `%LOCALAPPDATA%\Loopscape\upgrade-backup`: `Loopscape.ini`, `Rainmeter.ini`, the widgets' `Settings.inc`, the files in `@Resources\Layout` and each widget's `.ini`. Each upgrade replaces the previous copy. To repair an installation, run the newest setup program again without uninstalling first; it keeps your settings and layout. If a widget's place or settings are still wrong, quit Rainmeter, copy the files back from `upgrade-backup` and start Rainmeter again.
 
 After it has checked once, the tray menu and Settings → Look show the result: *Loopscape is up to date* with this PC's version, or what's waiting. The result is from the last time you chose *Update Loopscape*; Loopscape doesn't check by itself.
 
@@ -196,8 +201,8 @@ There's no IP-address location lookup, telemetry or automatic update check. Loop
 |---|---|---|
 | The program (Loopscape, mpv video player, list of downloadable styles) | `%LOCALAPPDATA%\Programs\Loopscape` | Yes |
 | Videos, stills, Loopscape.ini, log | `%USERPROFILE%\Loopscape` | If you choose to |
-| Status files Loopscape and the widgets share while they run, weather cache | `%LOCALAPPDATA%\Loopscape` | Yes |
-| The widgets | `Documents\Rainmeter\Skins\Loopscape` | Yes (your widget settings only if you choose to) |
+| Status files Loopscape and the widgets share while they run, weather cache, the last upgrade's backup | `%LOCALAPPDATA%\Loopscape` | Yes |
+| The widgets, with your widget settings (`@Resources\Settings.inc`) and where each widget is (`@Resources\Layout`) | `Documents\Rainmeter\Skins\Loopscape` | Yes (your widget settings and layout only if you choose to) |
 | Start with Windows | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` → `Loopscape` | Yes |
 | Apps list entry | Settings → Apps → Installed apps | Yes |
 | Rainmeter (optional) | Installed by its official installer | No, uninstall it separately |
@@ -219,14 +224,25 @@ This section is for developers. You don't need any of it to use Loopscape.
 | `build/` | `build.ps1` compiles everything with the C# compiler built into Windows (.NET Framework 4.x). `stage.ps1` and `make-styles-release.ps1` prepare a release. |
 | `installer/` | The [Inno Setup](https://jrsoftware.org/isinfo.php) script (`Loopscape.iss`) and the list of downloadable styles with their checksums. |
 | `skills/loopscape-style/` | The Claude skill for making your own styles (`make_style.py`, with dotfx's `dotfx.py`). |
-| `sync.ps1` | Pushes your working copy to the running setup: it rebuilds what changed, copies the skin and restarts Loopscape. It also saves the clone's folder as `sourceFolder` in Loopscape.ini. |
-| `update.ps1` | What *Update Loopscape* runs when `sourceFolder` is set. See below. |
+| `sync.ps1` | Installs your working copy on this PC: it rebuilds what changed, copies the skin and restarts Loopscape. See below. |
 
 ### Run from a clone
 
-Clone the repository and run `.\sync.ps1`. After that, *Update Loopscape* runs `update.ps1`, which fetches `origin/main`, lists the new commits and asks the GitHub API whether the jobs in `.github/workflows/check.yml` passed on that exact commit. It installs nothing that failed or wasn't checked, and it refuses an `origin` that isn't on GitHub unless you run `update.ps1 -SkipCheck`. After you press **Update**, it fast-forwards the clone to the checked commit, runs `sync.ps1 -Progress` and shows the result (details in `%USERPROFILE%\Loopscape\update.log`). It saves what it found in `%LOCALAPPDATA%\Loopscape\updatestatus.txt` for the tray menu and the Settings panel; `sync.ps1` deletes that file when it installs a different commit, so a manual `git pull` and sync never leave a stale *up to date*. If the clone has local changes or is on another branch, the window says so, and Update sets them aside with `git stash` and switches to `main`. Run `git stash pop` to bring the changes back.
+Clone the repository and run `.\sync.ps1`. To update, run `git pull` and then `.\sync.ps1` again. It works on a PC with the setup program's copy too, and then updates that copy. Each run:
 
-Versions are the last `v` tag plus the number of commits since it (`v1.0.0` plus 45 commits is 1.0.0.45). `update.ps1 -DryRun` changes nothing.
+- builds Loopscape.exe, WeatherFetch.exe and WifiInfo.exe with `build\build.ps1` when their source is newer than the copy in use (`-RebuildLoopscape` always rebuilds Loopscape.exe)
+- copies the skin's tracked files and the helpers it just built to `Documents\Rainmeter\Skins\Loopscape`. It never replaces your `Settings.inc`, the widget layouts in `@Resources\Layout` or the bundled fonts
+- restarts this Windows session's Loopscape, which adds the settings the new version introduced to `Loopscape.ini` and `Settings.inc` and creates `Loopscape.ini` if it's missing
+- refreshes the open widgets
+
+`.\sync.ps1 -DryRun` lists what it would change and changes nothing.
+
+### Settings and layout files
+
+The skin ships defaults; your choices live in files that installs and `sync.ps1` never replace:
+
+- `@Resources\Settings.inc` holds the Settings panel's choices. `Loopscape.exe` adds the keys a newer version introduced, with their comments, and never changes a value: at every start, and when the installer or `sync.ps1` runs `Loopscape.exe --merge-settings`. The templates it adds them from (`wallpaper\Loopscape.ini` and `rainmeter\Loopscape\@Resources\Settings.inc`) are compiled into it (`DefaultSettings.cs`).
+- `@Resources\Layout\<widget>.inc` holds each widget's view and place (`View`, `SnapAttach`, `SnapPlace`, `SnapSize`; `Tab` for the Settings panel). Each skin includes its layout file at the end of `[Variables]`, so the saved values override the defaults in its `.ini`, and `snap.lua` and `settings.lua` write there. Versions 1.1 and older kept these values in each widget's `.ini`; the installer and `sync.ps1` move them over once.
 
 ### Checks
 

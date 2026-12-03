@@ -61,6 +61,13 @@ static partial class Loopscape
     static void Main(string[] argv)
     {
         bool quitArg = Array.Exists(argv, delegate (string a) { return a.Equals("--quit", StringComparison.OrdinalIgnoreCase); });
+        // "--merge-settings": add the settings this version introduced to Loopscape.ini and Settings.inc, then exit
+        // (the installer and sync.ps1 run it before they refresh the widgets; see DefaultSettings.cs)
+        if (Array.Exists(argv, delegate (string a) { return a.Equals("--merge-settings", StringComparison.OrdinalIgnoreCase); }))
+        {
+            MergeDefaultSettings();
+            return;
+        }
         // "--quit": ask the running copy to stop (it stops mpv and exits), wait up to 10 s for it to go
         if (quitArg)
         {
@@ -80,6 +87,7 @@ static partial class Loopscape
         {
             if (!created) return; // already running
             EnableDpiAwareness();
+            Log("Loopscape " + BuildId() + " starting");
             try { Directory.CreateDirectory(Path.Combine(Dir, "styles")); } catch { }
             try { Directory.CreateDirectory(State); } catch { }
             RemoveOldStateFiles();
@@ -93,6 +101,7 @@ static partial class Loopscape
             // a downloaded style may need colour previews (cheap when nothing is missing)
             StyleDownloads.Changed += delegate { ColorVariants.PrepareSoon(); };
 
+            MergeDefaultSettings();           // settings a new version added (cheap when there are none)
             LoadConfig();
             ColorVariants.PrepareSoon();      // colour tables and previews for the Colors tab (only what is missing)
             StyleDownloads.CleanUp();

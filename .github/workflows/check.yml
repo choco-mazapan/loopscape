@@ -1,7 +1,8 @@
 # Checks every pull request (and every push to main) before it can reach anyone's PC:
-#   - compiles Loopscape, WeatherFetch, WifiInfo and Render with build\build.ps1, the same build that sync.ps1,
-#     Update Loopscape and the release workflow use
-#   - parses every PowerShell script, so a syntax error fails here instead of in the middle of an update
+#   - compiles Loopscape, WeatherFetch, WifiInfo and Render with build\build.ps1, the same build that sync.ps1 and
+#     the release workflow use
+#   - compiles installer\Loopscape.iss (its [Code] included) against a stand-in for the staged files
+#   - parses every PowerShell script, so a syntax error fails here instead of in the middle of a build or sync
 #   - checks that rainmeter\Loopscape\Settings\Settings.ini matches what rainmeter\gen-settings-ini.ps1 generates
 #   - parses every Lua script with Lua 5.1 (the version Rainmeter runs) and every Python script in the skill
 #   - checks that every #Variable# in the Rainmeter skins is defined, and defined before [Variables] uses it
@@ -27,6 +28,24 @@ jobs:
       - name: Compile the programs
         shell: pwsh
         run: ./build/build.ps1 -OutDir build/out
+
+      - name: Compile the installer script
+        shell: pwsh
+        run: |
+          # A stand-in for build\stage (stage.ps1 needs the videos and mpv, which this job doesn't download): the
+          # program just built, the skin, and empty placeholders, so iscc compiles every [Files] entry and the [Code]
+          # section. /O- skips writing the installer.
+          $s = 'build/stage'
+          New-Item -ItemType Directory -Force "$s/app/mpv", "$s/data/styles", "$s/skin" | Out-Null
+          Copy-Item build/out/Loopscape.exe "$s/app"
+          Set-Content "$s/app/mpv/mpv.exe" ''
+          Copy-Item wallpaper/Loopscape.ini "$s/data"
+          Set-Content "$s/data/loop.mp4" ''
+          Copy-Item -Recurse rainmeter/Loopscape/* "$s/skin"
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          & $iscc /Qp /O- installer/Loopscape.iss
+          if ($LASTEXITCODE) { throw 'installer\Loopscape.iss failed to compile' }
 
       - name: Parse the PowerShell scripts
         shell: pwsh

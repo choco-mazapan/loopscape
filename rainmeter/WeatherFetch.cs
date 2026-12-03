@@ -5,6 +5,9 @@
 // Weather is fetched at most once an hour (cached in weathercache.txt); a Windows location at most
 // once a day (lastlocation.txt), a typed city only when it changes (citylocation.txt). "force" skips the caches;
 // "nowcast" (the Rain widget) keeps the cache for 15 minutes only, so the rain for the next hours stays current.
+// Times (sunrise, sunset, the rain series) are local times at the forecast location, which can differ from this PC's
+// time zone. utcoffset= gives that location's offset from UTC in seconds, so the widgets and Loopscape compare those
+// times with the clock at the location (LocationNow), not with this PC's clock.
 // The cache files and weathernow.txt (for Loopscape.exe) are in %LOCALAPPDATA%\Loopscape, not next to the exe in
 // Documents, which OneDrive may sync.
 // Usage: WeatherFetch.exe [fahrenheit|celsius] [force|nowcast|""] [city|windows] ["City name"]
@@ -103,8 +106,8 @@ static class WeatherFetch
             if (File.Exists(CachePath))
             {
                 string[] all = File.ReadAllLines(CachePath);
-                // (a cache from before the rain series existed is fetched again)
-                if (all.Length > 2 && all[0].StartsWith("fetched=") && all[1] == where && all.Any(l => l.StartsWith("rain=")))
+                // (a cache from before the rain series or the location's UTC offset existed is fetched again)
+                if (all.Length > 2 && all[0].StartsWith("fetched=") && all[1] == where && all.Any(l => l.StartsWith("rain=")) && all.Any(l => l.StartsWith("utcoffset=")))
                 {
                     age = DateTime.UtcNow - new DateTime(long.Parse(all[0].Substring(8), Inv), DateTimeKind.Utc);
                     cached = new string[all.Length - 2];
@@ -138,7 +141,19 @@ static class WeatherFetch
         return (f ? d * 9 / 5 + 32 : d).ToString(format, Inv);
     }
 
-    // Cached lines (Celsius) -> widget output in the chosen unit; isday follows the clock between fetches
+    // The time now at the forecast location (utcoffset= in the lines), or this PC's time when the offset is unknown
+    static DateTime LocationNow(string[] lines)
+    {
+        foreach (string l in lines)
+        {
+            int seconds;
+            if (l.StartsWith("utcoffset=") && int.TryParse(l.Substring(10), NumberStyles.Integer, Inv, out seconds))
+                return DateTime.UtcNow.AddSeconds(seconds);
+        }
+        return DateTime.Now;
+    }
+
+    // Cached lines (Celsius) -> widget output in the chosen unit; isday follows the location's clock between fetches
     static void Print(string[] lines, bool f)
     {
         string rise = "", set = "";
@@ -147,7 +162,7 @@ static class WeatherFetch
             if (l.StartsWith("sunrise=")) rise = l.Substring(8);
             if (l.StartsWith("sunset=")) set = l.Substring(7);
         }
-        string now = DateTime.Now.ToString("HH:mm", Inv);
+        string now = LocationNow(lines).ToString("HH:mm", Inv);
         foreach (string l in lines)
         {
             if (l.StartsWith("temp=")) Console.WriteLine("temp=" + Temp(l.Substring(5), f, "0.#"));
@@ -327,6 +342,10 @@ static class WeatherFetch
             var cur = Regex.Match(wj, "\"current\"\\s*:\\s*\\{([^}]*)\\}");
             if (!cur.Success) { error = "bad weather response"; return null; }
             string c = cur.Groups[1].Value;
+            // the location's offset from UTC (timezone=auto makes every time in the answer local to the location)
+            double offset = Num(wj, "utc_offset_seconds");
+            string utcOffset = double.IsNaN(offset) ? "" : offset.ToString("0", Inv);
+            if (utcOffset.Length > 0) outp.Add("utcoffset=" + utcOffset);
             outp.Add("temp=" + Num(c, "temperature_2m").ToString("0.##", Inv));
             outp.Add("code=" + Num(c, "weather_code").ToString("0", Inv));
             outp.Add("isday=" + Num(c, "is_day").ToString("0", Inv));
@@ -374,7 +393,8 @@ static class WeatherFetch
                 File.WriteAllText(StateFile("weathernow.txt"),
                     "date=" + DateTime.Now.ToString("yyyy-MM-dd", Inv) + "\r\nfetched=" + DateTime.Now.ToString("yyyy-MM-ddTHH:mm:ss", Inv) +
                     "\r\ncode=" + Num(c, "weather_code").ToString("0", Inv) + "\r\nisday=" + Num(c, "is_day").ToString("0", Inv) +
-                    "\r\nsunrise=" + sunrise + "\r\nsunset=" + sunset + "\r\nsunrise2=" + sunrise2 + "\r\n");
+                    "\r\nsunrise=" + sunrise + "\r\nsunset=" + sunset + "\r\nsunrise2=" + sunrise2 +
+                    "\r\nutcoffset=" + utcOffset + "\r\n");
             }
             catch { }
             return outp.ToArray();

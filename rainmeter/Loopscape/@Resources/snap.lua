@@ -63,7 +63,7 @@ end
 -- Loading: for the first seconds after a widget loads its panel is smaller than it will be (the clock's weather and
 -- forecast, the Wi-Fi details arrive a moment later). Widgets stacked on it would follow it in, then out again, and
 -- a widget on a bottom or right spot would itself move twice. So until the content is in we report the size it had
--- last time (SnapSize, saved in the skin's own ini whenever it changes noticeably).
+-- last time (SnapSize, saved in the widget's layout file whenever it changes noticeably).
 local SETTLE = 5                       -- seconds at most
 local savedW, savedH = 0, 0            -- SnapSize as saved
 local settleUntil = 0                  -- os.clock() when loading is over at the latest (0: not loading)
@@ -439,7 +439,7 @@ end
 -- ---------- where a free-standing widget is parked ----------
 -- A screen spot is remembered by name. Anywhere else, the group's box is remembered by its distance from the screen
 -- edges it is nearest to (hx: L, C or R; vy: T, M or B), so a widget on the right or at the bottom grows away from
--- that edge, like one on a spot. Saved as SnapPlace in the skin's own ini ("spot:br" or "free:R,40,B,120").
+-- that edge, like one on a spot. Saved as SnapPlace in the widget's layout file ("spot:br" or "free:R,40,B,120").
 local function freePlace(x, y, box)
   local sx, sy, sw, sh = screen()
   local bx, by, bw, bh = x + box[1], y + box[2], box[3] - box[1], box[4] - box[2]
@@ -469,11 +469,19 @@ local function placePos(p, box)
   return bx - box[1], by - box[2]
 end
 
+-- Saves one of this widget's layout values (View, SnapAttach, SnapPlace, SnapSize) in its layout file
+-- (@Resources\Layout\<widget>.inc, which updates leave alone); a skin without one keeps them in its own ini
+local function saveLayout(key, value)
+  local file = SKIN:GetVariable('LayoutFile', '')
+  if file ~= '' then SKIN:Bang('!WriteKeyValue', 'Variables', key, value, file)
+  else SKIN:Bang('!WriteKeyValue', 'Variables', key, value) end
+end
+
 local function savePlace()
   local s = ''
   if place and place.spot then s = 'spot:' .. place.spot
   elseif place then s = string.format('free:%s,%d,%s,%d', place.hx, place.ox, place.vy, place.oy) end
-  SKIN:Bang('!WriteKeyValue', 'Variables', 'SnapPlace', s)
+  saveLayout('SnapPlace', s)
 end
 
 local function loadPlace()
@@ -570,7 +578,7 @@ function Broadcast(bx, by)
   -- a bigger change is worth a write)
   if settleUntil == 0 and (h ~= savedH or math.abs(w - savedW) > 24) then
     savedW, savedH = w, h
-    SKIN:Bang('!WriteKeyValue', 'Variables', 'SnapSize', w .. ',' .. h)
+    saveLayout('SnapSize', w .. ',' .. h)
   end
   local s = string.format('%d,%d,%d,%d,%s,%d,%s,%d,%d', bx or SKIN:GetX(), by or SKIN:GetY(), w, h,
     attach and attach.peer or '', lastNat, attach and attach.rel or '', math.floor(loadedAt * 1000), alone() and 1 or 0)
@@ -582,7 +590,7 @@ function Broadcast(bx, by)
 end
 
 local function saveAttach()
-  SKIN:Bang('!WriteKeyValue', 'Variables', 'SnapAttach', attach and (attach.peer .. '|' .. attach.rel) or '')
+  saveLayout('SnapAttach', attach and (attach.peer .. '|' .. attach.rel) or '')
 end
 
 -- ---------- widgets closing ----------
@@ -1661,7 +1669,7 @@ function SetView(n)
   local count = #viewNames()
   n = math.max(0, math.min(count - 1, tonumber(n) or 0))
   SKIN:Bang('!SetVariable', 'View', n)
-  SKIN:Bang('!WriteKeyValue', 'Variables', 'View', n)
+  saveLayout('View', n)
   applyView()
   -- Network widget: read the connection details now if the new view shows them (they're skipped in the Speeds view)
   if SKIN:GetMeasure('MeasureNetshTimer') then SKIN:Bang('!UpdateMeasure', 'MeasureNetshTimer') end

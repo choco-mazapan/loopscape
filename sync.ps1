@@ -1,142 +1,108 @@
-# Pushes this project to the running setup in one go:
-#   - regenerates the settings panel (rainmeter\gen-settings-ini.ps1) and rebuilds WeatherFetch.exe / WifiInfo.exe if
-#     their source changed
-#   - copies the Rainmeter skin to Documents\Rainmeter\Skins\Loopscape, keeping what lives only there:
-#       Settings.inc values (new keys are added), widget layout (SnapAttach, SnapPlace, SnapSize, View), the panel's last tab (Tab),
-#       and the bundled fonts (Rainmeter locks them; copied only if missing)
-#   - rebuilds and restarts Loopscape if its source (wallpaper\Loopscape\) changed (or with -RebuildLoopscape); new Loopscape.ini keys are added
-#   - refreshes the widgets
-#   - saves this folder as sourceFolder= in Loopscape.ini, so the tray's Update Loopscape can update from it (update.ps1)
+# Installs this working copy on this PC, for development (users install and update with the setup program):
+#   - regenerates the settings panel (rainmeter\gen-settings-ini.ps1)
+#   - builds Loopscape.exe, WeatherFetch.exe and WifiInfo.exe with build\build.ps1 when a source is newer than the copy
+#     in use (or with -RebuildLoopscape)
+#   - copies the Rainmeter skin's tracked files to Documents\Rainmeter\Skins\Loopscape, plus the helpers just built.
+#     What belongs to you there is never replaced: Settings.inc, the widget layouts in @Resources\Layout, and the
+#     bundled fonts (Rainmeter locks them; copied only if missing)
+#   - restarts this session's Loopscape with the new Loopscape.exe, which adds the settings this version introduced to
+#     Loopscape.ini and Settings.inc (DefaultSettings.cs) and creates Loopscape.ini on a new PC
+#   - refreshes the open widgets
 #   .\sync.ps1            .\sync.ps1 -DryRun            .\sync.ps1 -RebuildLoopscape
-#   -Progress also prints "progress <percent> <step>" lines, which update.ps1 shows as its progress bar
-param([switch]$DryRun, [switch]$RebuildLoopscape, [switch]$Progress)
+param([switch]$DryRun, [switch]$RebuildLoopscape)
 $ErrorActionPreference = 'Stop'
 $root    = $PSScriptRoot
 $skinSrc = Join-Path $root 'rainmeter\Loopscape'
 $skinDst = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'Rainmeter\Skins\Loopscape'
 $lwDir   = Join-Path $env:USERPROFILE 'Loopscape'
 $rm      = "$env:ProgramFiles\Rainmeter\Rainmeter.exe"
-$runtimeKeys = 'SnapAttach', 'SnapPlace', 'SnapSize', 'View', 'Tab'     # written by the skins at runtime: the live value wins
+$widgets = 'Clock', 'WiFi', 'NowShowing', 'SunMoon', 'Rain', 'System', 'Calendar'
 $changed = New-Object System.Collections.Generic.List[string]
+# Loopscape runs once per Windows session: stop, start and look for this session's copy only. Another signed-in
+# user's copy can't be stopped from here, and with $ErrorActionPreference = 'Stop' trying would end the sync.
+$session = (Get-Process -Id $PID).SessionId
+function Get-OurLoopscape { @(Get-Process Loopscape -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $session }) }
 function Say($m) { if ($DryRun) { "[dry run] $m" } else { $m } }
-function Step($percent, $what) { if ($Progress) { "progress $percent $what" } }
 
-function Read-Text($path) {
-  $bytes = [IO.File]::ReadAllBytes($path)
-  $bom = $bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF
-  @{ Text = [Text.Encoding]::UTF8.GetString($bytes, $(if ($bom) { 3 } else { 0 }), $bytes.Length - $(if ($bom) { 3 } else { 0 })); Bom = $bom }
-}
-function Write-Text($path, $text, $bom) { if (-not $DryRun) { [IO.File]::WriteAllText($path, $text, (New-Object Text.UTF8Encoding $bom)) } }
-function Get-Keys($text) {
-  $d = [ordered]@{}
-  foreach ($line in $text -split "`r?`n") { if ($line -match '^\s*([^;#\[\s][^=]*?)\s*=(.*)$' -and -not $d.Contains($Matches[1])) { $d[$Matches[1]] = $Matches[2] } }
-  $d
-}
-# Adds keys the live file lacks (with the comment lines just above them in the source); never changes existing values
-function Merge-NewKeys($src, $dst) {
-  $s = (Read-Text $src).Text; $d = Read-Text $dst
-  $have = Get-Keys $d.Text
-  $add = New-Object System.Collections.Generic.List[string]; $comments = New-Object System.Collections.Generic.List[string]
-  foreach ($line in $s -split "`r?`n") {
-    if ($line -match '^\s*;') { $comments.Add($line); continue }
-    if ($line -match '^\s*([^;#\[\s][^=]*?)\s*=' -and -not $have.Contains($Matches[1])) { $add.AddRange($comments); $add.Add($line) }
-    $comments.Clear()
-  }
-  if ($add.Count -eq 0) { return }
-  $changed.Add("$dst (+$(@($add | Where-Object { $_ -notmatch '^\s*;' }).Count) keys)")
-  Write-Text $dst ($d.Text.TrimEnd("`r", "`n") + "`r`n" + ($add -join "`r`n") + "`r`n") $d.Bom
-}
-
-# ---- 1. generated / compiled files in the project ----
-Step 0 'Preparing the Settings panel'
+# ---- 1. generated and compiled files ----
 if (-not $DryRun) { & (Join-Path $root 'rainmeter\gen-settings-ini.ps1') | Out-Null }
-# Programs are compiled by build\build.ps1 (the same build the installer uses) when a source or the icon is newer
-# than the copy in use. WeatherFetch / WifiInfo go into the skin's @Resources, Loopscape into %USERPROFILE%\Loopscape.
 $icon  = Join-Path $root 'rainmeter\Loopscape.ico'
 $built = Join-Path $root 'build\out'
-# True when $exe is missing or older than any of its sources ($src may be a wildcard) or the icon
-function Test-Stale($exe, $src) {
+# True when $exe is missing or older than any of its sources or the icon
+function Test-Stale($exe, [string[]]$src) {
   if (-not (Test-Path $exe)) { return $true }
-  $built = (Get-Item $exe).LastWriteTime
-  [bool](@(Get-Item $src) + (Get-Item $icon) | Where-Object { $_.LastWriteTime -gt $built })
+  $time = (Get-Item $exe).LastWriteTime
+  [bool](@(Get-Item $src) + (Get-Item $icon) | Where-Object { $_.LastWriteTime -gt $time })
 }
-$wfExe = Join-Path $skinSrc '@Resources\WeatherFetch.exe'; $wiExe = Join-Path $skinSrc '@Resources\WifiInfo.exe'
+$wfExe = Join-Path $skinDst '@Resources\WeatherFetch.exe'; $wiExe = Join-Path $skinDst '@Resources\WifiInfo.exe'
 $lwExe = Join-Path $lwDir 'Loopscape.exe'
 # installed with the setup program: update that copy
 $installedLw = Join-Path $env:LOCALAPPDATA 'Programs\Loopscape\Loopscape.exe'
 if (Test-Path $installedLw) { $lwExe = $installedLw }
 $staleWf = Test-Stale $wfExe (Join-Path $root 'rainmeter\WeatherFetch.cs')
 $staleWi = Test-Stale $wiExe (Join-Path $root 'rainmeter\WifiInfo.cs')
-$staleLw = $RebuildLoopscape -or (Test-Stale $lwExe (Join-Path $root 'wallpaper\Loopscape\*.cs'))
+# the settings templates are compiled into Loopscape.exe too
+$staleLw = $RebuildLoopscape -or (Test-Stale $lwExe @((Join-Path $root 'wallpaper\Loopscape\*.cs'), (Join-Path $root 'wallpaper\Loopscape.ini'),
+                                                     (Join-Path $skinSrc '@Resources\Settings.inc')))
 if ($staleWf -or $staleWi -or $staleLw) {
-  Step 10 'Building Loopscape and the widget helpers'
   Say 'building (build\build.ps1)'
   if (-not $DryRun) { & (Join-Path $root 'build\build.ps1') -OutDir $built | Out-Null }
-  if ($staleWf) { Say 'updated WeatherFetch.exe'; if (-not $DryRun) { Copy-Item (Join-Path $built 'WeatherFetch.exe') $wfExe -Force } }
-  if ($staleWi) { Say 'updated WifiInfo.exe'; if (-not $DryRun) { Copy-Item (Join-Path $built 'WifiInfo.exe') $wiExe -Force } }
 }
 
-# ---- 2. skin files ----
-Step 60 'Copying the widgets'
-# a new widget folder: Rainmeter only knows the configs it found at start, so it has to rescan (step 4)
-$newConfigs = @(Get-ChildItem $skinSrc -Directory | Where-Object { $_.Name -ne '@Resources' -and -not (Test-Path (Join-Path $skinDst $_.Name)) })
-foreach ($f in Get-ChildItem $skinSrc -Recurse -File) {
-  $rel = $f.FullName.Substring($skinSrc.Length + 1)
-  $dst = Join-Path $skinDst $rel
-  if ($rel -eq '@Resources\Settings.inc') { if (Test-Path $dst) { Merge-NewKeys $f.FullName $dst; continue } }
-  if ($rel -like '@Resources\Fonts\*' -and (Test-Path $dst)) { continue }
-  if ((Test-Path $dst) -and (Get-FileHash $f.FullName).Hash -eq (Get-FileHash $dst).Hash) { continue }
-  if ($f.Extension -eq '.ini' -and (Test-Path $dst)) {
-    # keep the live runtime values
-    $live = Get-Keys (Read-Text $dst).Text
-    $new = Read-Text $f.FullName; $text = $new.Text
-    foreach ($k in $runtimeKeys) {
-      if (-not $live.Contains($k)) { continue }
-      if ($text -match "(?m)^$k=") { $text = [regex]::Replace($text, "(?m)^$k=.*$", "$k=$($live[$k])") }
-      else { $text = [regex]::Replace($text, '(?m)^\[Variables\]\s*$', "[Variables]`r`n$k=$($live[$k])", 1) }
-    }
-    if ($text -eq (Read-Text $dst).Text) { continue }
-    $changed.Add($rel); Write-Text $dst $text $new.Bom; continue
+# ---- 2. the skin ----
+# Up to 1.1 each widget kept its view and place in its own .ini, which is replaced below: move them to the widget's
+# layout file first, as the installer does (installer\Loopscape.iss MigrateLayouts)
+foreach ($w in $widgets + 'Settings') {
+  $ini = Join-Path $skinDst "$w\$w.ini"; $layout = Join-Path $skinDst "@Resources\Layout\$w.inc"
+  if (-not (Test-Path $ini) -or (Test-Path $layout)) { continue }
+  $old = Get-Content -LiteralPath $ini | Where-Object { $_ -match '^(View|SnapAttach|SnapPlace|SnapSize|Tab)=' }
+  $changed.Add("@Resources\Layout\$w.inc (from $w.ini)")
+  if (-not $DryRun) {
+    New-Item -ItemType Directory -Force (Split-Path $layout) | Out-Null
+    $text = "; Where this widget is and how it looks, saved as you change it. Updates never replace this file.`r`n[Variables]`r`n"
+    if ($old) { $text += ($old -join "`r`n") + "`r`n" }
+    [IO.File]::WriteAllText($layout, $text, (New-Object Text.UTF8Encoding $false))
   }
-  $changed.Add($rel)
-  if (-not $DryRun) { New-Item -ItemType Directory -Force (Split-Path $dst) | Out-Null; Copy-Item $f.FullName $dst -Force }
+}
+# A new widget folder: Rainmeter only knows the configs it found at start, so it has to rescan (step 4)
+$newConfigs = @(Get-ChildItem $skinSrc -Directory | Where-Object { $_.Name -ne '@Resources' -and -not (Test-Path (Join-Path $skinDst $_.Name)) })
+# Tracked files only, so nothing left over in the working copy (an old build, a test file) is installed
+$tracked = @(git -C $root ls-files -- 'rainmeter/Loopscape')
+if ($LASTEXITCODE -ne 0 -or $tracked.Count -eq 0) { throw 'git ls-files failed' }
+$files = @($tracked | ForEach-Object { @{ Src = Join-Path $root ($_ -replace '/', '\'); Rel = $_.Substring('rainmeter/Loopscape/'.Length) -replace '/', '\' } })
+# the helpers, from this build (git ignores them)
+if ($staleWf) { $files += @{ Src = Join-Path $built 'WeatherFetch.exe'; Rel = '@Resources\WeatherFetch.exe' } }
+if ($staleWi) { $files += @{ Src = Join-Path $built 'WifiInfo.exe'; Rel = '@Resources\WifiInfo.exe' } }
+foreach ($f in $files) {
+  $dst = Join-Path $skinDst $f.Rel
+  $yours = $f.Rel -eq '@Resources\Settings.inc' -or $f.Rel -like '@Resources\Layout\*' -or $f.Rel -like '@Resources\Fonts\*'
+  if ((Test-Path $dst) -and ($yours -or (Get-FileHash $f.Src).Hash -eq (Get-FileHash $dst).Hash)) { continue }
+  $changed.Add($f.Rel)
+  if (-not $DryRun) { New-Item -ItemType Directory -Force (Split-Path $dst) | Out-Null; Copy-Item $f.Src $dst -Force }
 }
 
 # ---- 3. Loopscape ----
 if ($staleLw) {
-  Step 75 'Restarting Loopscape'
   $changed.Add('Loopscape.exe (rebuilt, restarted)')
   if (-not $DryRun) {
     New-Item -ItemType Directory -Force $lwDir | Out-Null
     # ask the running copy to quit (it stops its mpv); stop it if it doesn't
     if (Test-Path $lwExe) { Start-Process $lwExe '--quit' -Wait -ErrorAction SilentlyContinue }
-    Get-Process Loopscape -ErrorAction SilentlyContinue | Stop-Process -Force
+    Get-OurLoopscape | Stop-Process -Force
     # this session's wallpaper mpv only (its pipe is loopscape-<session>, or loopscape before that was added)
-    $session = (Get-Process -Id $PID).SessionId
     Get-CimInstance Win32_Process -Filter "Name='mpv.exe' AND SessionId=$session" | Where-Object { $_.CommandLine -like '*pipe\loopscape*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
     Start-Sleep -Milliseconds 500
     Copy-Item (Join-Path $built 'Loopscape.exe') $lwExe -Force
   }
 }
-$lwIni = Join-Path $lwDir 'Loopscape.ini'
-if (Test-Path $lwIni) { Merge-NewKeys (Join-Path $root 'wallpaper\Loopscape.ini') $lwIni }
-# Update Loopscape (tray menu, Settings panel) runs update.ps1 from the clone named here
-if ((Test-Path $lwIni) -and (Test-Path (Join-Path $root '.git'))) {
-  $ini = Read-Text $lwIni
-  $line = "sourceFolder=$root"
-  if ($ini.Text -notmatch "(?m)^sourceFolder=$([regex]::Escape($root))\r?$") {
-    $text = if ($ini.Text -match '(?m)^sourceFolder=') { [regex]::Replace($ini.Text, '(?m)^sourceFolder=[^\r\n]*', $line.Replace('$', '$$')) }
-            else { $ini.Text.TrimEnd("`r", "`n") + "`r`n" + $line + "`r`n" }
-    $changed.Add("$lwIni (sourceFolder)"); Write-Text $lwIni $text $ini.Bom
-  }
-}
-if (-not $DryRun -and -not (Get-Process Loopscape -ErrorAction SilentlyContinue)) {
+# The settings this version introduced, before the widgets are refreshed (Loopscape adds them at start too)
+if (-not $DryRun -and (Test-Path $lwExe)) { Start-Process $lwExe '--merge-settings' -Wait }
+if (-not $DryRun -and (Get-OurLoopscape).Count -eq 0) {
   # start it through Explorer, like at sign-in (a copy started by this shell could end up inside an app sandbox)
   & explorer.exe $lwExe
 }
 
 # ---- 4. refresh the widgets ----
-Step 90 'Refreshing the widgets'
 if (-not $DryRun -and $changed.Count -gt 0 -and (Test-Path $rm)) {
   $rmIni = Join-Path $env:APPDATA 'Rainmeter\Rainmeter.ini'
   $rmText = if (Test-Path $rmIni) { [IO.File]::ReadAllText($rmIni) } else { '' }
@@ -146,21 +112,5 @@ if (-not $DryRun -and $changed.Count -gt 0 -and (Test-Path $rm)) {
     if ($rmText -match "(?ms)^\[$([regex]::Escape($cfg))\]\s*\r?\nActive=([1-9])") { & $rm !Refresh $cfg }
   }
 }
-# The tray menu and the Settings panel say "up to date" from what update.ps1 last found (updatestatus.txt). That was
-# about one commit: once this installs another one (a git pull or checkout by hand), the saved status no longer holds.
-# update.ps1 saves a new one after it runs this.
-$statusFile = Join-Path $env:LOCALAPPDATA 'Loopscape\updatestatus.txt'
-if (-not $DryRun -and (Test-Path $statusFile) -and (Test-Path (Join-Path $root '.git'))) {
-  # when git can't say which commit this is, drop the status too: better no "up to date" than a wrong one
-  $head = $null
-  try {
-    $git = (Get-Command git.exe -ErrorAction SilentlyContinue).Source
-    if (-not $git) { $git = "$env:ProgramFiles\Git\cmd\git.exe" }
-    if (Test-Path $git) { $head = (& $git -C $root rev-parse HEAD | Select-Object -First 1) }
-  } catch { }
-  $saved = (Get-Content -LiteralPath $statusFile | Where-Object { $_ -like 'commit=*' } | Select-Object -First 1) -replace '^commit=', ''
-  if (-not $head -or $saved -ne $head) { Remove-Item -LiteralPath $statusFile -Force -ErrorAction SilentlyContinue }
-}
 if ($changed.Count -eq 0) { Say 'Everything is already up to date.' }
 else { Say "Updated:"; $changed | ForEach-Object { "  $_" } }
-Step 100 'Done'

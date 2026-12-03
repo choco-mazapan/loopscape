@@ -71,7 +71,7 @@ static partial class Loopscape
         {
             string s = string.IsNullOrEmpty(Playing) ? "" : Pretty(StyleName(Playing));
             string tip = s.Length > 0 ? "Loopscape - " + s : "Loopscape";
-            // second line: what the last Update Loopscape found (clone installs only; see UpdateStatus)
+            // second line: what the last Update Loopscape found (installed copies only; see UpdateStatus)
             // MouseMove fires many times a second over the icon: read the files at most every few seconds
             if ((DateTime.UtcNow - tipStatusRead).TotalSeconds > 5)
             {
@@ -81,8 +81,7 @@ static partial class Loopscape
             UpdateInfo info = tipStatus;
             if (info != null)
             {
-                string line = info.UpToDate ? "Up to date (" + info.Version + ")"
-                            : info.Count > 0 ? "Update available (" + info.Count + " new)" : "Update available (" + info.Latest + ")";
+                string line = info.UpToDate ? "Up to date (" + info.Version + ")" : "Update available (" + info.Latest + ")";
                 if (tip.Length + 1 + line.Length <= 63) tip += "\n" + line;
             }
             if (tip.Length > 63) tip = tip.Substring(0, 63);
@@ -208,14 +207,11 @@ static partial class Loopscape
         autostart.Checked = StartsWithWindows();
         autostart.Click += delegate { SetStartWithWindows(!StartsWithWindows()); };
         menu.Items.Add(autostart);
-        bool updating = UpdateRunning();
-        bool fromClone = UpdateScript() != null, installed = !fromClone && InstalledVersion() != null;
-        UpdateInfo info = (fromClone || installed) && !updating ? UpdateStatus() : null;
-        var update = new System.Windows.Forms.ToolStripMenuItem(updating ? "Updating Loopscape..." : "Update Loopscape");
-        update.Enabled = !updating;
-        update.ToolTipText = fromClone ? "Get the latest version from GitHub, rebuild it and refresh the widgets"
-                           : installed ? "Check GitHub for a newer version and install it"
-                           : "Open the Releases page to download the newest installer";
+        bool installed = InstalledVersion() != null;
+        UpdateInfo info = installed ? UpdateStatus() : null;
+        var update = new System.Windows.Forms.ToolStripMenuItem("Update Loopscape");
+        update.ToolTipText = installed ? "Check GitHub for a newer version and install it"
+                           : "This copy wasn't installed with the setup program: see how to update it";
         if (info != null && info.UpToDate)
         {
             update.Text = "Loopscape is up to date";
@@ -225,18 +221,7 @@ static partial class Loopscape
         else if (info != null)
         {
             update.ShortcutKeyDisplayString = info.Latest;
-            if (info.Count > 0)
-            {
-                update.Text = "Update Loopscape (" + info.Count + " new)";
-                update.ToolTipText = info.Count + " new change" + (info.Count == 1 ? "" : "s") + " on GitHub when checked " + info.CheckedText +
-                                     ". Click to see them and update";
-            }
-            else
-            {
-                // an installed copy: a new release rather than a count of commits
-                update.Text = "Update Loopscape";
-                update.ToolTipText = "Version " + info.Latest + " was on GitHub when checked " + info.CheckedText + ". Click to update";
-            }
+            update.ToolTipText = "Version " + info.Latest + " was on GitHub when checked " + info.CheckedText + ". Click to update";
         }
         update.Click += delegate { ThreadPool.QueueUserWorkItem(delegate { StartUpdate("tray"); }); };
         menu.Items.Add(update);

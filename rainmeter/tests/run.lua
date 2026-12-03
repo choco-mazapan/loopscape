@@ -76,7 +76,7 @@ end
 
 -- ---------- the tests next to this file ----------
 -- Each *_test.lua returns a list of { name, function(t) }; t.load(folder) gives a started skin, t.check(cond, msg)
--- records a failure
+-- records a failure, and t.skins is the sandbox's Loopscape skin folder
 local tests = readAll(string.format("ls '%s' | grep '_test[.]lua$' | sort", here))
 for file in tests:gmatch('[^\n]+') do
   local cases = dofile(here .. '/' .. file)
@@ -89,6 +89,7 @@ for file in tests:gmatch('[^\n]+') do
         loaded[#loaded + 1] = skin
         return skin
       end,
+      skins = skins .. 'Loopscape/',   -- the sandbox's copy of the skins, for tests that set files up first
       check = function(cond, msg)
         checks = checks + 1
         if not cond then failures[#failures + 1] = file .. ': ' .. name .. ': ' .. msg end
