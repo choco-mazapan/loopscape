@@ -71,7 +71,7 @@ static partial class Loopscape
         return kept.Count > 0 ? kept : vids;
     }
 
-    // ----- weather (weathernow.txt from WeatherFetch.exe: date, fetched, code, isday, sunrise, sunset, sunrise2) -----
+    // ----- weather (weathernow.txt from WeatherFetch.exe: date, fetched, code, isday, sunrise, sunset, sunrise2, utcoffset) -----
     static Dictionary<string, string> weather = new Dictionary<string, string>();
     static DateTime weatherStamp = DateTime.MinValue;
     static Dictionary<string, string> Weather()
@@ -103,6 +103,16 @@ static partial class Loopscape
         return Weather().TryGetValue(key, out v) && TimeSpan.TryParse(v, CultureInfo.InvariantCulture, out t);
     }
 
+    // The clock the night window is read on. Sun times are local to the weather location (utcoffset= gives its
+    // offset from UTC), which can be in another time zone than this PC; darkFrom..darkTo are this PC's times.
+    static DateTime WindowNow(bool sun)
+    {
+        string v; int seconds;
+        if (sun && Weather().TryGetValue("utcoffset", out v) && int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out seconds))
+            return DateTime.UtcNow.AddSeconds(seconds);
+        return DateTime.Now;
+    }
+
     // Night window: nightMode=sun uses today's sunset and sunrise (from the weather helper, at most 3 days old);
     // otherwise (or without sun times) darkFrom..darkTo.
     static bool DarkWindow(out TimeSpan from, out TimeSpan to, out bool sun)
@@ -117,7 +127,7 @@ static partial class Loopscape
     {
         TimeSpan from, to; bool sun;
         if (!DarkWindow(out from, out to, out sun)) return false;
-        TimeSpan now = DateTime.Now.TimeOfDay;
+        TimeSpan now = WindowNow(sun).TimeOfDay;
         return from < to ? (now >= from && now < to) : (now >= from || now < to);
     }
     // Next time the day/night list flips, or null
@@ -125,10 +135,11 @@ static partial class Loopscape
     {
         TimeSpan from, to; bool sun;
         if (!DarkWindow(out from, out to, out sun) || StyleList("rotateDark").Count == 0) return null;
-        DateTime now = DateTime.Now, best = DateTime.MaxValue;
+        // found on the window's clock, returned on this PC's
+        DateTime now = WindowNow(sun), best = DateTime.MaxValue;
         foreach (TimeSpan t in new[] { from, to })
             for (int d = 0; d <= 1; d++) { DateTime c = now.Date.AddDays(d) + t; if (c > now && c < best) best = c; }
-        return best == DateTime.MaxValue ? (DateTime?)null : best;
+        return best == DateTime.MaxValue ? (DateTime?)null : best - (now - DateTime.Now);
     }
 
     // weatherMode=1: rain/drizzle/showers/storms -> rain, a clear night -> moon, overcast/fog -> clouds (night or day).

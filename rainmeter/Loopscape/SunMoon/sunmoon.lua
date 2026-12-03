@@ -40,6 +40,16 @@ local function parse(out)
   return t
 end
 
+-- The time now at the forecast location as an os.date table: the weather times (sunrise, sunset, the rain series) are
+-- local to it, and it can be in another time zone than this PC. This PC's time when utcoffset= is missing.
+local function locationNow(w)
+  local offset = tonumber(w.utcoffset or '')
+  if not offset then return os.date('*t') end
+  local t = os.date('!*t', os.time() + offset)
+  t.isdst = nil   -- read back by os.time like the weather's own times, which carry no daylight-saving flag
+  return t
+end
+
 local function minutes(hm)
   local h, m = (hm or ''):match('^(%d%d?):(%d%d)$')
   if not h then return nil end
@@ -114,7 +124,7 @@ function Update()
   local w = parse(out)
   local rise, set = minutes(w.sunrise), minutes(w.sunset)
   local rise2 = minutes(w.sunrise2) or rise
-  local now = os.date('*t')
+  local now = locationNow(w)
   local n = now.hour * 60 + now.min + now.sec / 60
 
   if w.error and not rise then

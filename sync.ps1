@@ -18,6 +18,10 @@ $lwDir   = Join-Path $env:USERPROFILE 'Loopscape'
 $rm      = "$env:ProgramFiles\Rainmeter\Rainmeter.exe"
 $runtimeKeys = 'SnapAttach', 'SnapPlace', 'SnapSize', 'View', 'Tab'     # written by the skins at runtime: the live value wins
 $changed = New-Object System.Collections.Generic.List[string]
+# Loopscape runs once per Windows session: stop, start and look for this session's copy only. Another signed-in
+# user's copy can't be stopped from here, and with $ErrorActionPreference = 'Stop' trying would end the sync.
+$session = (Get-Process -Id $PID).SessionId
+function Get-OurLoopscape { @(Get-Process Loopscape -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $session }) }
 function Say($m) { if ($DryRun) { "[dry run] $m" } else { $m } }
 function Step($percent, $what) { if ($Progress) { "progress $percent $what" } }
 
@@ -110,9 +114,8 @@ if ($staleLw) {
     New-Item -ItemType Directory -Force $lwDir | Out-Null
     # ask the running copy to quit (it stops its mpv); stop it if it doesn't
     if (Test-Path $lwExe) { Start-Process $lwExe '--quit' -Wait -ErrorAction SilentlyContinue }
-    Get-Process Loopscape -ErrorAction SilentlyContinue | Stop-Process -Force
+    Get-OurLoopscape | Stop-Process -Force
     # this session's wallpaper mpv only (its pipe is loopscape-<session>, or loopscape before that was added)
-    $session = (Get-Process -Id $PID).SessionId
     Get-CimInstance Win32_Process -Filter "Name='mpv.exe' AND SessionId=$session" | Where-Object { $_.CommandLine -like '*pipe\loopscape*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
     Start-Sleep -Milliseconds 500
     Copy-Item (Join-Path $built 'Loopscape.exe') $lwExe -Force
@@ -130,7 +133,7 @@ if ((Test-Path $lwIni) -and (Test-Path (Join-Path $root '.git'))) {
     $changed.Add("$lwIni (sourceFolder)"); Write-Text $lwIni $text $ini.Bom
   }
 }
-if (-not $DryRun -and -not (Get-Process Loopscape -ErrorAction SilentlyContinue)) {
+if (-not $DryRun -and (Get-OurLoopscape).Count -eq 0) {
   # start it through Explorer, like at sign-in (a copy started by this shell could end up inside an app sandbox)
   & explorer.exe $lwExe
 }

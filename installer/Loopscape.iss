@@ -133,15 +133,25 @@ begin
   Result := FindWindowByClassName('DummyRainWClass') <> 0;
 end;
 
-// Asks a running Loopscape to stop, then makes sure it's gone
+function GetCurrentProcessId: Cardinal; external 'GetCurrentProcessId@kernel32.dll stdcall';
+function ProcessIdToSessionId(ProcessId: Cardinal; var SessionId: Cardinal): Integer; external 'ProcessIdToSessionId@kernel32.dll stdcall';
+
+// Asks a running Loopscape to stop, then makes sure it's gone. Loopscape runs once per Windows session, and "--quit"
+// reaches only this session's copy, so the fallback is limited to this session too: another signed-in user's
+// Loopscape keeps running.
 procedure StopLoopscape;
 var
   rc: Integer;
+  session: Cardinal;
 begin
   if FileExists(ExpandConstant('{app}\Loopscape.exe')) then
     Exec(ExpandConstant('{app}\Loopscape.exe'), '--quit', '', SW_HIDE, ewWaitUntilTerminated, rc);
   // in case it didn't exit
-  Exec(ExpandConstant('{sys}\taskkill.exe'), '/IM Loopscape.exe /F', '', SW_HIDE, ewWaitUntilTerminated, rc);
+  if ProcessIdToSessionId(GetCurrentProcessId, session) <> 0 then
+    Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM Loopscape.exe /FI "SESSION eq ' + IntToStr(session) + '"', '',
+         SW_HIDE, ewWaitUntilTerminated, rc)
+  else
+    Log('Couldn''t read this Windows session''s number; not force-stopping Loopscape');
 end;
 
 procedure InitializeWizard;
