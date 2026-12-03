@@ -28,10 +28,12 @@ function Say($m) { if ($DryRun) { "[dry run] $m" } else { $m } }
 if (-not $DryRun) { & (Join-Path $root 'rainmeter\gen-settings-ini.ps1') | Out-Null }
 $icon  = Join-Path $root 'rainmeter\Loopscape.ico'
 $built = Join-Path $root 'build\out'
-# True when $exe is missing or older than any of its sources or the icon
+# True when $exe is missing or older than any of its sources or the icon. A time in the future can't be trusted
+# (installers up to 1.2.0 stamped their files with the build machine's UTC clock read as local time), so it counts too.
 function Test-Stale($exe, [string[]]$src) {
   if (-not (Test-Path $exe)) { return $true }
   $time = (Get-Item $exe).LastWriteTime
+  if ($time -gt (Get-Date).AddMinutes(5)) { return $true }
   [bool](@(Get-Item $src) + (Get-Item $icon) | Where-Object { $_.LastWriteTime -gt $time })
 }
 $wfExe = Join-Path $skinDst '@Resources\WeatherFetch.exe'; $wiExe = Join-Path $skinDst '@Resources\WifiInfo.exe'
