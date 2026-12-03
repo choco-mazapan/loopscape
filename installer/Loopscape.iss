@@ -54,6 +54,10 @@ WizardStyle=modern
 ; the videos are already compressed
 Compression=lzma2/fast
 SolidCompression=no
+; File times are stored as UTC and installed as the same moment. Without this setting the 1.2.0 release, built on
+; a runner whose clock is UTC, installed each file with that clock's time read as local time: six hours in the future
+; at UTC-6, so sync.ps1 then skipped rebuilding Loopscape.exe.
+TimeStampsInUTC=yes
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
