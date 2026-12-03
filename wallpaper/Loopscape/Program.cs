@@ -130,6 +130,7 @@ static partial class Loopscape
             while (true)
             {
                 tick++;
+                ForgetStyleLists();   // styles may have been downloaded, added or deleted since the last pass
                 try
                 {
                     // Settings changed (e.g. a new style picked in the widget Settings panel): reload them in place.

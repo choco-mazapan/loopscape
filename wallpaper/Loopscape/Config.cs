@@ -91,6 +91,7 @@ static partial class Loopscape
         }
         Cfg = cfg;
         ColorVariants.Selected = Get(cfg, "colors", "");
+        ForgetStyleLists();   // the lists and the left-out styles may have changed
     }
 
     // The colour option picked for a video (ColorVariants), or null: only the styles in our styles folder have them

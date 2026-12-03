@@ -1539,11 +1539,17 @@ local function applyColours(set)
   lastBoost = fx
 end
 
+-- bgtheme.txt is read about once a second by every widget and usually hasn't changed since the last read: parse it
+-- only when its text differs. The parsed tables are never changed afterwards, so handing out the same ones is safe.
+local lastThemeText, lastThemeFor, lastThemeMode, lastThemeSet
 local function readTheme()
   local set, mode = {}, 'off'
   local f = io.open(STATE .. 'bgtheme.txt', 'r')
-  if not f then return mode, set end
-  for line in f:lines() do
+  if not f then lastThemeText = nil; return mode, set end
+  local text = f:read('*a') or ''
+  f:close()
+  if text == lastThemeText and me == lastThemeFor then return lastThemeMode, lastThemeSet end
+  for line in text:gmatch('[^\r\n]+') do
     local m = line:match('^mode=(%a+)')
     if m then mode = m
     else
@@ -1555,7 +1561,7 @@ local function readTheme()
       end
     end
   end
-  f:close()
+  lastThemeText, lastThemeFor, lastThemeMode, lastThemeSet = text, me, mode, set
   return mode, set
 end
 
