@@ -3,8 +3,10 @@
 // Runs only when asked (tray menu, Settings panel > Look); nothing checks GitHub in the background. It opens a window
 // that:
 //   1. asks the GitHub API for this project's releases and picks the newest published one tagged v<version> that has
-//      Loopscape-Setup-<version>.exe and SHA256SUMS.txt. Drafts and pre-releases are skipped: the release workflow
-//      makes a draft, and a release reaches this PC only after someone looked at it and published it by hand
+//      an installer and SHA256SUMS.txt. Drafts and pre-releases are skipped: the release workflow makes a draft, and
+//      a release reaches this PC only after someone looked at it and published it by hand. The installer is
+//      Loopscape-Update-<version>.exe when the release has it (the program and widgets without the videos, a much
+//      smaller download), otherwise the full Loopscape-Setup-<version>.exe
 //   2. compares it with the installed version (DisplayVersion in the setup program's Settings > Apps entry)
 //   3. after you press Update, downloads the installer into %LOCALAPPDATA%\Loopscape\updates and checks it: the
 //      size GitHub lists, the SHA-256 in the release's SHA256SUMS.txt, and the product name and version the
@@ -171,19 +173,32 @@ static partial class Loopscape
             Version v = ParseVersion(tag);
             if (v == null || !tag.StartsWith("v")) continue;
             if (best != null && CompareVersions(v, best.Version) <= 0) continue;
-            var rel = new Release { Version = v, Tag = tag, Notes = Str(r, "body"), SetupName = "Loopscape-Setup-" + tag.Substring(1) + ".exe" };
+            string ver = tag.Substring(1);
+            var rel = new Release { Version = v, Tag = tag, Notes = Str(r, "body") };
             var assets = r.ContainsKey("assets") ? r["assets"] as object[] : null;
             if (assets == null) continue;
+            // the update installer first, the full one if the release has no update installer
+            foreach (string want in new[] { "Loopscape-Update-" + ver + ".exe", "Loopscape-Setup-" + ver + ".exe" })
+            {
+                foreach (object ao in assets)
+                {
+                    var a = ao as Dictionary<string, object>;
+                    if (a == null || Str(a, "name") != want) continue;
+                    string url = Str(a, "browser_download_url");
+                    long size = Num(a, "size");
+                    if (!url.StartsWith(DownloadPrefix + tag + "/", StringComparison.Ordinal) || size <= 0 || size >= MaxInstallerBytes) continue;
+                    rel.SetupName = want; rel.SetupUrl = url; rel.SetupSize = size;
+                    break;
+                }
+                if (rel.SetupUrl.Length > 0) break;
+            }
             foreach (object ao in assets)
             {
                 var a = ao as Dictionary<string, object>;
-                if (a == null) continue;
-                string name = Str(a, "name"), url = Str(a, "browser_download_url");
-                if (!url.StartsWith(DownloadPrefix + tag + "/", StringComparison.Ordinal)) continue;
-                if (name == rel.SetupName) { rel.SetupUrl = url; rel.SetupSize = Num(a, "size"); }
-                else if (name == "SHA256SUMS.txt") rel.SumsUrl = url;
+                if (a != null && Str(a, "name") == "SHA256SUMS.txt" && Str(a, "browser_download_url").StartsWith(DownloadPrefix + tag + "/", StringComparison.Ordinal))
+                    rel.SumsUrl = Str(a, "browser_download_url");
             }
-            if (rel.SetupUrl.Length > 0 && rel.SumsUrl.Length > 0 && rel.SetupSize > 0 && rel.SetupSize < MaxInstallerBytes) best = rel;
+            if (rel.SetupUrl.Length > 0 && rel.SumsUrl.Length > 0) best = rel;
         }
         return best;
     }
