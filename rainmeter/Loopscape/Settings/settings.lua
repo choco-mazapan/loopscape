@@ -488,7 +488,8 @@ function ShowTab(name)
     SKIN:Bang('!SetVariable', 'TabFont' .. i, SKIN:GetVariable(on and 'ColorMain' or 'ColorSub'))
   end
   SKIN:Bang('!SetVariable', 'Tab', name)
-  SKIN:Bang('!WriteKeyValue', 'Variables', 'Tab', name)   -- reopen on the same tab next time
+  -- reopen on the same tab next time (the panel's layout file, which updates leave alone)
+  SKIN:Bang('!WriteKeyValue', 'Variables', 'Tab', name, SKIN:GetVariable('LayoutFile', SKIN:GetVariable('@') .. 'Layout\\Settings.inc'))
   if name == 'Widgets' then showBacks(true) end   -- the widgets may have moved since
   SKIN:Bang('!UpdateMeter', '*')
   SKIN:Bang('!Redraw')
@@ -496,9 +497,9 @@ function ShowTab(name)
   if name == 'Colors' then showColors() end   -- after the group is shown: it hides the unused colour tiles again
 end
 
--- ---------- Update Loopscape row (Look tab): what update.ps1 last found, from %LOCALAPPDATA%\Loopscape\updatestatus.txt ----------
--- Update Loopscape writes it (update.ps1 for a git clone, Loopscape.exe's Updater.cs for an installed copy); nothing
--- checks GitHub in the background. sync.ps1 deletes it when it installs another commit by hand.
+-- ---------- Update Loopscape row (Look tab): what the last check found, from %LOCALAPPDATA%\Loopscape\updatestatus.txt ----------
+-- Update Loopscape writes it for a copy installed with the setup program (Loopscape.exe's InstallerUpdate.cs);
+-- nothing checks GitHub in the background.
 local lastUpdateText = nil
 
 local function readUpdateStatus()
@@ -532,11 +533,7 @@ local function showUpdate(force)
     label = 'Loopscape is up to date'
     hint = 'Version ' .. st.version .. (day and (', checked ' .. day) or '')
     button = 'Check again  [\\x203A]'
-  elseif st.state == 'available' and (tonumber(st.count) or 0) > 0 then
-    local n = tonumber(st.count)
-    hint = n .. ' new change' .. (n == 1 and '' or 's') .. ' on GitHub' .. (day and (', checked ' .. day) or '')
   elseif st.state == 'available' and (st.latest or '') ~= '' then
-    -- an installed copy: a new release rather than a count of commits
     hint = 'Version ' .. st.latest .. ' is available' .. (day and (', checked ' .. day) or '')
   end
   local key = label .. '|' .. hint .. '|' .. button
@@ -1590,6 +1587,8 @@ end
 local PROFILES = 3
 local function profilePath(i) return SKIN:GetVariable('@') .. 'Profile' .. i .. '.ini' end
 local function widgetIni(name) return SKIN:GetVariable('SKINSPATH', '') .. 'Loopscape\\' .. name .. '\\' .. name .. '.ini' end
+-- A widget's layout file (View, SnapAttach, SnapPlace, SnapSize as the user set them), which updates leave alone
+local function layoutFile(name) return SKIN:GetVariable('@') .. 'Layout\\' .. name .. '.inc' end
 
 -- { section = { key = value } } from a plain ini file, or nil if it can't be read
 local function readIni(path)
@@ -1656,8 +1655,10 @@ local function writeProfile(i, name)
   lines[#lines + 1] = ''
   lines[#lines + 1] = '[Views]'
   for _, w in ipairs(WIDGET_TILES) do
-    local t = readIni(widgetIni(w[1]))
+    -- the view saved in the widget's layout file, else the default in its ini
+    local t, d = readIni(layoutFile(w[1])), readIni(widgetIni(w[1]))
     local v = t and t.Variables and t.Variables.View
+    if not v or v == '' then v = d and d.Variables and d.Variables.View end
     if v and v ~= '' then lines[#lines + 1] = w[1] .. '=' .. v end
   end
   local f = io.open(profilePath(i), 'w')
@@ -1695,7 +1696,7 @@ local function loadProfile(i)
   for _, w in ipairs(WIDGET_TILES) do was[w[1]] = SKIN:GetVariable('Show' .. w[1], w[2]) ~= '0' end
   writeSettings(p.settings)
   for name, v in pairs(p.views) do
-    SKIN:Bang('!WriteKeyValue', 'Variables', 'View', v, widgetIni(name))
+    SKIN:Bang('!WriteKeyValue', 'Variables', 'View', v, layoutFile(name))
   end
   for _, w in ipairs(WIDGET_TILES) do
     local want = p.settings['Show' .. w[1]]

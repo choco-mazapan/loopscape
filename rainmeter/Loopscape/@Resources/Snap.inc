@@ -4,8 +4,8 @@
 ; another widget, or a spot beside another widget with the top or bottom corners lined up. Farther from every
 ; target, it moves to the nearest grid point (or stays where it was dropped with the grid off). Stacked widgets
 ; follow the one they sit on, and move with it as one group.
-; On/off (SnapEnabled), the snap distance and the grid live in Settings.inc. SnapAttach and SnapPlace are written
-; into a widget's own [Variables] automatically.
+; On/off (SnapEnabled), the snap distance and the grid live in Settings.inc. SnapAttach, SnapPlace and SnapSize are
+; written automatically into the widget's layout file (#LayoutFile#, @Resources\Layout\<widget>.inc).
 [Variables]
 ; Widget size: 0 = automatic. Default only, for a Settings.inc from before the setting (Settings.inc, included after
 ; this file, sets it). Scale.inc turns it into #Scale#

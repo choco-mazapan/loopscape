@@ -4,7 +4,8 @@
 ; What it changes (README "What it changes on your PC"):
 ;   %LOCALAPPDATA%\Programs\Loopscape     the program (Loopscape.exe, mpv, styles.json)
 ;   %USERPROFILE%\Loopscape                 videos, stills, Loopscape.ini (kept on upgrade)
-;   Documents\Rainmeter\Skins\Loopscape        the widgets (Settings.inc kept on upgrade)
+;   Documents\Rainmeter\Skins\Loopscape        the widgets (Settings.inc and the widget layouts in
+;                                              @Resources\Layout kept on upgrade)
 ;   HKCU\...\CurrentVersion\Run "Loopscape" only with "Start with Windows" (also a tray menu toggle)
 ;   Settings > Apps entry with an uninstaller
 
@@ -88,10 +89,12 @@ Source: "{#Stage}\app\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs 
 ; data: settings only if missing; videos and stills are left in place on uninstall unless the user says otherwise
 Source: "{#Stage}\data\Loopscape.ini"; DestDir: "{%USERPROFILE}\Loopscape"; Flags: onlyifdoesntexist uninsneveruninstall
 Source: "{#Stage}\data\*"; Excludes: "Loopscape.ini"; DestDir: "{%USERPROFILE}\Loopscape"; Flags: ignoreversion recursesubdirs createallsubdirs uninsneveruninstall
-; widgets: Settings.inc only if missing (it holds the user's choices); fonts only if missing (Rainmeter locks them)
+; widgets: Settings.inc and the layout files only if missing (they hold the user's choices and where each widget
+; is); fonts only if missing (Rainmeter locks them)
 Source: "{#Stage}\skin\@Resources\Settings.inc"; DestDir: "{userdocs}\Rainmeter\Skins\Loopscape\@Resources"; Flags: onlyifdoesntexist uninsneveruninstall
+Source: "{#Stage}\skin\@Resources\Layout\*"; DestDir: "{userdocs}\Rainmeter\Skins\Loopscape\@Resources\Layout"; Flags: onlyifdoesntexist uninsneveruninstall
 Source: "{#Stage}\skin\@Resources\Fonts\*"; DestDir: "{userdocs}\Rainmeter\Skins\Loopscape\@Resources\Fonts"; Flags: onlyifdoesntexist
-Source: "{#Stage}\skin\*"; Excludes: "\@Resources\Settings.inc,\@Resources\Fonts\*"; DestDir: "{userdocs}\Rainmeter\Skins\Loopscape"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#Stage}\skin\*"; Excludes: "\@Resources\Settings.inc,\@Resources\Layout\*,\@Resources\Fonts\*"; DestDir: "{userdocs}\Rainmeter\Skins\Loopscape"; Flags: ignoreversion recursesubdirs createallsubdirs
 #ifexist Stage + "\redist\Rainmeter-setup.exe"
 Source: "{#Stage}\redist\Rainmeter-setup.exe"; Flags: dontcopy
 #endif
@@ -249,23 +252,41 @@ begin
   DelTree(oldDir, True, True, True);
 end;
 
+// Versions 1.1 and older saved each widget's view and place (and the Settings panel's last tab) in the widget's own
+// .ini, which this setup replaces. Copy them to the widget's layout file first, unless it already has one.
+procedure MigrateLayouts;
+var
+  names, keys: TArrayOfString;
+  i, j: Integer;
+  dir, ini, layout: String;
+begin
+  dir := ExpandConstant('{userdocs}\Rainmeter\Skins\Loopscape');
+  names := Widgets;
+  SetArrayLength(names, GetArrayLength(names) + 1);
+  names[GetArrayLength(names) - 1] := 'Settings';
+  keys := ['View', 'SnapAttach', 'SnapPlace', 'SnapSize', 'Tab'];
+  for i := 0 to GetArrayLength(names) - 1 do
+  begin
+    ini := dir + '\' + names[i] + '\' + names[i] + '.ini';
+    layout := dir + '\@Resources\Layout\' + names[i] + '.inc';
+    if FileExists(ini) and not FileExists(layout) then
+    begin
+      ForceDirectories(ExtractFileDir(layout));
+      SaveStringToFile(layout, '; Where this widget is and how it looks, saved as you change it. Updates never replace this file.' + #13#10 +
+                               '[Variables]' + #13#10, False);
+      for j := 0 to GetArrayLength(keys) - 1 do
+        if IniKeyExists('Variables', keys[j], ini) then
+          SetIniString('Variables', keys[j], GetIniString('Variables', keys[j], '', ini), layout);
+    end;
+  end;
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   StopLoopscape;
   MigrateLaptopInfo;
+  MigrateLayouts;
   Result := '';
-end;
-
-// Settings.inc kept from an older version: add the settings it doesn't have yet (the panel shows them)
-procedure AddMissingSettings;
-var
-  names: TArrayOfString;
-  i: Integer;
-begin
-  names := Widgets;
-  for i := 0 to GetArrayLength(names) - 1 do
-    if not IniKeyExists('Variables', 'Show' + names[i], SettingsInc) then
-      SetIniString('Variables', 'Show' + names[i], WidgetDefault(names[i]), SettingsInc);
 end;
 
 // Rainmeter.ini: the widgets the Settings panel has on, active. Written before Rainmeter first runs, so a fresh
@@ -310,7 +331,9 @@ var
   names: TArrayOfString;
 begin
   if CurStep <> ssPostInstall then Exit;
-  AddMissingSettings;
+  // Loopscape.ini and Settings.inc kept from an older version: add the settings this version introduced, keeping
+  // the user's values (wallpaper\Loopscape\DefaultSettings.cs; the same code runs when Loopscape starts)
+  Exec(ExpandConstant('{app}\Loopscape.exe'), '--merge-settings', '', SW_HIDE, ewWaitUntilTerminated, rc);
 
   // weather city (letters, digits, spaces and , . ' - are all WeatherFetch uses)
   city := Trim(CityPage.Values[0]);

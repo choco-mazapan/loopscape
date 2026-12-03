@@ -188,9 +188,14 @@ Update()
   } }
 }
 
+# The view the widget is in: saved in its layout file (@Resources\Layout), else the default in its own ini
 function Get-View($n) {
-  $l = Select-String -Path "$skins\$n\$n.ini" -Pattern '^View=(\d+)' | Select-Object -First 1
-  if ($l) { [int]$l.Matches[0].Groups[1].Value } else { 0 }
+  foreach ($f in "$skins\@Resources\Layout\$n.inc", "$skins\$n\$n.ini") {
+    if (-not (Test-Path -LiteralPath $f)) { continue }
+    $l = Select-String -LiteralPath $f -Pattern '^View=(\d+)' | Select-Object -First 1
+    if ($l) { return [int]$l.Matches[0].Groups[1].Value }
+  }
+  0
 }
 function Redraw-Widget($c) {
   Send-Bang '!UpdateMeasure' '*' $c; Send-Bang '!UpdateMeter' '*' $c; Send-Bang '!UpdateMeter' '*' $c; Send-Bang '!Redraw' $c
