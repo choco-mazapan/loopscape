@@ -22,7 +22,7 @@ Loopscape works on 64-bit Windows 10 and 11.
 2. Run it. It installs for your user only, so there's no administrator prompt (except Rainmeter's own installer, if you tick it).
 3. Type your city for the weather, and leave **Install Rainmeter** ticked if you don't have it. Rainmeter is the free, open-source program that draws the widgets.
 
-The installer isn't code-signed yet, so Windows SmartScreen may say "Windows protected your PC". Click **More info → Run anyway**. `SHA256SUMS.txt` on the release page has the installer's checksum, and the [release workflow](.github/workflows/release.yml) log shows it was built from the tagged source.
+The installer isn't code-signed yet, so Windows SmartScreen may say "Windows protected your PC". Click **More info → Run anyway**. `SHA256SUMS.txt` on the release page has the installers' checksums, and the [release workflow](.github/workflows/release.yml) log shows it was built from the tagged source.
 
 Four styles come with the installer (riso, shore, pixel clouds and aurora). On the **Wallpaper styles** page, choose whether to download the other 15 after setup (about 250 MB in total): all of them, none, or the ones you tick. They download in the background, about 2–50 MB each depending on the video format. Any you skip download the first time you pick them, or all at once from the tray icon's menu.
 
@@ -168,7 +168,7 @@ Click the Loopscape tray icon to open the widgets' Settings panel, or right-clic
 
 *Update Loopscape* is in the tray menu and in Settings → Look.
 
-It opens a window that asks GitHub for the newest published release and compares it with your version. Press **Update** to download its installer: Loopscape checks the file against the release's `SHA256SUMS.txt` and the size and version GitHub lists, then runs it. Setup shows only its progress bar and starts the new Loopscape, which then says it was updated. It keeps your settings, where each widget is and which view it shows, your styles and videos (including a `loop.mp4` you replaced) and *Start with Windows*, and adds any settings the new version introduced. Versions 1.0.0 and older open the [newest release](https://github.com/choco-mazapan/loopscape/releases/latest) instead, so install the next version from there once.
+It opens a window that asks GitHub for the newest published release and compares it with your version. Press **Update** to download its installer. That's `Loopscape-Update-<version>.exe` when the release has one: the program and widgets without the videos, so a much smaller download. Older releases only have the full `Loopscape-Setup-<version>.exe`. Loopscape checks the file against the release's `SHA256SUMS.txt` and the size and version GitHub lists, then runs it. Setup shows only its progress bar and starts the new Loopscape, which then says it was updated. It keeps your settings, where each widget is and which view it shows, your styles and videos (including a `loop.mp4` you replaced) and *Start with Windows*, and adds any settings the new version introduced. Versions 1.0.0 and older open the [newest release](https://github.com/choco-mazapan/loopscape/releases/latest) instead, so install the next version from there once.
 
 A copy that wasn't installed with the setup program, such as one built from a clone (see [Building from source](#building-from-source)), can't update itself. *Update Loopscape* says so and offers the releases page. If a development build was copied over an installed one, the update window shows its build next to the version.
 
@@ -267,7 +267,7 @@ If the styles changed (new or re-rendered videos or stills):
 2. Make a `styles-v<n>` release from `build\styles-release` with **Set as the latest release** turned off (`gh release create styles-v<n> build\styles-release\* --latest=false`), so the README's download link keeps pointing at the installer.
 3. Commit `installer\styles.json` and `installer\styles-SHA256SUMS.txt`.
 
-Then push a `v*` tag on `main`, such as `git tag v1.1.0 && git push origin v1.1.0`. The [release workflow](.github/workflows/release.yml) builds the installer and makes a draft release with it, `SHA256SUMS.txt` and notes listing the pull requests since the previous `v*` release. Look it over and publish it; it then becomes the latest release.
+Then push a `v*` tag on `main`, such as `git tag v1.1.0 && git push origin v1.1.0`. The [release workflow](.github/workflows/release.yml) builds both installers, the full `Loopscape-Setup-<version>.exe` and the smaller `Loopscape-Update-<version>.exe` (`iscc /DUpdateOnly`, which only installs over an existing Loopscape), and makes a draft release with them, `SHA256SUMS.txt` and notes listing the pull requests since the previous `v*` release. Look it over and publish it; it then becomes the latest release.
 
 ## License
 

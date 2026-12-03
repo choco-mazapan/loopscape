@@ -1,5 +1,8 @@
 ; Loopscape installer (Inno Setup 6). Per-user: no administrator prompt (except Rainmeter's own installer,
 ; if the user ticks it). Build: .\build\stage.ps1, then  iscc /DAppVersion=1.1.0 installer\Loopscape.iss
+; With /DUpdateOnly it builds Loopscape-Update-<version>.exe instead: the same program and widgets without the
+; videos, stills and Rainmeter's installer, which an upgrade never replaces anyway. It only installs over an
+; existing Loopscape; Update Loopscape (wallpaper\Loopscape\InstallerUpdate.cs) downloads it when a release has it.
 ;
 ; What it changes (README "What it changes on your PC"):
 ;   %LOCALAPPDATA%\Programs\Loopscape     the program (Loopscape.exe, mpv, styles.json)
@@ -16,6 +19,13 @@
 #define FileVersion Pos("-", AppVersion) > 0 ? Copy(AppVersion, 1, Pos("-", AppVersion) - 1) : AppVersion
 #define Stage "..\build\stage"
 #define RunKey "Software\Microsoft\Windows\CurrentVersion\Run"
+; the setup program's Settings > Apps entry: AppId below plus "_is1"
+#define UninstallKey "Software\Microsoft\Windows\CurrentVersion\Uninstall\{6B3E2F1C-8A4D-4E57-9C1B-2D7F4A9E0C53}_is1"
+#ifndef UpdateOnly
+  #ifexist Stage + "\redist\Rainmeter-setup.exe"
+    #define BundleRainmeter
+  #endif
+#endif
 
 [Setup]
 AppId={{6B3E2F1C-8A4D-4E57-9C1B-2D7F4A9E0C53}
@@ -32,7 +42,11 @@ DisableDirPage=yes
 DisableProgramGroupPage=yes
 DisableReadyPage=no
 OutputDir=..\build
+#ifdef UpdateOnly
+OutputBaseFilename=Loopscape-Update-{#AppVersion}
+#else
 OutputBaseFilename=Loopscape-Setup-{#AppVersion}
+#endif
 SetupIconFile=..\rainmeter\Loopscape.ico
 UninstallDisplayIcon={app}\Loopscape.exe
 UninstallDisplayName=Loopscape
@@ -79,7 +93,7 @@ Name: dl\bounce;      Description: "Bouncing logo (night)"; ExtraDiskSpaceRequir
 
 [Tasks]
 Name: autostart; Description: "Start Loopscape when I sign in to Windows"
-#ifexist Stage + "\redist\Rainmeter-setup.exe"
+#ifdef BundleRainmeter
 Name: rainmeter; Description: "Install Rainmeter (free and open source; runs the clock and network widgets). Windows will ask for permission."; Check: not RainmeterInstalled
 #endif
 
@@ -89,14 +103,18 @@ Source: "{#Stage}\app\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs 
 ; data: settings, videos and stills only if missing, and left in place on uninstall unless the user says otherwise.
 ; An upgrade doesn't put the bundled videos back: the user may have replaced loop.mp4, and Loopscape may have
 ; downloaded a style again in another video format (StyleDownloads.cs), which it would then download once more.
+; The update installer leaves them out; Loopscape.ini, the one file there an upgrade could need, is created by
+; "Loopscape.exe --merge-settings" if it's missing.
+#ifndef UpdateOnly
 Source: "{#Stage}\data\*"; DestDir: "{%USERPROFILE}\Loopscape"; Flags: onlyifdoesntexist recursesubdirs createallsubdirs uninsneveruninstall
+#endif
 ; widgets: Settings.inc and the layout files only if missing (they hold the user's choices and where each widget
 ; is); fonts only if missing (Rainmeter locks them)
 Source: "{#Stage}\skin\@Resources\Settings.inc"; DestDir: "{userdocs}\Rainmeter\Skins\Loopscape\@Resources"; Flags: onlyifdoesntexist uninsneveruninstall
 Source: "{#Stage}\skin\@Resources\Layout\*"; DestDir: "{userdocs}\Rainmeter\Skins\Loopscape\@Resources\Layout"; Flags: onlyifdoesntexist uninsneveruninstall
 Source: "{#Stage}\skin\@Resources\Fonts\*"; DestDir: "{userdocs}\Rainmeter\Skins\Loopscape\@Resources\Fonts"; Flags: onlyifdoesntexist
 Source: "{#Stage}\skin\*"; Excludes: "\@Resources\Settings.inc,\@Resources\Layout\*,\@Resources\Fonts\*"; DestDir: "{userdocs}\Rainmeter\Skins\Loopscape"; Flags: ignoreversion recursesubdirs createallsubdirs
-#ifexist Stage + "\redist\Rainmeter-setup.exe"
+#ifdef BundleRainmeter
 Source: "{#Stage}\redist\Rainmeter-setup.exe"; Flags: dontcopy
 #endif
 
@@ -342,6 +360,20 @@ begin
   DelTree(oldDir, True, True, True);
 end;
 
+#ifdef UpdateOnly
+// The update installer has no videos or stills, so it refuses to run where Loopscape isn't installed yet
+function InitializeSetup: Boolean;
+var
+  where: String;
+begin
+  Result := RegQueryStringValue(HKCU, '{#UninstallKey}', 'InstallLocation', where) and
+            FileExists(AddBackslash(where) + 'Loopscape.exe');
+  if not Result then
+    SuppressibleMsgBox('This installer updates Loopscape, which isn''t installed on this PC yet. Download ' +
+      'Loopscape-Setup-{#AppVersion}.exe from the same release to install it.', mbError, MB_OK, IDOK);
+end;
+
+#endif
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   BackupUserFiles;
@@ -436,7 +468,7 @@ begin
 
   // widgets
   if not RainmeterRunning then ActivateWidgetsInIni;
-#ifexist Stage + "\redist\Rainmeter-setup.exe"
+#ifdef BundleRainmeter
   if WizardIsTaskSelected('rainmeter') then
   begin
     WizardForm.StatusLabel.Caption := 'Installing Rainmeter...';

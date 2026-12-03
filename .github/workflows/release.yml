@@ -1,8 +1,11 @@
-# Builds the installer from the tagged source on GitHub's Windows runner, so anyone can check in the Actions log
-# that the release came from this code. The installer also gets a signed build provenance attestation, which
+# Builds the installers from the tagged source on GitHub's Windows runner, so anyone can check in the Actions log
+# that the release came from this code:
+#   Loopscape-Setup-<version>.exe    everything: the program, the widgets, the bundled videos and Rainmeter's installer
+#   Loopscape-Update-<version>.exe   the program and widgets only, for Update Loopscape (installs over an existing copy)
+# Both get a signed build provenance attestation, which
 # `gh attestation verify Loopscape-Setup-<version>.exe --repo choco-mazapan/loopscape` checks offline against
-# this workflow and commit. Pushing a tag like v1.0.0 makes a DRAFT release with the installer and
-# SHA256SUMS.txt (publish it by hand after a look); a manual run just uploads the installer as a build artifact.
+# this workflow and commit. Pushing a tag like v1.0.0 makes a DRAFT release with both installers and
+# SHA256SUMS.txt (publish it by hand after a look); a manual run just uploads them as a build artifact.
 # Inputs, all checked against SHA-256 values in the repo:
 #   build/deps.json                       mpv and Rainmeter's installer
 #   installer/styles-SHA256SUMS.txt       the videos and stills on the styles release (build/make-styles-release.ps1)
@@ -64,21 +67,27 @@ jobs:
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
           & $iscc /Qp "/DAppVersion=${{ steps.ver.outputs.version }}" installer/Loopscape.iss
-          if ($LASTEXITCODE) { throw 'iscc failed' }
-          $exe = Get-Item build/Loopscape-Setup-*.exe
-          "$((Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant())  $($exe.Name)" | Set-Content build/SHA256SUMS.txt -Encoding ascii
+          if ($LASTEXITCODE) { throw 'iscc failed (full installer)' }
+          & $iscc /Qp "/DAppVersion=${{ steps.ver.outputs.version }}" /DUpdateOnly installer/Loopscape.iss
+          if ($LASTEXITCODE) { throw 'iscc failed (update installer)' }
+          Get-Item build/Loopscape-Setup-*.exe, build/Loopscape-Update-*.exe | ForEach-Object {
+            "$((Get-FileHash $_ -Algorithm SHA256).Hash.ToLowerInvariant())  $($_.Name)"
+          } | Set-Content build/SHA256SUMS.txt -Encoding ascii
           Get-Content build/SHA256SUMS.txt
 
       - name: Build provenance attestation
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: build/Loopscape-Setup-*.exe
+          subject-path: |
+            build/Loopscape-Setup-*.exe
+            build/Loopscape-Update-*.exe
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: installer
           path: |
             build/Loopscape-Setup-*.exe
+            build/Loopscape-Update-*.exe
             build/SHA256SUMS.txt
 
       - name: Draft release
@@ -94,13 +103,14 @@ jobs:
           $prev = gh release list --exclude-drafts --limit 100 --json tagName --jq '.[].tagName' |
             Where-Object { $_ -like 'v*' -and $_ -ne $tag } | Select-Object -First 1
           $notes = "Download **Loopscape-Setup-$ver.exe** below and run it. If you already have Loopscape, it installs " +
-            "over it and keeps your settings and videos. SHA256SUMS.txt has the installer's checksum, and " +
-            "``gh attestation verify Loopscape-Setup-$ver.exe --repo choco-mazapan/loopscape`` confirms that this " +
-            "workflow built it from this tag."
+            "over it and keeps your settings and videos. Loopscape-Update-$ver.exe is the smaller download that " +
+            "Update Loopscape uses; it only installs over an existing Loopscape. SHA256SUMS.txt has the installers' " +
+            "checksums, and ``gh attestation verify Loopscape-Setup-$ver.exe --repo choco-mazapan/loopscape`` " +
+            "confirms that this workflow built it from this tag."
           $notesArgs = @('--generate-notes')
           if ($prev) { $notesArgs += @('--notes-start-tag', $prev) }
           # --latest: once published, this becomes the release that /releases/latest (the README's download link
           # and the tray menu's Update Loopscape) opens.
-          gh release create $tag (Get-Item build/Loopscape-Setup-*.exe).FullName build/SHA256SUMS.txt `
+          gh release create $tag (Get-Item build/Loopscape-Setup-*.exe).FullName (Get-Item build/Loopscape-Update-*.exe).FullName build/SHA256SUMS.txt `
             --draft --latest --title "Loopscape $ver" --notes $notes @notesArgs
           if ($LASTEXITCODE) { throw 'gh release create failed' }
