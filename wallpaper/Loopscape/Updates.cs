@@ -16,34 +16,19 @@ static partial class Loopscape
     // ---------------- Update ----------------
     // "Update Loopscape" (tray menu, Settings panel > Look, or "update" in wallcmd.txt). Runs only when asked: nothing
     // checks for updates in the background.
-    // With a git clone of the source (sourceFolder= in Loopscape.ini, which sync.ps1 fills in) it starts the clone's
-    // update.ps1, which lists the new changes, and after you confirm pulls them and runs sync.ps1 with a progress bar.
-    // sync.ps1 may restart this program midway, so update.ps1 runs in its own process.
     // A copy installed with the setup program gets the update window in InstallerUpdate.cs, which downloads, checks and
-    // runs the newest installer. Any other copy opens the newest release, which has the installer.
+    // runs the newest installer. Any other copy (one built from a clone with sync.ps1, or copied by hand) can't update
+    // itself: it says so and offers the Releases page, which has the installer. A clone is updated with git pull and
+    // .\sync.ps1.
     const string ReleasesUrl = "https://github.com/choco-mazapan/loopscape/releases/latest";
-    const string UpdateMutexName = "Local\\LoopscapeUpdate";   // held by update.ps1 while it runs
-    static string UpdateScript()
-    {
-        try
-        {
-            var ini = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            ReadIni(Path.Combine(Dir, "Loopscape.ini"), ini);
-            string v;
-            if (!ini.TryGetValue("sourceFolder", out v) || v.Length == 0) return null;
-            string script = Path.Combine(Environment.ExpandEnvironmentVariables(v), "update.ps1");
-            return File.Exists(script) ? script : null;
-        }
-        catch { return null; }
-    }
-    // What update.ps1 found the last time it ran (%LOCALAPPDATA%\Loopscape\updatestatus.txt). It describes the copy
-    // installed on this PC, so it's shown until the next Update Loopscape; sync.ps1 deletes it when it installs a
-    // different commit by hand. null when there's no file or it can't be read.
+
+    // What the last Update Loopscape found (%LOCALAPPDATA%\Loopscape\updatestatus.txt, written by InstallerUpdate.cs).
+    // It describes the copy installed on this PC, so it's shown until the next Update Loopscape. null when there's no
+    // file or it can't be read.
     internal class UpdateInfo
     {
         public bool UpToDate;
         public string Version = "", Latest = "", CheckedText = "";
-        public int Count;
     }
     static UpdateInfo UpdateStatus()
     {
@@ -57,9 +42,8 @@ static partial class Loopscape
             info.UpToDate = st == "uptodate";
             if (d.TryGetValue("version", out v)) info.Version = v;
             if (d.TryGetValue("latest", out v)) info.Latest = v;
-            if (d.TryGetValue("count", out v)) int.TryParse(v, out info.Count);
-            // available: a clone counts new commits, an installed copy names the new release
-            if (!info.UpToDate && info.Count <= 0 && info.Latest.Length == 0) return null;
+            // available: names the new release
+            if (!info.UpToDate && info.Latest.Length == 0) return null;
             DateTime when;
             if (d.TryGetValue("checked", out v) && DateTime.TryParseExact(v, "yyyy-MM-dd HH:mm",
                     System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out when))
@@ -74,38 +58,26 @@ static partial class Loopscape
         }
         catch { return null; }
     }
-    static bool UpdateRunning()
-    {
-        Mutex m;
-        if (!Mutex.TryOpenExisting(UpdateMutexName, out m)) return false;
-        m.Dispose();
-        return true;
-    }
     static void StartUpdate(string from)
     {
         try
         {
-            if (UpdateRunning()) { Log(from + ": update already running"); return; }
-            string script = UpdateScript();
-            if (script == null)
+            Version installedVer = InstalledVersion();
+            if (installedVer != null)
             {
-                Version installedVer = InstalledVersion();
-                if (installedVer != null)
-                {
-                    Log(from + ": update: installed copy " + installedVer + ", checking the releases");
-                    ShowInstallerUpdate(installedVer);
-                    return;
-                }
-                Log(from + ": update: no sourceFolder and not installed by the setup program, opening the newest release");
-                Process.Start(ReleasesUrl);
+                Log(from + ": update: installed copy " + installedVer + ", checking the releases");
+                ShowInstallerUpdate(installedVer);
                 return;
             }
-            Log(from + ": update (" + script + ")");
-            var psi = new ProcessStartInfo("powershell.exe", "-NoProfile -ExecutionPolicy Bypass -File \"" + script + "\"");
-            psi.UseShellExecute = false;
-            psi.CreateNoWindow = true;   // no console: update.ps1 shows its own window
-            psi.WorkingDirectory = Path.GetDirectoryName(script);
-            using (Process.Start(psi)) { }   // it opens its own window right away
+            Log(from + ": update: not installed by the setup program");
+            var answer = System.Windows.Forms.MessageBox.Show(
+                "This copy of Loopscape wasn't installed with the setup program, so it can't update itself.\n\n" +
+                "If you built it from a clone of the source code, run git pull and then .\\sync.ps1 in that folder. " +
+                "Otherwise, install the newest release: its setup program keeps your settings, widgets and styles.\n\n" +
+                "Open the Releases page?",
+                "Update Loopscape", System.Windows.Forms.MessageBoxButtons.YesNo, System.Windows.Forms.MessageBoxIcon.Information);
+            if (answer == System.Windows.Forms.DialogResult.Yes)
+                using (Process.Start(new ProcessStartInfo(ReleasesUrl) { UseShellExecute = true })) { }
         }
         catch (Exception e) { Log(from + ": update: " + e.Message); }
     }

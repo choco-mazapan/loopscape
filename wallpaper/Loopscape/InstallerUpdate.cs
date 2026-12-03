@@ -1,5 +1,5 @@
-// Update Loopscape for a copy installed with the setup program (Loopscape-Setup-<version>.exe). A git clone is updated
-// by its own update.ps1 instead (see StartUpdate in Updates.cs).
+// Update Loopscape for a copy installed with the setup program (Loopscape-Setup-<version>.exe). Other copies can't
+// update themselves (see StartUpdate in Updates.cs); a clone is updated with git pull and sync.ps1.
 // Runs only when asked (tray menu, Settings panel > Look); nothing checks GitHub in the background. It opens a window
 // that:
 //   1. asks the GitHub API for this project's releases and picks the newest published one tagged v<version> that has
@@ -12,7 +12,7 @@
 //   4. runs the installer with /SILENT, which shows only its progress bar, keeps Loopscape.ini, Settings.inc, the
 //      styles and Start with Windows as they are, quits Loopscape and starts the new one
 // The next start notices the finished update (FinishInstallerUpdate) and says so from the tray icon.
-// The result goes into %LOCALAPPDATA%\Loopscape\updatestatus.txt, like update.ps1's, for the tray menu and the panel.
+// The result goes into %LOCALAPPDATA%\Loopscape\updatestatus.txt, for the tray menu and the panel.
 // Build: build\build.ps1. C# 5 syntax only.
 using System;
 using System.Collections;
@@ -207,7 +207,7 @@ static partial class Loopscape
         throw new UpdateProblem("SHA256SUMS.txt has no checksum for " + rel.SetupName);
     }
 
-    // Saves what was found for the tray menu and the Settings panel (the same file update.ps1 writes)
+    // Saves what was found for the tray menu and the Settings panel
     static void SaveUpdateStatus(string state, Version here, Version latest)
     {
         try
@@ -216,7 +216,7 @@ static partial class Loopscape
             string f = Path.Combine(State, "updatestatus.txt"), tmp = f + ".tmp";
             File.WriteAllLines(tmp, new[] {
                 "state=" + state, "version=" + (here != null ? Short(here) : ""), "latest=" + (latest != null ? Short(latest) : ""),
-                "count=0", "commit=", "checked=" + DateTime.Now.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture) });
+                "checked=" + DateTime.Now.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture) });
             if (File.Exists(f)) File.Replace(tmp, f, null); else File.Move(tmp, f);
         }
         catch (Exception e) { Log("update: couldn't save the status: " + e.Message); }

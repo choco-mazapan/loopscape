@@ -1,7 +1,7 @@
 # Checks every pull request (and every push to main) before it can reach anyone's PC:
-#   - compiles Loopscape, WeatherFetch, WifiInfo and Render with build\build.ps1, the same build that sync.ps1,
-#     Update Loopscape and the release workflow use
-#   - parses every PowerShell script, so a syntax error fails here instead of in the middle of an update
+#   - compiles Loopscape, WeatherFetch, WifiInfo and Render with build\build.ps1, the same build that sync.ps1 and
+#     the release workflow use
+#   - parses every PowerShell script, so a syntax error fails here instead of in the middle of a build or sync
 #   - checks that rainmeter\Loopscape\Settings\Settings.ini matches what rainmeter\gen-settings-ini.ps1 generates
 #   - parses every Lua script with Lua 5.1 (the version Rainmeter runs) and every Python script in the skill
 #   - checks that every #Variable# in the Rainmeter skins is defined, and defined before [Variables] uses it
