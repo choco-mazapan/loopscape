@@ -98,8 +98,9 @@ static partial class Loopscape
             quitWatch.IsBackground = true;
             quitWatch.Start();
             StyleDownloads.Changed += delegate { Wake.Set(); };   // switch to a finished style, show progress
-            // a downloaded style may need colour previews (cheap when nothing is missing)
-            StyleDownloads.Changed += delegate { ColorVariants.PrepareSoon(); };
+            // a downloaded style may need colour previews. Only once it is in: Changed also comes about once a second
+            // while a style downloads, and each preparation pass checks every style's colour tables on disk.
+            StyleDownloads.Downloaded += delegate { ColorVariants.PrepareSoon(); };
 
             MergeDefaultSettings();           // settings a new version added (cheap when there are none)
             LoadConfig();
