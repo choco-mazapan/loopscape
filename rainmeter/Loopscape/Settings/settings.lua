@@ -1300,16 +1300,19 @@ end
 
 -- ---------- Colors tab: ready-made gradients and saved colour sets ----------
 -- Each gradient as every style's custom colours, in ColorVariants.cs's order (see CUSTOM): Halftone's background and
--- dots from dark to light, Riso waves' paper and two inks, Halftone moon's sky and dots from dark to light
+-- dots from dark to light, Riso waves' paper and two inks, Halftone moon's sky and dots from dark to light.
+-- Halftone's darkest areas are dots of colour 1, so as in its presets (ColorVariants.cs) colour 1 is the background
+-- a quarter of the way to the gradient's darkest colour, and dots 2-5 are the gradient's four brightest colours.
+-- A colour 1 far from the background showed up as a field of visible dots where the original is black.
 local GRADIENTS = {
-  { name = 'Sunset',    halftone = '1a0b2e 4a1259 9c2a5b e0503a f59b42 ffe08a', riso = 'fff1e0 e0503a 5a1a6b', moon = '1a0b2e 9c2a5b ffd38a' },
-  { name = 'Ocean',     halftone = '031a2b 05445e 0a7c8c 2eb5a8 8de0c8 e6fff5', riso = 'eef7f6 0a6c8c 053050', moon = '031a2b 0a6c8c bff3ec' },
-  { name = 'Viridis',   halftone = '0d0716 440154 3b528b 21918c 5ec962 fde725', riso = 'f7f7e8 21918c 440154', moon = '0d0716 3b528b fde725' },
-  { name = 'Magma',     halftone = '050310 3b0f70 8c2981 de4968 fe9f6d fcfdbf', riso = 'fcf6e6 de4968 3b0f70', moon = '050310 8c2981 fcfdbf' },
-  { name = 'Synthwave', halftone = '120024 2d0b5a 7a1fa2 ff2e97 ff9e3d fff36b', riso = '1a0533 ff2e97 22e3ff', moon = '120024 ff2e97 22e3ff' },
-  { name = 'Pastel',    halftone = 'fffaf5 9d8fc6 c3a5d9 f4b6c2 ffd6a5 fdffb6', riso = 'fffaf5 f4a6b8 9fc8e8', moon = '3c3f66 b8a4e3 fde2f3' },
-  { name = 'Mono',      halftone = '0a0a0a 333333 666666 999999 cccccc ffffff', riso = 'f2f0ea 1a1a1a 8a8a8a', moon = '000000 555555 f0f0f0' },
-  { name = 'Vaporwave', halftone = '1b1035 6a2c91 b967ff ff71ce 01cdfe 05ffa1', riso = 'fff0f8 ff71ce 01cdfe', moon = '1b1035 b967ff 01cdfe' },
+  { name = 'Sunset',    halftone = '1a0b2e 260d39 9c2a5b e0503a f59b42 ffe08a', riso = 'fff1e0 e0503a 5a1a6b', moon = '1a0b2e 9c2a5b ffd38a' },
+  { name = 'Ocean',     halftone = '031a2b 042438 0a7c8c 2eb5a8 8de0c8 e6fff5', riso = 'eef7f6 0a6c8c 053050', moon = '031a2b 0a6c8c bff3ec' },
+  { name = 'Viridis',   halftone = '0d0716 1b0626 3b528b 21918c 5ec962 fde725', riso = 'f7f7e8 21918c 440154', moon = '0d0716 3b528b fde725' },
+  { name = 'Magma',     halftone = '050310 120628 8c2981 de4968 fe9f6d fcfdbf', riso = 'fcf6e6 de4968 3b0f70', moon = '050310 8c2981 fcfdbf' },
+  { name = 'Synthwave', halftone = '120024 190332 7a1fa2 ff2e97 ff9e3d fff36b', riso = '1a0533 ff2e97 22e3ff', moon = '120024 ff2e97 22e3ff' },
+  { name = 'Pastel',    halftone = 'fffaf5 e6dfe9 c3a5d9 f4b6c2 ffd6a5 fdffb6', riso = 'fffaf5 f4a6b8 9fc8e8', moon = '3c3f66 b8a4e3 fde2f3' },
+  { name = 'Mono',      halftone = '0a0a0a 141414 666666 999999 cccccc ffffff', riso = 'f2f0ea 1a1a1a 8a8a8a', moon = '000000 555555 f0f0f0' },
+  { name = 'Vaporwave', halftone = '1b1035 2f174c b967ff ff71ce 01cdfe 05ffa1', riso = 'fff0f8 ff71ce 01cdfe', moon = '1b1035 b967ff 01cdfe' },
 }
 local function gradientColors(g, style)
   local list = {}
