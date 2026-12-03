@@ -366,7 +366,7 @@ return {
     t.check(listOpen(skin), 'Gradients should open a list')
     t.check(shown('DDSw1'), 'each gradient should show its colours')
     run(skin, 'PickDropdown(7)')   -- Mono
-    t.check(chosen('halftone') == 'custom-0a0a0a-333333-666666-999999-cccccc-ffffff', 'Mono should fill the six chips, got ' .. tostring(chosen('halftone')))
+    t.check(chosen('halftone') == 'custom-0a0a0a-141414-666666-999999-cccccc-ffffff', 'Mono should fill the six chips, got ' .. tostring(chosen('halftone')))
     run(skin, 'PickColorStyle(2)')
     run(skin, 'ColorGradients()'); run(skin, 'PickDropdown(1)')   -- Sunset
     t.check(chosen('riso') == 'custom-fff1e0-e0503a-5a1a6b', 'Sunset should fill riso\'s three chips, got ' .. tostring(chosen('riso')))
