@@ -55,7 +55,24 @@ static partial class Loopscape
         return set;
     }
     static List<string> StyleList(string key) { return StyleList(key, true); }
+
+    // StyleList checks every listed style on disk, and one pass of the main loop asks for the same lists several times
+    // (playback, the night window, the status for the widgets). Each list is worked out once per pass and reused until
+    // ForgetStyleLists, which the main loop calls at the start of every pass and LoadConfig calls after a settings
+    // change, so a style that was downloaded, added or deleted counts from the next pass on.
+    static readonly Dictionary<string, List<string>> styleLists = new Dictionary<string, List<string>>();
+    static void ForgetStyleLists() { lock (styleLists) styleLists.Clear(); }
     static List<string> StyleList(string key, bool applyExclude)
+    {
+        string id = key + (applyExclude ? "|x" : "|all");
+        List<string> known;
+        lock (styleLists)
+            if (styleLists.TryGetValue(id, out known)) return new List<string>(known);
+        var found = FindStyles(key, applyExclude);
+        lock (styleLists) styleLists[id] = found;
+        return new List<string>(found);
+    }
+    static List<string> FindStyles(string key, bool applyExclude)
     {
         var vids = new List<string>();
         foreach (string item in Get(key, "").Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries))

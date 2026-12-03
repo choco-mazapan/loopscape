@@ -67,12 +67,37 @@ static partial class Loopscape
         mainBounds = new[] { b.L, b.T, b.R - b.L, b.B - b.T };
     }
 
+    // The mpv that comes with Loopscape (the installer puts it here)
+    static string BundledMpv { get { return Path.Combine(ExeDir, "mpv", "mpv.exe"); } }
+
+    // Options that keep mpv to what a wallpaper needs. They go before mpvArgs, so mpvArgs can still turn any back on.
+    // - config=no: mpv doesn't read the user's own mpv.conf, input.conf or scripts folder, which are set up for
+    //   watching films (a heavy shader or upscaler, or a script, would run behind the desktop all day). It also
+    //   stops the configuration's automatic profiles. Options for the wallpaper go in mpvArgs in Loopscape.ini.
+    // - stop-screensaver=no: mpv otherwise tells Windows that the screen and the PC are in use for as long as the
+    //   video plays, so a PC showing the desktop would never turn its screen off or go to sleep.
+    // - ytdl, stats, console, select, commands, positioning: mpv's built-in scripts for streaming, the stats page,
+    //   the console and menus. The wallpaper has no keys or menus to open them, but each would still start its own
+    //   Lua script when mpv starts. Their switches differ between mpv versions and mpv quits on one it doesn't know,
+    //   so they are only passed to the bundled mpv, whose version is fixed in build\deps.json.
+    static string WallpaperMpvOptions(string mpvPath)
+    {
+        string options = " --config=no --stop-screensaver=no";
+        bool bundled;
+        try { bundled = string.Equals(Path.GetFullPath(mpvPath), Path.GetFullPath(BundledMpv), StringComparison.OrdinalIgnoreCase); }
+        catch { bundled = false; }
+        if (bundled)
+            options += " --ytdl=no --load-stats-overlay=no --load-console=no --load-select=no --load-commands=no" +
+                       " --load-positioning=no";
+        return options;
+    }
+
     static string FindMpv()
     {
         string cfg = Get("mpv", "");
         if (cfg.Length > 0 && File.Exists(cfg)) return cfg;
         string[] candidates = {
-            Path.Combine(ExeDir, "mpv", "mpv.exe"),   // bundled by the installer
+            BundledMpv,
             Path.Combine(ExeDir, "mpv.exe"),
             Path.Combine(Dir, "mpv.exe"),
             @"C:\Program Files\MPV Player\mpv.exe",
@@ -193,6 +218,8 @@ static partial class Loopscape
     // An mpv started by an earlier version listens on LegacyPipeName, which another session's mpv may use too, so it
     // is only asked to quit when it runs in this session.
     [DllImport("kernel32.dll")] static extern bool GetNamedPipeServerProcessId(Microsoft.Win32.SafeHandles.SafePipeHandle pipe, out uint pid);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool WaitNamedPipe(string name, uint timeoutMs);
+    const int ErrorFileNotFound = 2;
     static void QuitStrayMpv()
     {
         QuitStrayMpv(PipeName, false);
@@ -202,6 +229,10 @@ static partial class Loopscape
     {
         for (int i = 0; i < 10; i++)
         {
+            // No pipe by that name: no mpv is left over. Connect would wait its whole 300 ms for one to appear, on
+            // each of the two names at every start, so ask Windows first; it answers at once. A pipe that exists
+            // but is busy still gets the full Connect below.
+            if (!WaitNamedPipe(@"\\.\pipe\" + pipeName, 1) && Marshal.GetLastWin32Error() == ErrorFileNotFound) return;
             try
             {
                 using (var pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut))
@@ -280,6 +311,7 @@ static partial class Loopscape
             string lut = LutFor(video);
             lutHere = startOnWallpaper ? "" : lut;
             lutAfterFade = startOnWallpaper ? lut : "";
+            string mpvPath = FindMpv();
             string args = "--wid=" + Surface.Host.ToInt64() +
                           " --loop-file=inf --no-audio --no-osc --no-input-default-bindings --input-cursor=no" +
                           " --hwdec=auto-safe --panscan=1.0 --really-quiet --idle=no" +
@@ -294,11 +326,12 @@ static partial class Loopscape
                           // to write and read back.
                           " --image-lut-type=normalized --screenshot-png-compression=0" +
                           " --input-ipc-server=\\\\.\\pipe\\" + pipeName;
+            args += WallpaperMpvOptions(mpvPath);
             if (lutHere != "") args += " \"--image-lut=" + lutHere + "\"";
             if (startOnWallpaper) args += " \"--vf=" + BlendFilter(BlendSize(video), 1, lutAfterFade) + "\"";
             args += " " + Get("mpvArgs", "");
             args += SharpScaling(video) ? " --{ --scale=nearest \"" + video + "\" --}" : " \"" + video + "\"";
-            var psi = new ProcessStartInfo(FindMpv(), args);
+            var psi = new ProcessStartInfo(mpvPath, args);
             psi.UseShellExecute = false;
             psi.CreateNoWindow = true;
             psi.WorkingDirectory = Dir; // so the filter finds static.jpg
