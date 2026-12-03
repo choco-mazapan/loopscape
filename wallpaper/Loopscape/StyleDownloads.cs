@@ -34,6 +34,7 @@ static partial class Loopscape
         static long got, total;
         static Thread worker;
         public static event Action Changed;   // a download started, made progress, finished or failed
+        public static event Action Downloaded;   // a style finished downloading and is in the styles folder
         public static readonly string[] Formats = { "av1", "hevc", "h264" };
 
         static string Field(string obj, string key)
@@ -171,7 +172,8 @@ static partial class Loopscape
             }
         }
 
-        static void Fire() { var h = Changed; if (h != null) try { h(); } catch { } }
+        static void Fire() { Fire(Changed); }
+        static void Fire(Action handlers) { if (handlers != null) try { handlers(); } catch { } }
 
         static void Run()
         {
@@ -193,6 +195,7 @@ static partial class Loopscape
                         lock (gate) total = e.Size;
                         Fire();
                         Download(e);
+                        Fire(Downloaded);
                     }
                 }
                 catch (Exception ex)
