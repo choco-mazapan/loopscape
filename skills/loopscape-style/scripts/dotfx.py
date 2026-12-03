@@ -12,9 +12,11 @@ PRESETS = {
     "fine-dither": dict(cell=3,  shape="square", dot=1.00, levels=3, bayer=8, sat=1.3, bright=1.15, contrast=1.1),
     "duotone":     dict(cell=3,  shape="square", dot=1.00, levels=2, bayer=8, duo=("#2B45D6", "#FFFFFF"), stretch=True, contrast=1.1),
     "pixel":       dict(cell=9,  shape="square", dot=0.78, bg="soft", levels=6, bayer=4, sat=0.75, bright=1.05, contrast=1.1),
+    # the photo at half strength with a halftone of itself on top, recoloured by a gradient map (see screen_print)
+    "screenprint": dict(cell=7,  grad=("#2A0B03", "#C0601F", "#FFF4E2"), mix=0.5, contrast=1.1),
 }
 DEFAULTS = dict(cell=12, shape="circle", dot=0.8, bg="black", blur=0, sat=1.0, bright=1.0, contrast=1.0,
-                glow=0.0, levels=0, bayer=8, duo=None, stretch=False, width=1512)
+                glow=0.0, levels=0, bayer=8, duo=None, stretch=False, width=1512, grad=None, mix=0.5)
 
 def bayer(n):
     m = np.array([[0]])
@@ -38,6 +40,51 @@ def hex_rgb(h):
     h = h.lstrip("#")
     return np.array([int(h[i:i + 2], 16) for i in (0, 2, 4)], np.float32) / 255
 
+def _area_within(d, c):
+    """share of a c x c cell lying within distance d of its centre (a circle, clipped by the cell's edges)"""
+    h = c / 2
+    a = np.pi * d * d
+    out = d > h
+    if np.any(out):
+        do = d[out]
+        a[out] -= 4 * (do * do * np.arccos(h / do) - h * np.sqrt(do * do - h * h))
+    return np.clip(a / (c * c), 0, 1)
+
+
+def screen_print(img, cell, grad, mix, stretch=False):
+    """Screen-print look: the photo at (1 - mix) strength plus, at mix strength, a halftone of itself (round white
+    dots on a fixed square grid; a dot covers as much of its cell as the photo is bright there, so dots merge in the
+    highlights). Fine detail survives between the dots; smooth areas read as pure halftone. The grey result is then
+    recoloured by a gradient map through the `grad` colours, dark to light."""
+    w, h = img.width // cell * cell, img.height // cell * cell
+    if w == 0 or h == 0:
+        raise ValueError(f"the picture ({img.width}x{img.height}) is smaller than one {cell}px dot cell")
+    img = img.crop((0, 0, w, h))
+    lum = np.asarray(img.convert("L"), np.float32) / 255
+    if stretch:
+        lo, hi = np.percentile(lum, [2, 98])
+        if hi - lo > 0.05:      # a flat frame would otherwise go all dark
+            lum = np.clip((lum - lo) / (hi - lo), 0, 1)
+    # dot size follows a slightly softened copy, so dots stay round rather than tracing every edge
+    soft = np.asarray(Image.fromarray((lum * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(cell * 0.35)),
+                      np.float32) / 255
+    if cell < 3:
+        dot = soft              # too small for round dots: the halftone is just the brightness
+    else:
+        # radius whose clipped circle covers `soft` of the cell
+        rs = np.linspace(0, cell / np.sqrt(2), 256)
+        radius = np.interp(soft, _area_within(rs, cell), rs)
+        yy, xx = np.mgrid[0:cell, 0:cell] + 0.5 - cell / 2
+        dist = np.tile(np.hypot(xx, yy), (h // cell, w // cell))
+        dot = np.clip(radius - dist + 0.5, 0, 1)      # one pixel of anti-aliasing at the edge
+        dot[soft <= 0.002] = 0
+    g = (1 - mix) * lum + mix * dot
+    stops = np.array([hex_rgb(c) for c in grad], np.float32)
+    pos = np.linspace(0, 1, len(stops))
+    rgb = np.stack([np.interp(g, pos, stops[:, k]) for k in range(3)], axis=-1)
+    return Image.fromarray((np.clip(rgb, 0, 1) * 255 + 0.5).astype(np.uint8))
+
+
 def apply(img, **o):
     p = {**DEFAULTS, **{k: v for k, v in o.items() if v is not None}}
     img = img.convert("RGB")
@@ -49,6 +96,10 @@ def apply(img, **o):
     img = ImageEnhance.Brightness(img).enhance(p["bright"])
     img = ImageEnhance.Contrast(img).enhance(p["contrast"])
     cell = max(1, int(p["cell"]))
+    if p["grad"]:
+        if len(p["grad"]) < 2:
+            raise ValueError("grad needs at least two colours")
+        return screen_print(img, cell, p["grad"], float(np.clip(p["mix"], 0, 1)), p["stretch"])
     gw, gh = img.width // cell, img.height // cell
     g = np.asarray(img.resize((gw, gh), Image.BOX), np.float32) / 255
     t = np.tile(bayer(p["bayer"]), (gh // p["bayer"] + 1, gw // p["bayer"] + 1))[:gh, :gw, None]
@@ -154,12 +205,15 @@ def main():
     a.add_argument("-o", "--out", default="dotfx_out")
     for k in ("cell", "levels", "bayer", "width"):
         a.add_argument("--" + k, type=int)
-    for k in ("dot", "blur", "sat", "bright", "contrast", "glow"):
+    for k in ("dot", "blur", "sat", "bright", "contrast", "glow", "mix"):
         a.add_argument("--" + k, type=float)
     a.add_argument("--shape", choices=["circle", "square", "line"])
     a.add_argument("--bg", help="black, white, soft or #hex")
     a.add_argument("--duo", nargs=2, metavar=("DARK", "LIGHT"), help="two hex colors")
+    a.add_argument("--grad", nargs="+", metavar="HEX", help="screenprint: gradient map colours, dark to light")
     args = vars(a.parse_args())
+    if args["grad"] is not None and len(args["grad"]) < 2:
+        a.error("--grad needs at least two colours")
     path, out, preset = args.pop("image"), args.pop("out"), args.pop("preset")
     os.makedirs(out, exist_ok=True)
     base = os.path.splitext(os.path.basename(path))[0]

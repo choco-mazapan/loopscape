@@ -1,6 +1,6 @@
 ---
 name: loopscape-style
-description: Turn the user's photo or video into a Loopscape wallpaper style (LED dots, halftone, dither, duotone or pixel art) that loops seamlessly, and add it to Loopscape. Use when the user wants their own Loopscape wallpaper or style, or a picture or clip made into an animated dot/LED/pixel wallpaper.
+description: Turn the user's photo or video into a Loopscape wallpaper style (LED dots, halftone, screen print, dither, duotone or pixel art) that loops seamlessly, and add it to Loopscape. Use when the user wants their own Loopscape wallpaper or style, or a picture or clip made into an animated dot/LED/pixel wallpaper.
 ---
 
 # Loopscape style
@@ -33,6 +33,8 @@ The user is usually not technical: explain in plain words, run the commands your
 6. **Tell them how to use it:** right-click the Loopscape tray icon > *Change wallpaper* > the new name. Also say:
    - It isn't part of *Rotate day/night*, which only cycles Loopscape's own styles. They pick it from the tray menu.
    - To remove it, delete `NAME.mp4` and `NAME.png` from the styles folder.
+   - Remaking a style that is on screen right now (`--force`) fails on Windows, which won't replace a video that's
+     playing. Ask them to pick another wallpaper first; the script leaves the new video as `NAME.mp4.new`.
    - Its size (the script prints it). If it's large (over about 60 MB), offer `--format hevc` (about half the size;
      most graphics chips from the last several years play it without using the CPU) or bigger dots (`--cell 18`).
 
@@ -46,11 +48,24 @@ The user is usually not technical: explain in plain words, run the commands your
 | `fine-dither` | Tiny square pixels, bright, full colour |
 | `duotone` | Two colours only (blue and white unless `--duo`), print-like |
 | `pixel` | Square pixels with lit gaps instead of black |
+| `screenprint` | Screen-print halftone: the photo at half strength with round dots on top that grow and merge in bright areas, all recoloured through a gradient (dark brown, orange, cream unless `--grad`). Keeps fine detail (fur, leaves, ripples) that the other presets average away; smooth skies become pure halftone. Best for photos with one detailed subject against a large smooth area |
 
 ## Options
 
 - Photos move slowly so the wallpaper isn't a still: `--motion drift` (default: the view circles slowly),
   `breathe` (slow zoom in and out) or `none`. `--seconds` sets the loop length (default 40; longer = slower).
+- `--motion beam --beam X Y`: the camera stays still and a lighthouse beam sweeps round from the lamp at (X, Y),
+  given as fractions of the 1920x1080 screen (`0.92 0.5` = near the right edge, halfway down). Find the lamp by
+  looking at the photo cropped to 16:9. Two opposite beams turn `--beam-turns` times per loop (default 4; 2 is
+  calmer) and the lamp flares as a beam faces the viewer. `--beam-strength` sets the brightness (default 1). Best
+  with `screenprint` on a dusk or night photo, often with `--bright 0.75` so the beam stands out.
+- `--motion clouds`: the camera stays still; soft cloud shadows drift across the land and a sun glow shows through
+  gaps in clouds drifting past in the sky. Land and sky are told apart by brightness (the sky must be the lighter
+  part), so it suits landscapes with a clear skyline and no snow, white rock or dark storm clouds, which can be
+  taken for the wrong one. Always look at a `--preview` first: shadows should only fall on the land. `--sun X Y` places the glow (screen fractions, default
+  `0.7 0.25`), `--shadows` and `--sun-strength` set how strong each is (default 1, 0 turns it off), and
+  `--cloud-scale` above 1 makes the clouds smaller and slower.
+- `--preview-at 0–0.99` (photos): which moment of the loop `--preview` shows, e.g. `0.1` to see a beam mid-sweep.
 - Videos: the first 60 seconds are used (`--seconds` to change). The last second crossfades into the first, so the
   loop has no jump (`--fade`, 0.1 to 5 seconds); the loop is that much shorter than the clip. Clips need to be longer
   than twice the fade (2 seconds by default). Sound is dropped.
@@ -58,5 +73,9 @@ The user is usually not technical: explain in plain words, run the commands your
   `--shape circle|square|line`, `--dot 0.2–1.0`, `--bg black|white|soft|#hex`, `--blur PX`, `--levels N`,
   `--bayer 2|4|8`, `--bright`, `--contrast`, `--sat` (1.0 = unchanged), `--glow 0–1`, `--duo DARK LIGHT`
   (two hex colours).
+- `screenprint` only: `--grad HEX HEX [HEX …]` (two or more colours, darkest first, e.g.
+  `--grad "#0B0B2A" "#3B2FA0" "#F2E9FF"` for purple) and `--mix 0–1` (how strong the dots are; 0.5 default, lower
+  keeps more of the photo). It ignores `--shape`, `--dot`, `--bg`, `--levels`, `--glow` and `--duo`. Giving `--grad`
+  with another preset switches it to this look.
 - `--format h264` (default, plays everywhere) or `hevc` (smaller). `--force` replaces an existing style with the same
   name. Everything is 1920x1080 at 24 fps, like Loopscape's own styles.
