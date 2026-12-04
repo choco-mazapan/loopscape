@@ -3,14 +3,16 @@
 
 The picture gets a dotfx look (LED dots, halftone, dither, pixel art; dotfx.py next to this file, by Thibaud Francony,
 MIT), is made into a 1920x1080 video that loops without a jump, and is saved in Loopscape's styles folder. Loopscape
-lists it in the tray icon's style menu straight away.
+lists it in the tray icon's style menu straight away. For a monitor larger than 1080p it also makes a copy in that
+size (styles/1440p/NAME.mp4 or styles/2160p/NAME.mp4), which Loopscape plays on that monitor.
 
   python make_style.py photo.jpg --name harbour --preset led
   python make_style.py clip.mp4 --name waves --preset dither --preview waves.png   (one frame only, to check the look)
 
 A photo gets slow motion so the wallpaper isn't a still: --motion drift (a slow circle, default), breathe (slow zoom
 in and out), beam (a still camera with a lighthouse beam sweeping round, --beam X Y), clouds (a still camera with cloud
-shadows crossing the land and the sun breaking through) or none. A video is cut to --seconds and its end is crossfaded into its start (--fade).
+shadows crossing the land and the sun breaking through), fog (a still camera with fog banks drifting through the
+trees) or none. A video is cut to --seconds and its end is crossfaded into its start (--fade).
 Needs Python 3, Pillow, NumPy and ffmpeg.
 """
 import argparse, json, math, os, re, shutil, subprocess, sys, tempfile
@@ -21,21 +23,95 @@ import numpy as np
 from PIL import Image, ImageFilter, ImageOps
 import dotfx
 
-W, H, FPS = 1920, 1080, 24
+W, H, FPS = 1920, 1080, 24   # W x H: the size being rendered (_init sets it in each worker); 1920x1080 by default
+SIZES = (1080, 1440, 2160)   # the heights a style can come in (16:9); Loopscape plays the one that suits each monitor
 VIDEO_EXT = (".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi", ".gif")
 # Loopscape's own styles: a file with one of these names would be taken for the official video
 BUILT_IN = {"spectrum", "halftone", "bluesky", "pixelclouds", "sunset", "riso", "dunes", "lake", "pastel", "crt", "shore",
             "nightclouds", "aurora", "nebula", "moon", "embers", "deepsea", "rain", "bounce", "loop", "gradient", "rotate"}
-# same settings as Loopscape's own videos (wallpaper/styles/Render.cs)
+# Loopscape's own videos (wallpaper/styles/Render.cs) use a keyframe every 2 s. On halftone dots each keyframe shows as
+# a pop (the whole pattern re-quantises at once), so these refresh the picture in a band that sweeps across it instead
+# (intra refresh). The first frame is still a full keyframe, so the player can jump back to it at the end of each loop;
+# loop_zones softens the one pop left there. Each finished sweep is marked as a point to start playing from, every 4 s
+# (Loopscape's crossfade starts the old style there, Mpv.cs SwitchTo). x265 doesn't mark them, so the whole loop would
+# be one stretch: HEVC keeps keyframes every 2 s, pops included.
 ENCODERS = {
-    "h264": ["-c:v", "libx264", "-preset", "medium", "-crf", "21", "-g", str(FPS * 2)],
+    "h264": ["-c:v", "libx264", "-preset", "medium", "-crf", "21", "-x264-params", f"keyint={FPS * 4}:intra-refresh=1"],
     "hevc": ["-c:v", "libx265", "-preset", "slow", "-crf", "23",
              "-x265-params", f"log-level=error:keyint={FPS * 2}:min-keyint={FPS * 2}", "-tag:v", "hvc1"],
 }
 
 
+def loop_zones(n):
+    """x264 zones for a photo loop of n frames: quality rises gently over the last and first 4 seconds, so the full
+    keyframe the loop restarts on differs less from the frame before it. Measured on postcard-fog: the jump at the
+    loop point halves (1.34 -> 0.63, against 0.12 for an ordinary frame), with no new jumps, for 12% more file."""
+    mults, step = (4.0, 3.2, 2.6, 2.1, 1.8, 1.55, 1.38, 1.25, 1.15, 1.08, 1.04, 1.01), FPS // 3
+    if n < 4 * len(mults) * step:
+        return ""
+    z = []
+    for k, m in enumerate(mults):
+        z += [(k * step, k * step + step - 1, m), (n - (k + 1) * step, n - 1 - k * step, m)]
+    return "zones=" + "/".join(f"{a},{b},b={m}" for a, b, m in sorted(z))
+
+
+def encoder(fmt, n=None):
+    """ffmpeg output options; n = frames in a photo loop (gets loop_zones)"""
+    enc = list(ENCODERS[fmt])
+    if fmt == "h264" and n:
+        z = loop_zones(n)
+        if z:
+            enc[enc.index("-x264-params") + 1] += ":" + z
+    return enc
+
+
 def fail(msg):
     sys.exit("make_style: " + msg)
+
+
+def monitor_heights():
+    """How tall a 16:9 video must be to fill each monitor without being scaled up (Loopscape fills the monitor, so a
+    wide one needs the width). Windows only; [] elsewhere or if it can't tell."""
+    if sys.platform != "win32":
+        return []
+    try:
+        import ctypes
+        from ctypes import wintypes
+        try:    # real pixels, not the ones scaled for display scaling
+            ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+        except (AttributeError, OSError):
+            pass
+        out = []
+        proc = ctypes.WINFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(wintypes.RECT),
+                                  ctypes.c_void_p)
+
+        def cb(m, dc, r, d):
+            w, h = r.contents.right - r.contents.left, r.contents.bottom - r.contents.top
+            out.append(math.ceil(max(h, w * 9 / 16)))
+            return 1
+        ctypes.windll.user32.EnumDisplayMonitors(None, None, proc(cb), None)
+        return out
+    except Exception:
+        return []
+
+
+def pick_sizes(given):
+    """--sizes: 'auto' (1080 plus a size for each larger monitor on this PC) or a list like 1080,1440"""
+    if given == "auto":
+        need = monitor_heights()
+        return sorted({1080} | {next((s for s in SIZES if s >= h), SIZES[-1]) for h in need})
+    try:
+        sizes = sorted({int(x.strip().rstrip("p")) for x in given.split(",") if x.strip()})
+    except ValueError:
+        sizes = []
+    if not sizes or 1080 not in sizes or any(s not in SIZES for s in sizes):
+        fail("--sizes: 1080 plus any of 1440 and 2160, e.g. 1080,1440 (or auto)")
+    return sizes
+
+
+def variant_path(styles_dir, name, h):
+    """where the style's video in height h goes: the 1080p one is the style itself, others in a subfolder"""
+    return os.path.join(styles_dir, name + ".mp4") if h == 1080 else os.path.join(styles_dir, f"{h}p", name + ".mp4")
 
 
 def loopscape_dir():
@@ -81,13 +157,17 @@ def check_name(name, styles_dir, force):
 G = {}
 
 
-def _init(cfg, pad, src, beam=None, clouds=None):
-    G["cfg"], G["pad"], G["beam"], G["clouds"] = cfg, pad, beam, clouds
+def _init(cfg, pad, src, beam=None, clouds=None, fog=None, size=(1920, 1080)):
+    global W, H
+    W, H = size     # workers start from a fresh import (Windows), so they get the size here
+    G["cfg"], G["pad"], G["beam"], G["clouds"], G["fog"] = cfg, pad, beam, clouds, fog
     G["src"] = Image.open(src).convert("RGB") if src else None
     if G["src"] is not None:
         G["src"].load()
         if clouds is not None:
             G["cloud_prep"] = clouds_prepare(G["src"], pad, clouds)
+        if fog is not None:
+            G["fog_prep"] = fog_prepare(G["src"], pad, fog)
 
 
 # ---------- cloud shadows and sun breaking through (--motion clouds) ----------
@@ -135,6 +215,11 @@ def _sample(tex, u, v):
             (tex[v1, u0] * (1 - fu) + tex[v1, u1] * fu) * fv)
 
 
+def _k():
+    """how much larger than 1080p the frames being rendered are: sizes in pixels are multiplied by this"""
+    return H / 1080
+
+
 def _smooth(a, b, x):
     t = np.clip((x - a) / (b - a), 0, 1)
     return t * t * (3 - 2 * t)
@@ -155,7 +240,7 @@ def clouds_prepare(src, pad, opt):
     cloud pattern with the sampling positions for land (stretched flat, as seen at a low angle) and sky"""
     pw, ph = pad
     img = np.asarray(src.resize((pw, ph), Image.BICUBIC), np.float32) / 255
-    lum = np.asarray(src.resize((pw, ph), Image.BICUBIC).convert("L").filter(ImageFilter.GaussianBlur(6)),
+    lum = np.asarray(src.resize((pw, ph), Image.BICUBIC).convert("L").filter(ImageFilter.GaussianBlur(6 * _k())),
                      np.float32) / 255
     # Otsu: the brightness that best splits the picture into two groups (sky and land)
     hist = np.histogram(lum, 256, (0, 1))[0].astype(np.float64)
@@ -204,7 +289,7 @@ def clouds_frame(phase):
     # land: soft shadows where clouds pass overhead
     # big simple cloud shapes, soft-edged like shadows of high clouds; mostly sun, some shade
     cover = _smooth(0.45, 0.80, _sample(_loop_tex(p["tex"], phase), p["gu"], p["gv"])) * p["fade"]
-    shadow = up(_blur(cover, 3.0)) * p["land"] * (0.26 * o["shadows"])
+    shadow = up(_blur(cover, 3.0 * _k())) * p["land"] * (0.26 * o["shadows"])
     # sky: a broad sun glow that shows through the gaps between clouds drifting past it
     bx, by = o["sun"]
     lx, ly = ((pw - W) // 2 + bx * W) / CLOUD_DOWN, ((ph - H) // 2 + by * H) / CLOUD_DOWN
@@ -216,6 +301,73 @@ def clouds_frame(phase):
     tint = np.array([1.0, 0.93, 0.80], np.float32)
     img = p["img"] * (1 - np.clip(shadow, 0, 0.9))
     img = 1 - (1 - img) * (1 - np.clip(light, 0, 1) * tint)
+    return styled(Image.fromarray((np.clip(img, 0, 1) * 255 + 0.5).astype(np.uint8)))
+
+
+# ---------- fog drifting through the trees (--motion fog) ----------
+def fog_prepare(src, pad, opt):
+    """once per worker: the photo as floats, where fog can show (the hazy middle distance, not the dark trees in
+    front or the white sky, which is fog already) and the fog pattern with its sampling positions"""
+    pw, ph = pad
+    img = np.asarray(src.resize((pw, ph), Image.BICUBIC), np.float32) / 255
+    sharp = img @ np.array([0.299, 0.587, 0.114], np.float32)          # brightness, pixel by pixel
+    # the same, blurred (in floats, at 1/4 size, so low-contrast photos get no steps)
+    small_l = np.asarray(Image.fromarray(sharp, "F").resize((pw // 4, ph // 4), Image.BOX), np.float32)
+    lum = np.asarray(Image.fromarray(_blur(small_l, 2.5 * _k()), "F").resize((pw, ph), Image.BICUBIC), np.float32)
+    # Hazier means farther: the fog moves most in the hazy distance and little on the dark trees in front. Pure fog
+    # is left alone by fog_frame itself (it only moves colours towards or away from the fog's own colour).
+    lo, hi = np.percentile(lum, 8), np.percentile(lum, 97)
+    span = max(hi - lo, 1e-3)
+    t = np.clip((lum - lo) / span, 0, 1)
+    ts = np.clip((sharp - lo) / span, 0, 1)
+    # the blurred map says how far away a place is; the sharp one keeps dark branches and trunks in front of pale
+    # fog still, since the blur alone would let the fog wash over them
+    where = (0.15 + 0.85 * t ** 0.8) * _smooth(0.0, 0.45, ts)
+    if hi - lo < 0.05:              # one flat brightness: no near and far to tell apart, so no fog to move
+        where = np.zeros_like(lum)
+    sw, sh = pw // CLOUD_DOWN + 1, ph // CLOUD_DOWN + 1
+    xs = np.arange(sw, dtype=np.float32)[None, :] * CLOUD_DOWN
+    ys = np.arange(sh, dtype=np.float32)[:, None] * CLOUD_DOWN
+    s = CLOUD_TILE / (1.6 * W) * opt["scale"]
+    # banks of fog: long and low (squashed 3:1), so they read as lying in the valley rather than as cloud overhead
+    # the fog's own colour: the median of bright, smooth places (open fog, not sky seen through branches or the
+    # bright edge of a trunk); failing that, the brightest single pixel
+    haze = (t > 0.8) & (np.abs(sharp - lum) < 0.03)
+    color = (np.median(img[haze], axis=0) if haze.sum() > 100
+             else img.reshape(-1, 3)[np.argmax(sharp)])
+    return dict(img=img, where=np.clip(where, 0, 1)[..., None], color=color.astype(np.float32),
+                tex=_loop_spectrum(_tile_noise(23, power=3.0)),
+                wisp=_loop_spectrum(_tile_noise(5, power=2.4)),
+                u=xs * s + 0 * ys, v=ys * s * 3.0 + 0 * xs + 41,
+                wu=xs * s * 2.3 + 0 * ys + 113, wv=ys * s * 6.0 + 0 * xs + 7)
+
+
+def fog_frame(phase):
+    p, o = G["fog_prep"], G["fog"]
+    pw, ph = G["pad"]
+    small = (pw // CLOUD_DOWN + 1, ph // CLOUD_DOWN + 1)
+    # the big banks drift one way, finer wisps the other way at a different rate, so the fog changes shape as it
+    # moves instead of sliding past like a picture (both still loop: each turns a whole number of times)
+    bank = _sample(_loop_tex(p["tex"], phase), p["u"], p["v"])
+    wisp = _sample(_loop_tex(p["wisp"], -phase), p["wu"], p["wv"])
+    n = 0.75 * bank + 0.25 * wisp
+    d = (n - 0.5) * 2.2                                     # about -1..1: thicker (+) or thinner (-) than usual
+    d = np.sign(d) * np.abs(d) ** 1.2
+    im = Image.fromarray(d.astype(np.float32), "F").resize((small[0] * CLOUD_DOWN, small[1] * CLOUD_DOWN),
+                                                           Image.BICUBIC)
+    d = np.asarray(im, np.float32)[:ph, :pw, None] * p["where"] * o["strength"]
+    fog = p["color"]
+    img = p["img"]
+    # thicker fog veils everything towards the fog's colour; thinner fog shows what's behind it more clearly (further
+    # from the fog's colour). Either way a patch of pure fog stays as it is, so the fog never leaves holes in itself.
+    thick = np.clip(d, 0, 1) * 0.6
+    thin = np.clip(-d, 0, 1) * 0.9
+    img = img + (fog - img) * thick
+    # stretch away from the fog colour only as far as every channel stays in 0..1, so detail and hue survive
+    diff = img - fog
+    with np.errstate(divide="ignore", invalid="ignore"):
+        room = np.where(diff > 0, (1 - fog) / diff, np.where(diff < 0, -fog / diff, np.inf)).min(axis=-1)
+    img = fog + diff * np.minimum(1 + thin[..., 0], np.maximum(room, 1))[..., None]
     return styled(Image.fromarray((np.clip(img, 0, 1) * 255 + 0.5).astype(np.uint8)))
 
 
@@ -240,7 +392,7 @@ def beam_light(pw, ph, phase, bx, by, turns, strength):
         s, c = math.sin(a), math.cos(a)
         along = x * (1 if s >= 0 else -1)                       # distance out along the beam's side
         side = max(abs(s), 0.12)
-        halfw = 7 + np.maximum(along, 0) * 0.11 / side           # a cone; foreshortened beams look wider
+        halfw = 7 * _k() + np.maximum(along, 0) * 0.11 / side           # a cone; foreshortened beams look wider
         length = 0.15 * W + 1.6 * W * abs(s)
         towards = 0.35 + 0.65 * max(c, 0) ** 0.7 if c >= 0 else 0.35 * (1 + c)
         # facing the viewer (or straight away) the beam has no side to be drawn on: it fades out and the lamp's
@@ -250,7 +402,8 @@ def beam_light(pw, ph, phase, bx, by, turns, strength):
         light += towards * b
     r2 = x * x + y * y
     flare = 0.25 + 0.75 * max(math.cos(2 * math.pi * turns * phase), math.cos(2 * math.pi * (turns * phase + 0.5))) ** 8
-    light += flare * np.exp(-r2 / (2 * 45.0 ** 2)) + 0.25 * np.exp(-r2 / (2 * 220.0 ** 2)) * flare
+    k = _k()
+    light += flare * np.exp(-r2 / (2 * (45.0 * k) ** 2)) + 0.25 * np.exp(-r2 / (2 * (220.0 * k) ** 2)) * flare
     return np.clip(light * strength, 0, 1)
 
 
@@ -258,6 +411,8 @@ def photo_frame(job):
     i, n, motion = job
     src, (pw, ph) = G["src"], G["pad"]
     a = 2 * math.pi * i / n
+    if motion == "fog":          # the camera stays still; fog banks drift and thin out through the trees
+        return fog_frame(i / n)
     if motion == "clouds":       # the camera stays still; cloud shadows cross the land, the sun breaks through
         return clouds_frame(i / n)
     if motion == "beam":         # the camera stays still; a lighthouse beam sweeps round
@@ -347,13 +502,15 @@ def main():
     a.add_argument("input", help="a photo (jpg, png, ...) or a video (mp4, mov, webm, gif, ...)")
     a.add_argument("--name", required=True, help="style name shown in Loopscape, e.g. harbour (lowercase, dashes)")
     a.add_argument("--preset", default="led", choices=list(dotfx.PRESETS), help="dotfx look (default led)")
-    a.add_argument("--motion", default="drift", choices=["drift", "breathe", "beam", "clouds", "none"],
+    a.add_argument("--motion", default="drift", choices=["drift", "breathe", "beam", "clouds", "fog", "none"],
                    help="photos only")
     a.add_argument("--sun", nargs=2, type=float, default=(0.7, 0.25), metavar=("X", "Y"),
                    help="--motion clouds: where the sun glow is, as fractions of the screen (default 0.7 0.25)")
     a.add_argument("--shadows", type=float, default=1.0, help="--motion clouds: cloud shadow strength (0 = none)")
     a.add_argument("--sun-strength", type=float, default=1.0, help="--motion clouds: sun glow strength (0 = none)")
     a.add_argument("--cloud-scale", type=float, default=1.0, help="--motion clouds: above 1 = smaller, slower clouds")
+    a.add_argument("--fog-strength", type=float, default=1.0, help="--motion fog: how much the fog changes, 0-3 (default 1, 0 = none)")
+    a.add_argument("--fog-scale", type=float, default=1.0, help="--motion fog: 0.1-10, above 1 = smaller, slower fog banks")
     a.add_argument("--beam", nargs=2, type=float, metavar=("X", "Y"),
                    help="--motion beam: where the lamp is, as fractions of the screen (0 0 top left, 1 1 bottom right)")
     a.add_argument("--beam-turns", type=int, default=4, help="--motion beam: turns per loop (default 4)")
@@ -363,6 +520,8 @@ def main():
     a.add_argument("--seconds", type=float, help="loop length (photo default 40; video: the first 60 s by default, minus --fade)")
     a.add_argument("--fade", type=float, default=1.0, help="video only: seconds of crossfade at the loop point (0.1-5)")
     a.add_argument("--format", default="h264", choices=list(ENCODERS), help="h264 plays everywhere (default)")
+    a.add_argument("--sizes", default="auto",
+                   help="1080 plus larger copies, e.g. 1080,1440 (default auto: one for each larger monitor here)")
     a.add_argument("--preview", metavar="PNG", help="only render the first frame to this file, to check the look")
     a.add_argument("--force", action="store_true", help="replace an existing style with the same name")
     a.add_argument("--styles-dir", default=os.path.join(loopscape_dir(), "styles"))
@@ -407,6 +566,13 @@ def main():
             fail("--sun, --shadows and --sun-strength need ordinary numbers")
         clouds = dict(sun=tuple(o.sun), shadows=max(0.0, o.shadows), sun_strength=max(0.0, o.sun_strength),
                       scale=o.cloud_scale)
+    fog = None
+    if o.motion == "fog":
+        if is_video:
+            fail("--motion fog is for photos")
+        if not 0.1 <= o.fog_scale <= 10 or not 0 <= o.fog_strength <= 3:   # also rejects nan
+            fail("--fog-scale must be from 0.1 to 10 and --fog-strength from 0 to 3")
+        fog = dict(strength=o.fog_strength, scale=o.fog_scale)
     if not 0 <= o.preview_at < 1:
         fail("--preview-at must be from 0 to just under 1")
     if not o.preview:
@@ -416,8 +582,16 @@ def main():
     cfg = {**dotfx.PRESETS[o.preset],
            **{k: getattr(o, k) for k in ("cell", "levels", "bayer", "dot", "blur", "sat", "bright", "contrast", "glow",
                                          "mix", "shape", "bg", "duo", "grad") if getattr(o, k) is not None}}
-    cell = max(1, int(cfg.get("cell", dotfx.DEFAULTS["cell"])))
-    pw, ph = math.ceil(W / cell) * cell, math.ceil(H / cell) * cell    # whole cells, cropped to 1920x1080 after
+    # Rendered once, at the largest size wanted; the smaller copies are scaled down from it while encoding. Dots and
+    # blur are sized for 1080p, so they grow with it and every copy looks the same.
+    sizes = pick_sizes(o.sizes)     # the preview too, so it shows exactly the dots the style will have
+    rh = sizes[-1]
+    rw, k = rh * 16 // 9, rh / 1080
+    cell = max(1, int(round(int(cfg.get("cell", dotfx.DEFAULTS["cell"])) * k)))
+    cfg["cell"] = cell
+    if cfg.get("blur"):
+        cfg["blur"] = cfg["blur"] * k
+    pw, ph = math.ceil(rw / cell) * cell, math.ceil(rh / cell) * cell    # whole cells, cropped to rw x rh after
     cfg["width"] = pw
 
     tmp = tempfile.mkdtemp(prefix="loopscape-style-")
@@ -433,6 +607,9 @@ def main():
                 fail("couldn't read a frame from the video: " + r.stderr.decode(errors="replace").strip())
             frames, work, init_src = iter([raw]), video_frame, None
         elif is_video:
+            # the fade keeps 2 x --fade seconds of frames in memory: about 0.6 GB a second at 1440p, 1.1 GB at 4K
+            if 2 * o.fade * FPS * pw * ph * 3 > 3e9:
+                fail(f"at {rh}p a {o.fade:g} s --fade needs too much memory; use a shorter --fade or --sizes 1080,1440")
             seconds = min(o.seconds or 60.0, 600.0)
             frames = video_source(o.input, ff, pw, ph, seconds, o.fade)
             work, init_src = video_frame, None
@@ -447,19 +624,28 @@ def main():
             work = photo_frame
 
         if o.preview:       # one frame: no worker processes needed
-            _init(cfg, (pw, ph), init_src, beam, clouds)
-            Image.frombytes("RGB", (W, H), work(next(iter(frames)))).save(o.preview)
+            _init(cfg, (pw, ph), init_src, beam, clouds, fog, (rw, rh))
+            img = Image.frombytes("RGB", (rw, rh), work(next(iter(frames))))
+            (img if rh == 1080 else img.resize((1920, 1080), Image.BOX)).save(o.preview)
             print(f"preview: {o.preview}")
             return
 
-        video = os.path.join(tmp, o.name + ".mp4")
-        with Pool(o.workers, initializer=_init, initargs=(cfg, (pw, ph), init_src, beam, clouds)) as pool:
-            enc = subprocess.Popen([ff, "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}",
-                                    "-r", str(FPS), "-i", "-",
-                                    "-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p",
-                                    *ENCODERS[o.format],
-                                    "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
-                                    "-movflags", "+faststart", video], stdin=subprocess.PIPE)
+        # one ffmpeg encodes every size from the same frames: split, each branch scaled to its size ("area" averages
+        # the dots down without moire) and converted to the video colours
+        videos = {h: os.path.join(tmp, f"{o.name}-{h}.mp4") for h in sizes}
+        branches = "".join(f"[s{h}]" for h in sizes)
+        graph = f"[0:v]split={len(sizes)}{branches}" if len(sizes) > 1 else "[0:v]null[s%d]" % rh
+        outs = []
+        for h in sizes:
+            fit = f"{h * 16 // 9}:{h}:flags=area:" if h != rh else ""
+            graph += f";[s{h}]scale={fit}out_color_matrix=bt709:out_range=tv,format=yuv420p[v{h}]"
+            outs += ["-map", f"[v{h}]", *encoder(o.format, None if is_video else n),
+                     "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+                     "-movflags", "+faststart", videos[h]]
+        with Pool(o.workers, initializer=_init,
+                  initargs=(cfg, (pw, ph), init_src, beam, clouds, fog, (rw, rh))) as pool:
+            enc = subprocess.Popen([ff, "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{rw}x{rh}",
+                                    "-r", str(FPS), "-i", "-", "-filter_complex", graph, *outs], stdin=subprocess.PIPE)
             count, still = 0, None
             try:
                 for batch in batched(frames, o.workers * 2):     # bounded, so long videos don't fill the memory
@@ -480,12 +666,17 @@ def main():
                 fail("ffmpeg failed while encoding" + (" (does this ffmpeg have libx265? try --format h264)"
                                                        if o.format == "hevc" else ""))
 
-        # move into place last, so Loopscape never sees a half-written video
+        # move into place last, so Loopscape never sees a half-written video: the larger copies first, then the style
+        # itself (what Loopscape lists), then its picture. A larger copy left from an earlier version of this style
+        # that wasn't made again is removed, so it can't play instead of the new one.
         os.makedirs(o.styles_dir, exist_ok=True)
-        dest = os.path.join(o.styles_dir, o.name + ".mp4")
+        dest = variant_path(o.styles_dir, o.name, 1080)
         png = os.path.join(tmp, o.name + ".png")
-        Image.frombytes("RGB", (W, H), still).save(png)
-        for f, d in ((video, dest), (png, dest[:-4] + ".png")):     # the video first, then its picture
+        img = Image.frombytes("RGB", (rw, rh), still)
+        (img if rh == 1080 else img.resize((1920, 1080), Image.BOX)).save(png)
+        moves = [(videos[h], variant_path(o.styles_dir, o.name, h)) for h in sizes[::-1]] + [(png, dest[:-4] + ".png")]
+        for f, d in moves:
+            os.makedirs(os.path.dirname(d), exist_ok=True)
             shutil.move(f, d + ".new")
             try:
                 os.replace(d + ".new", d)
@@ -493,9 +684,17 @@ def main():
                 fail(f"Loopscape is playing '{o.name}', so it can't be replaced. The new version is saved as "
                      f"{d}.new: pick another wallpaper in the tray menu, then run this again with --force "
                      f"(or rename the .new file over the old one).")
-        mb = os.path.getsize(dest) / 1e6
-        print(f"saved {dest} ({count / FPS:.0f} s loop, {mb:.1f} MB). "
-              f"Pick '{o.name}' in the Loopscape tray icon's menu > Change wallpaper.")
+        for h in SIZES:
+            old = variant_path(o.styles_dir, o.name, h)
+            if h not in sizes and os.path.exists(old):
+                try:
+                    os.remove(old)
+                except OSError:
+                    print(f"couldn't remove the old {h}p copy {old}; delete it by hand", file=sys.stderr)
+        for h in sizes[::-1]:
+            d = variant_path(o.styles_dir, o.name, h)
+            print(f"saved {d} ({count / FPS:.0f} s loop, {os.path.getsize(d) / 1e6:.1f} MB)")
+        print(f"Pick '{o.name}' in the Loopscape tray icon's menu > Change wallpaper.")
     finally:
         if enc is not None and enc.poll() is None:     # stopped early: don't leave ffmpeg running
             enc.kill()

@@ -7,7 +7,8 @@ description: Turn the user's photo or video into a Loopscape wallpaper style (LE
 
 `scripts/make_style.py` styles a photo or video with dotfx (`scripts/dotfx.py`, by Thibaud Francony, MIT license,
 https://github.com/thibaud360/dotfx). It makes the result a 1920x1080 video that loops with no jump, and saves it in
-Loopscape's styles folder. Loopscape lists every video in that folder in its tray menu, so the new style can be picked
+Loopscape's styles folder. If the PC has a larger monitor (1440p, 4K), it also saves a copy in that size, which
+Loopscape plays on that monitor. Loopscape lists every video in that folder in its tray menu, so the new style can be picked
 right away.
 
 The user is usually not technical: explain in plain words, run the commands yourself, and don't ask them to type any.
@@ -29,10 +30,12 @@ The user is usually not technical: explain in plain words, run the commands your
    A preview takes a few seconds. Look at each before showing it; if one is washed out or too dark, try `--bright 0.9`
    or `--bright 1.2`.
 5. **Make it:** `python scripts/make_style.py INPUT --name NAME --preset PRESET [same tweaks as the preview]`.
-   On a laptop a 40-second photo loop takes about 3 minutes; a 60-second video about 4. Say so before you start.
+   On a laptop a 40-second photo loop takes about 3 minutes; a 60-second video about 4. With a 1440p monitor it takes
+   about twice as long (the frames are made at 1440p); with 4K about four times. Say so before you start.
 6. **Tell them how to use it:** right-click the Loopscape tray icon > *Change wallpaper* > the new name. Also say:
    - It isn't part of *Rotate day/night*, which only cycles Loopscape's own styles. They pick it from the tray menu.
-   - To remove it, delete `NAME.mp4` and `NAME.png` from the styles folder.
+   - To remove it, delete `NAME.mp4` and `NAME.png` from the styles folder, and `NAME.mp4` from its `1440p` or
+     `2160p` subfolder if there is one.
    - Remaking a style that is on screen right now (`--force`) fails on Windows, which won't replace a video that's
      playing. Ask them to pick another wallpaper first; the script leaves the new video as `NAME.mp4.new`.
    - Its size (the script prints it). If it's large (over about 60 MB), offer `--format hevc` (about half the size;
@@ -65,6 +68,11 @@ The user is usually not technical: explain in plain words, run the commands your
   taken for the wrong one. Always look at a `--preview` first: shadows should only fall on the land. `--sun X Y` places the glow (screen fractions, default
   `0.7 0.25`), `--shadows` and `--sun-strength` set how strong each is (default 1, 0 turns it off), and
   `--cloud-scale` above 1 makes the clouds smaller and slower.
+- `--motion fog`: the camera stays still; banks of fog drift through the middle distance, thickening and thinning so
+  the trees behind come and go, while the near trees stay sharp. Near and far are told apart by brightness (hazier
+  is farther), so it suits a misty forest or valley with dark trees in front and pale fog behind. `--fog-strength`
+  (0–3, default 1) sets how much the fog changes and `--fog-scale` (0.1–10) above 1 makes the banks smaller and
+  slower. Seamless like the clouds, with finer wisps drifting the other way so the fog changes shape as it moves.
 - `--preview-at 0–0.99` (photos): which moment of the loop `--preview` shows, e.g. `0.1` to see a beam mid-sweep.
 - Videos: the first 60 seconds are used (`--seconds` to change). The last second crossfades into the first, so the
   loop has no jump (`--fade`, 0.1 to 5 seconds); the loop is that much shorter than the clip. Clips need to be longer
@@ -77,5 +85,8 @@ The user is usually not technical: explain in plain words, run the commands your
   `--grad "#0B0B2A" "#3B2FA0" "#F2E9FF"` for purple) and `--mix 0–1` (how strong the dots are; 0.5 default, lower
   keeps more of the photo). It ignores `--shape`, `--dot`, `--bg`, `--levels`, `--glow` and `--duo`. Giving `--grad`
   with another preset switches it to this look.
+- `--sizes`: which sizes to make. `auto` (default) makes 1080p plus one for each larger monitor on this PC; or list
+  them, e.g. `--sizes 1080,1440` (1080 is always included; 1440 and 2160 are the others). Dots and blur are sized for
+  1080p and grow with the size, so every copy looks the same. `--cell` etc. are in 1080p pixels.
 - `--format h264` (default, plays everywhere) or `hevc` (smaller). `--force` replaces an existing style with the same
-  name. Everything is 1920x1080 at 24 fps, like Loopscape's own styles.
+  name. Everything is 16:9 at 24 fps, like Loopscape's own styles.

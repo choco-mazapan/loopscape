@@ -148,6 +148,8 @@ static partial class Loopscape
                         alwaysAnimate = GetBool("alwaysAnimate", false);
                         fadeMs = Math.Max(0, GetInt("fadeMs", 1500));
                         Log("settings reloaded");
+                        // spanMonitors changed: lay the surfaces out again (FitSurfaces)
+                        if (Players.Count > 0 && SurfaceLayout(Displays()).Count != Players.Count) NoteDisplayChange();
                         ColorVariants.PrepareSoon();   // stills for newly picked colours
                         StyleDownloads.CheckFormats();
                     }
@@ -208,31 +210,29 @@ static partial class Loopscape
                                 var starting = Players.FindAll(p => !p.Running);
                                 foreach (var p in starting) p.Start(video, fade);
                                 hadMpv = true;
-                                if (fade) foreach (var p in starting) p.FadeIn(fadeMs);
+                                if (fade) OnAllPlayers(starting, p => p.FadeIn(fadeMs));
                             }
                         }
                         else
                         {
                             failures = 0;
                             string want = CurrentVideo();
-                            bool switched = false;
+                            var behind = Players.FindAll(p => !string.Equals(want, p.Playing, StringComparison.OrdinalIgnoreCase));
+                            if (behind.Count > 0)
+                            {
+                                bool manual = DateTime.Now < manualUntil;
+                                // A frozen frame (on battery / covered) picked by hand: swap it instantly, no crossfade
+                                bool frozen = covered || (battery && batteryMode == "pause");
+                                bool fadeIt = fadeMs > 0 && !covered && !(manual && frozen);
+                                OnAllPlayers(behind, p => p.SwitchTo(want, fadeIt, manual));
+                                manualUntil = DateTime.MinValue;
+                            }
                             foreach (var p in Players)
                             {
-                                if (!string.Equals(want, p.Playing, StringComparison.OrdinalIgnoreCase))
-                                {
-                                    bool manual = DateTime.Now < manualUntil;
-                                    // A frozen frame (on battery / covered) picked by hand: swap it instantly, no crossfade
-                                    bool frozen = covered || (battery && batteryMode == "pause");
-                                    p.SwitchTo(want, fadeMs > 0 && !covered && !(manual && frozen), manual);
-                                    switched = true;
-                                }
-                                else
-                                {
-                                    if (tick % Math.Max(1, 30000 / interval) == 0) p.RemoveStrayFilter();
-                                    p.SyncColors();   // other colours picked in the Settings panel: show them right away
-                                }
+                                if (behind.Contains(p)) continue;
+                                if (tick % Math.Max(1, 30000 / interval) == 0) p.RemoveStrayFilter();
+                                p.SyncColors();   // other colours picked in the Settings panel: show them right away
                             }
-                            if (switched) manualUntil = DateTime.MinValue;
                         }
 
                         foreach (var p in Players) p.SetPaused(covered || (battery && batteryMode == "pause"));
@@ -258,4 +258,24 @@ static partial class Loopscape
         }
     }
     public static void LogLine(string m) { Log(m); }
+
+    // Runs act on these players all at once, so the monitors fade together: a fade blocks for its whole length, and
+    // one after another each monitor would wait for the last. The first runs on this thread; returns when all are done.
+    static void OnAllPlayers(List<MpvPlayer> players, Action<MpvPlayer> act)
+    {
+        var threads = new List<Thread>();
+        for (int i = 1; i < players.Count; i++)
+        {
+            var p = players[i];
+            var t = new Thread(delegate ()
+            {
+                try { act(p); } catch (Exception e) { Log("monitor " + (Players.IndexOf(p) + 1) + ": " + e.Message); }
+            });
+            t.IsBackground = true;
+            t.Start();
+            threads.Add(t);
+        }
+        try { if (players.Count > 0) act(players[0]); }
+        finally { foreach (var t in threads) t.Join(); }
+    }
 }

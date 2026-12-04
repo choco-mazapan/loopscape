@@ -62,7 +62,17 @@ static partial class Loopscape
         var layout = SurfaceLayout(Displays());
         if (layout.Count != Players.Count) { Log("monitor layout changed; restarting the wallpaper"); StopPlayers(); return; }
         for (int i = 0; i < layout.Count; i++)
-            if (!SameRect(layout[i], Players[i].Surface.Bounds)) Players[i].Surface.Move(layout[i]);
+        {
+            var p = Players[i];
+            if (SameRect(layout[i], p.Surface.Bounds)) continue;
+            p.Surface.Move(layout[i]);
+            // another resolution may want the style in another size: stop it, the main loop starts it again (fading in)
+            if (p.Running && p.Playing != null && !string.Equals(p.VideoFor(p.Playing), p.PlayingFile, StringComparison.OrdinalIgnoreCase))
+            {
+                Log("monitor resized; changing to " + p.VideoFor(p.Playing));
+                p.Stop();
+            }
+        }
         var b = layout[0];
         mainBounds = new[] { b.L, b.T, b.R - b.L, b.B - b.T };
     }
@@ -177,6 +187,38 @@ static partial class Loopscape
         return h < 2 || w < 2 ? new[] { sw, sh } : new[] { w, h };
     }
 
+    // Sizes a style comes in besides its own styles\NAME.mp4 (1080p): styles\<height>p\NAME.mp4, e.g. 1440p\NAME.mp4,
+    // which make_style.py writes for a 1440p monitor. In subfolders they stay out of the style list, the rotation and
+    // the downloads, which only look at styles\*.mp4. Each surface plays the smallest size that still fills it without
+    // scaling up (mpv fills the surface, --panscan=1.0, so a wide one needs the width), or the largest there is.
+    // Looked up when a video starts or the monitors change, never on the main loop's tick.
+    static readonly Regex VariantFolder = new Regex(@"^[1-9][0-9]{2,3}p$", RegexOptions.IgnoreCase);
+    static string VideoFor(string video, int sw, int sh)
+    {
+        if (string.IsNullOrEmpty(video) || sw <= 0 || sh <= 0) return video;
+        try
+        {
+            string styles = Path.GetFullPath(Path.Combine(Dir, "styles"));
+            if (!string.Equals(Path.GetDirectoryName(Path.GetFullPath(video)), styles, StringComparison.OrdinalIgnoreCase))
+                return video;
+            int[] own = Mp4.VideoSize(video);
+            double vw = own != null ? own[0] : 1920, vh = own != null ? own[1] : 1080;
+            double need = Math.Ceiling(Math.Max(sh, sw * vh / vw));
+            string best = video; double bestH = vh;
+            foreach (string d in Directory.GetDirectories(styles))
+            {
+                string folder = Path.GetFileName(d);
+                if (!VariantFolder.IsMatch(folder)) continue;
+                int h = int.Parse(folder.Substring(0, folder.Length - 1), CultureInfo.InvariantCulture);
+                string f = Path.Combine(d, Path.GetFileName(video));
+                // still too small: any larger size is better; big enough: the smallest one that is
+                if ((bestH < need ? h > bestH : h >= need && h < bestH) && File.Exists(f)) { best = f; bestH = h; }
+            }
+            return best;
+        }
+        catch (Exception e) { Log("video size pick: " + e.Message); return video; }
+    }
+
     // Quit holds MpvGate while it stops mpv, and Start while it starts one, so no mpv starts once Quit has begun
     static readonly object MpvGate = new object();
     static volatile bool quitting;
@@ -223,6 +265,7 @@ static partial class Loopscape
     static void QuitStrayMpv()
     {
         QuitStrayMpv(PipeName, false);
+        for (int i = 1; i < 16; i++) QuitStrayMpv(PipeName + "-" + i, false);   // the other monitors' players
         QuitStrayMpv(LegacyPipeName, true);
     }
     static void QuitStrayMpv(string pipeName, bool onlyThisSession)
@@ -296,10 +339,18 @@ static partial class Loopscape
             return false;
         }
 
-        int[] BlendSize(string video) { return Loopscape.BlendSize(video, Surface.Width, Surface.Height); }
-        bool SharpScaling(string video) { return Loopscape.SharpScaling(video, Surface.Width, Surface.Height); }
+        // The file mpv actually plays: Playing in the size that suits this surface (VideoFor). Playing stays the style's
+        // own path, which the colour options, widgets and style comparisons go by.
+        public string PlayingFile { get; private set; }
+        public string VideoFor(string video) { return Loopscape.VideoFor(video, Surface.Width, Surface.Height); }
+        int[] BlendSize(string file) { return Loopscape.BlendSize(file, Surface.Width, Surface.Height); }
+        // sharp 2x scaling is for the 1080p videos only
+        bool SharpScaling(string video, string file)
+        {
+            return string.Equals(video, file, StringComparison.OrdinalIgnoreCase) && Loopscape.SharpScaling(video, Surface.Width, Surface.Height);
+        }
         // loadfile options for a video (mpv drops them again when the next file loads)
-        string FileOptions(string video) { return SharpScaling(video) ? "scale=nearest" : ""; }
+        string FileOptions(string video, string file) { return SharpScaling(video, file) ? "scale=nearest" : ""; }
 
         // The colour table mpv applies now (its image-lut, "" = none), and the one to hand over to when the fade-in ends
         string lutHere = "", lutAfterFade = "";
@@ -308,6 +359,7 @@ static partial class Loopscape
         {
             Stop();
             Playing = video;
+            string file = PlayingFile = VideoFor(video);
             string lut = LutFor(video);
             lutHere = startOnWallpaper ? "" : lut;
             lutAfterFade = startOnWallpaper ? lut : "";
@@ -328,9 +380,9 @@ static partial class Loopscape
                           " --input-ipc-server=\\\\.\\pipe\\" + pipeName;
             args += WallpaperMpvOptions(mpvPath);
             if (lutHere != "") args += " \"--image-lut=" + lutHere + "\"";
-            if (startOnWallpaper) args += " \"--vf=" + BlendFilter(BlendSize(video), 1, lutAfterFade) + "\"";
+            if (startOnWallpaper) args += " \"--vf=" + BlendFilter(BlendSize(file), 1, lutAfterFade) + "\"";
             args += " " + Get("mpvArgs", "");
-            args += SharpScaling(video) ? " --{ --scale=nearest \"" + video + "\" --}" : " \"" + video + "\"";
+            args += SharpScaling(video, file) ? " --{ --scale=nearest \"" + file + "\" --}" : " \"" + file + "\"";
             var psi = new ProcessStartInfo(mpvPath, args);
             psi.UseShellExecute = false;
             psi.CreateNoWindow = true;
@@ -343,7 +395,8 @@ static partial class Loopscape
             try { proc.EnableRaisingEvents = true; proc.Exited += delegate { Wake.Set(); }; } catch { }   // restart it right away
             started = DateTime.Now;
             lastPaused = null;
-            Log("started mpv pid=" + proc.Id + " on " + Describe(Surface.Bounds) + (startOnWallpaper ? " (fade in)" : ""));
+            Log("started mpv pid=" + proc.Id + " on " + Describe(Surface.Bounds) + (file != video ? " playing " + file : "") +
+                (startOnWallpaper ? " (fade in)" : ""));
         }
 
         public void Stop()
@@ -361,7 +414,8 @@ static partial class Loopscape
         {
             bool crossfaded = false;
             if (IsMain) IncomingStill = null;
-            string rel = fade ? RelativeToDir(Playing) : null;
+            string rel = fade ? RelativeToDir(PlayingFile) : null;
+            string nextFile = VideoFor(next);
             string lutOld = lutHere, lutNew = LutFor(next);
             if (rel != null)
             {
@@ -395,10 +449,15 @@ static partial class Loopscape
                     // 1080p24 style. FFmpeg's default thread pool keeps a set of frames per thread and spends extra
                     // time syncing them: measured during a 5 s fade, one thread used ~90 MB less memory at peak and
                     // ~20% less CPU.
-                    string graph = BlendGraph("movie=" + rel + ":seek_point=" + Num(seek) + ":dec_threads=1,setpts=PTS-STARTPTS", "", BlendSize(next), 1, lutOld, lutNew);
+                    // movie= starts at the first keyframe at or after seek_point, up to a keyframe interval later than
+                    // asked (2 s in Loopscape's own styles, 4 s in make_style.py's): start a little more than that
+                    // before, and drop the frames up to the moment wanted (trim; about half a second of decoding)
+                    double from = Math.Max(0, seek - 4.5);
+                    string graph = BlendGraph("movie=" + rel + ":seek_point=" + Num(from) + ":dec_threads=1,trim=start=" + Num(seek) +
+                                              ",setpts=PTS-STARTPTS", "", BlendSize(nextFile), 1, lutOld, lutNew);
                     string opt = "vf=%" + Encoding.UTF8.GetByteCount(graph) + "%" + graph;
-                    if (FileOptions(next) != "") opt = FileOptions(next) + "," + opt;
-                    if (Ok(Cmd("{\"command\":[\"loadfile\"," + Q(next) + ",\"replace\",-1," + Q(opt) + "]}")))
+                    if (FileOptions(next, nextFile) != "") opt = FileOptions(next, nextFile) + "," + opt;
+                    if (Ok(Cmd("{\"command\":[\"loadfile\"," + Q(nextFile) + ",\"replace\",-1," + Q(opt) + "]}")))
                     {
                         if (IsMain)
                         {
@@ -408,13 +467,14 @@ static partial class Loopscape
                             IncomingStill = File.Exists(still) ? still : null;
                             holdPublish = true;
                         }
+                        PlayingFile = nextFile;
                         try { Playing = next; } finally { if (IsMain) holdPublish = false; }
                         Thread.Sleep(300);          // let the old file's frame counter reset
                         WaitForFrames(2, 5000);
                         if (covered) { Thread.Sleep(50); Uncover(); }
                         // the blend is on screen and the ramp starts now: tell the widgets, so they move with it
                         if (IsMain) PublishStyle(next, ms);
-                        WidgetThemes.Kick(800);     // sample right away for the widgets' destinations (moveto.txt)
+                        if (IsMain) WidgetThemes.Kick(800);     // sample right away for the widgets' destinations (moveto.txt)
                         crossfaded = Ramp(1, 0, ms);
                         Thread.Sleep(150);
                         if (lutNew != "") HandOff(lutNew); else RemoveFilter();
@@ -439,12 +499,13 @@ static partial class Loopscape
                     SetLut(lutNew);
                 }
                 // tell the widgets only once the new frame is on screen, so they move together with the wallpaper
-                LoadAndWaitForFrame(next, 2000);
+                LoadAndWaitForFrame(next, nextFile, 2000);
                 if (covered) { Thread.Sleep(50); Uncover(); }
+                PlayingFile = nextFile;
                 Playing = next;
             }
             Log("switched to " + next + (crossfaded ? " (live crossfade)" : ""));
-            WidgetThemes.Kick();   // re-sample the widget backgrounds now instead of on the next 1-3 s poll
+            if (IsMain) WidgetThemes.Kick();   // re-sample the widget backgrounds now instead of on the next 1-3 s poll
         }
 
         // First frame of a style for the widgets' colours during a crossfade: in its colour option's colours if it has one
@@ -457,9 +518,9 @@ static partial class Loopscape
 
         // loadfile, then wait (on the same pipe) for mpv's playback-restart event: the first frame of the new file is shown,
         // paused or not
-        void LoadAndWaitForFrame(string file, int timeoutMs)
+        void LoadAndWaitForFrame(string video, string file, int timeoutMs)
         {
-            string opt = FileOptions(file);
+            string opt = FileOptions(video, file);
             CmdAndWaitForFrame("{\"command\":[\"loadfile\"," + Q(file) + ",\"replace\"" + (opt != "" ? ",-1," + Q(opt) : "") + "]}", timeoutMs);
         }
 
