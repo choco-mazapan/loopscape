@@ -645,9 +645,13 @@ def rain_prepare(src, pad, opt):
     lab = _oklab(np.array([dotfx.hex_rgb(c) for _, c in stops], np.float32))
     t = np.linspace(0, 1, 256)
     lut = _from_oklab(np.stack([np.interp(t, [s for s, _ in stops], lab[:, q]) for q in range(3)], -1))
+    # the same choices as indexes into one atlas (the calm set, then the wider set), for the live renderer's export
+    atlas = np.concatenate([masks, more]).astype(np.float32)
+    code_idx = np.where(cover[j] > more_cover[code], j, K + code)
     return dict(cw=cw, ch=ch, gw=gw, gh=gh, p=p, alpha=picture(masks[j]), code_alpha=picture(code_masks),
                 streams=np.array(streams, np.float64).reshape(-1, 5), lut=lut.astype(np.float32),
-                bg=lut[0].astype(np.float32), laps=opt["laps"], strength=opt["strength"])
+                bg=lut[0].astype(np.float32), laps=opt["laps"], strength=opt["strength"],
+                atlas=atlas, photo_idx=j.astype(np.uint8), code_idx=code_idx.astype(np.uint8))
 
 
 def rain_frame(i, n):
