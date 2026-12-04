@@ -581,8 +581,114 @@ def ripple_frame(i, n):
     return styled(img)
 
 
-PREPARE = {"sunbeams": sunbeams_prepare, "sway": sway_prepare, "ripple": ripple_prepare}
-FRAME = {"sunbeams": sunbeams_frame, "sway": sway_frame, "ripple": ripple_frame}
+# ---------- falling code that traces the photo (--motion coderain, with an ascii preset) ----------
+RAIN_PALETTE = ((0.0, "#05090A"), (0.15, "#193830"), (0.5, "#44846B"), (0.8, "#82C6A0"), (1.0, "#CBE8CC"))
+
+
+def _oklab(rgb):
+    lin = np.where(rgb <= 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055) ** 2.4)
+    m1 = np.array([[0.4122214708, 0.5363325363, 0.0514459929], [0.2119034982, 0.6806995451, 0.1073969566],
+                   [0.0883024619, 0.2817188376, 0.6299787005]], np.float32)
+    m2 = np.array([[0.2104542553, 0.7936177850, -0.0040720468], [1.9779984951, -2.4285922050, 0.4505937099],
+                   [0.0259040371, 0.7827717662, -0.8086757660]], np.float32)
+    return np.cbrt(lin @ m1.T) @ m2.T
+
+
+def _from_oklab(lab):
+    m2i = np.array([[1, 0.3963377774, 0.2158037573], [1, -0.1055613458, -0.0638541728],
+                    [1, -0.0894841775, -1.2914855480]], np.float32)
+    m1i = np.array([[4.0767416621, -3.3077115913, 0.2309699292], [-1.2684380046, 2.6097574011, -0.3413193965],
+                    [-0.0041960863, -0.7034186147, 1.7076147010]], np.float32)
+    lin = np.clip((lab @ m2i.T) ** 3 @ m1i.T, 0, 1)
+    return np.where(lin <= 0.0031308, lin * 12.92, 1.055 * lin ** (1 / 2.4) - 0.055)
+
+
+def rain_prepare(src, pad, opt):
+    """Fixed per loop: each cell's character (picked by the photo's brightness there, so the picture holds still while
+    the rain lights it), each cell's dim always-on level, and the streams: per column 0-2, each one lap of its own track
+    (screen rows + its tail + a gap) per loop, so the loop has no jump."""
+    pw, ph = pad
+    cfg, k = G["cfg"], _k()
+    cw, ch = cfg["cell"], cfg["cell_h"]
+    gw, gh = pw // cw, ph // ch
+    rgb = np.asarray(src.resize((pw, ph), Image.BICUBIC), np.float32) / 255
+    lin = np.where(rgb <= 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055) ** 2.4) @ np.array([.2126, .7152, .0722],
+                                                                                            np.float32)
+    lin = _blur(lin, 2 * k)
+    y = lin.reshape(gh, ch, gw, cw).mean((1, 3))
+    lo, hi = np.percentile(y, 2), np.percentile(y, 99.5)
+    p = np.clip((y - lo) / max(hi - lo, 1e-6), 0, 1) ** 0.7
+    font, scale = cfg.get("font", "jetbrains"), cfg.get("glyph_scale", 0.85)
+    masks, cover, _ = dotfx.glyph_atlas(cw, ch, font, scale, cfg.get("ramp", "calm"))
+    K = len(masks)
+    j = 1 + np.round((K - 2) * p ** 0.8).astype(int)                # dots in the dark sky, dense letters on lights
+    # where a stream passes, a cell shows a real letter even over dark sky: one fixed letter per cell, from the
+    # denser part of the wider ramp, unless the photo already gives a denser one
+    more, more_cover, _ = dotfx.glyph_atlas(cw, ch, font, scale, "detailed")
+    pool = np.flatnonzero(more_cover >= 0.35 * more_cover.max())
+    code = pool[np.random.default_rng([opt["seed"], 99]).integers(0, len(pool), size=(gh, gw))]
+    code_masks = np.where((cover[j] > more_cover[code])[..., None, None], masks[j], more[code])
+
+    def picture(m):
+        return m.transpose(0, 2, 1, 3).reshape(gh * ch, gw * cw)[..., None].astype(np.float32)
+    streams = []                                                      # (column, track length, phase, tail, strength)
+    for c in range(gw):
+        r = np.random.default_rng([opt["seed"], c])
+        count = r.choice(3, p=(0.15, 0.65, 0.20))
+        first = r.random()
+        for s in range(count):
+            tail = int(r.integers(7, 17))
+            track = gh + tail + int(r.integers(5, 31))
+            phase = first if s == 0 else (first + r.uniform(0.4, 0.6)) % 1
+            streams.append((c, track, phase, tail, r.uniform(0.7, 1.0)))
+    stops = opt["palette"]
+    lab = _oklab(np.array([dotfx.hex_rgb(c) for _, c in stops], np.float32))
+    t = np.linspace(0, 1, 256)
+    lut = _from_oklab(np.stack([np.interp(t, [s for s, _ in stops], lab[:, q]) for q in range(3)], -1))
+    return dict(cw=cw, ch=ch, gw=gw, gh=gh, p=p, alpha=picture(masks[j]), code_alpha=picture(code_masks),
+                streams=np.array(streams, np.float64).reshape(-1, 5), lut=lut.astype(np.float32),
+                bg=lut[0].astype(np.float32), laps=opt["laps"], strength=opt["strength"])
+
+
+def rain_frame(i, n):
+    R = G["extra_prep"]
+    gw, gh, p, st = R["gw"], R["gh"], R["p"], R["streams"]
+    rows = np.arange(gh)[None, :]
+    col, track, phase, tail, amp = (st[:, q] for q in range(5))
+    track_i = track.astype(np.int64)
+    h = track * ((phase + R["laps"] * i / n) % 1)                    # head row, continuous: the light glides between rows
+    k0, f = np.floor(h).astype(np.int64), (h - np.floor(h))[:, None]
+
+    def T(d):
+        return np.maximum(0, 1 - d / tail[:, None]) ** 2 * (d < tail[:, None])
+
+    d0 = (k0[:, None] - rows) % track_i[:, None]
+    d1 = (k0[:, None] + 1 - rows) % track_i[:, None]
+    s = amp[:, None] * ((1 - f) * T(d0) + f * T(d1))                  # streams x rows
+    head = amp[:, None] * ((1 - f) * (d0 == 0) + f * (d1 == 0))       # the leading cell, gliding to the next
+    dark, unlit = np.ones((gw, gh)), np.ones((gw, gh))
+    c = col.astype(np.int64)
+    np.multiply.at(dark, c, 1 - s)                                    # several streams in a column add like light
+    np.multiply.at(unlit, c, 1 - head)
+    r = np.clip((1 - dark.T) * R["strength"], 0, 1)                   # rows x columns
+    hd = np.clip((1 - unlit.T) * R["strength"], 0, 1)
+    floor = 0.06 + 0.62 * p                                           # the picture, always faintly lit
+    b = floor + (1 - floor) * r ** 1.3 * (0.75 + 0.25 * p)
+    b = b + (1 - b) * 0.85 * hd                                       # the head glows almost white-green
+    cell = R["lut"][np.clip(b * 255 + 0.5, 0, 255).astype(np.uint8)]
+    ink = np.repeat(np.repeat(cell, R["ch"], 0), R["cw"], 1)
+    # the stream's letter fades in over the photo's letter as the light arrives (fully there from r = 0.35)
+    w = np.repeat(np.repeat(np.clip(r / 0.35, 0, 1)[..., None], R["ch"], 0), R["cw"], 1).astype(np.float32)
+    alpha = R["alpha"] + (R["code_alpha"] - R["alpha"]) * w
+    out = R["bg"] + (ink - R["bg"]) * alpha
+    pw, ph = G["pad"]
+    x, y = (pw - W) // 2, (ph - H) // 2
+    img = (out[y:y + H, x:x + W] * 255 + 0.5).astype(np.uint8)
+    return np.ascontiguousarray(img).tobytes()
+
+
+PREPARE = {"sunbeams": sunbeams_prepare, "sway": sway_prepare, "ripple": ripple_prepare, "coderain": rain_prepare}
+FRAME = {"sunbeams": sunbeams_frame, "sway": sway_frame, "ripple": ripple_frame, "coderain": rain_frame}
 
 
 def styled(frame):
@@ -745,7 +851,7 @@ def main():
     a.add_argument("--name", required=True, help="style name shown in Loopscape, e.g. harbour (lowercase, dashes)")
     a.add_argument("--preset", default="led", choices=list(dotfx.PRESETS), help="dotfx look (default led)")
     a.add_argument("--motion", default="drift",
-                   choices=["drift", "breathe", "beam", "clouds", "fog", "sunbeams", "sway", "ripple", "none"],
+                   choices=["drift", "breathe", "beam", "clouds", "fog", "sunbeams", "sway", "ripple", "coderain", "none"],
                    help="photos only")
     a.add_argument("--shaft", nargs=4, type=float, action="append", metavar=("X0", "Y0", "X1", "Y1"),
                    help="--motion sunbeams: a shaft of light from the window (X0 Y0) to where it lands (X1 Y1), as "
@@ -769,6 +875,12 @@ def main():
                                                                       "fraction of the screen width, 0.12-0.4 (default 0.24)")
     a.add_argument("--ripple-px", type=float, default=4.5, help="--motion ripple: how much they bend the view, in 1080p "
                                                                  "pixels, 0-8 (default 4.5)")
+    a.add_argument("--rain-laps", type=int, default=1, help="--motion coderain: how many times each stream falls "
+                   "per loop, 1-3 (default 1; more = faster)")
+    a.add_argument("--rain-strength", type=float, default=1.0, help="--motion coderain: how bright the streams are, "
+                   "0-2 (default 1)")
+    a.add_argument("--rain-seed", type=int, default=7, help="--motion coderain: a different number gives different "
+                   "streams (default 7)")
     a.add_argument("--ripple-wavelength", type=float, default=125, help="--motion ripple: ring spacing in 1080p "
                                                                          "pixels, 80-220 (default 125)")
     a.add_argument("--sun", nargs=2, type=float, default=(0.7, 0.25), metavar=("X", "Y"),
@@ -876,6 +988,18 @@ def main():
                      "--ripple-wavelength 80-220")
             extra = ("ripple", dict(center=tuple(o.ripple_center), radius=o.ripple_radius, px=o.ripple_px,
                                     wavelength=o.ripple_wavelength))
+    if o.motion == "coderain":
+        if is_video:
+            fail("--motion coderain is for photos")
+        if (o.shape or dotfx.PRESETS.get(o.preset, {}).get("shape")) != "ascii":
+            fail("--motion coderain needs an ascii look, e.g. --preset ascii-terminal")
+        if not (1 <= o.rain_laps <= 3 and 0 <= o.rain_strength <= 2 and o.rain_seed >= 0):
+            fail("--rain-laps must be 1-3, --rain-strength 0-2 and --rain-seed 0 or more")
+        if o.grad and len(o.grad) < 2:
+            fail("--grad needs at least two colours, darkest first")
+        palette = (RAIN_PALETTE if not o.grad else
+                   tuple((q / (len(o.grad) - 1), c) for q, c in enumerate(o.grad)))
+        extra = ("coderain", dict(laps=o.rain_laps, strength=o.rain_strength, seed=o.rain_seed, palette=palette))
     if not 0 <= o.preview_at < 1:
         fail("--preview-at must be from 0 to just under 1")
     if not o.preview:

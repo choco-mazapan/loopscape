@@ -92,6 +92,12 @@ The user is usually not technical: explain in plain words, run the commands your
   `0.55 0.55`) and bend the view of what's under the water, so fish wobble but stay where they are. Suits fish or
   stones seen from above. `--ripple-radius` (0.12–0.4 of the screen width, default 0.24), `--ripple-px` (0–8, default
   4.5, how much the view bends), `--ripple-wavelength` (80–220, default 125, ring spacing).
+- `--motion coderain` (with an ASCII preset, usually `ascii-terminal`): falling code. Streams of characters fall
+  slowly down the columns in pale green, each with a bright leading letter and a fading tail, while the letters
+  themselves trace the photo, so the picture holds still and the rain lights it. Suits a night photo with bright
+  shapes on a dark sky (city lights, the moon); crop it so the bright parts are in the 16:9 frame. `--rain-laps`
+  (1–3, default 1: how many times each stream falls per loop), `--rain-strength` (0–2, default 1), `--rain-seed`
+  (another number gives other streams), `--grad` to replace the green (darkest first).
 - `--preview-at 0–0.99` (photos): which moment of the loop `--preview` shows, e.g. `0.1` to see a beam mid-sweep.
 - Videos: the first 60 seconds are used (`--seconds` to change). The last second crossfades into the first, so the
   loop has no jump (`--fade`, 0.1 to 5 seconds); the loop is that much shorter than the clip. Clips need to be longer
