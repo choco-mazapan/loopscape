@@ -21,7 +21,7 @@ PRESETS = {
 }
 DEFAULTS = dict(cell=12, shape="circle", dot=0.8, bg="black", blur=0, sat=1.0, bright=1.0, contrast=1.0,
                 glow=0.0, levels=0, bayer=8, duo=None, stretch=False, width=1512, grad=None, mix=0.5,
-                font="grotesk", ramp="calm", ink="light", glyph_aspect=0.64, glyph_scale=0.85, cell_h=None)
+                font="jetbrains", ramp="calm", ink="light", glyph_aspect=0.64, glyph_scale=0.85, cell_h=None)
 
 def bayer(n):
     m = np.array([[0]])
@@ -93,7 +93,8 @@ def screen_print(img, cell, grad, mix, stretch=False):
 # ---------- ASCII: real characters from a font, one per cell, chosen by how much ink they put down ----------
 # (designed with ChatGPT gpt-6.2-astra)
 FONT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir, "fonts")
-FONTS = {"grotesk": "SpaceGrotesk-Medium.ttf", "pixel": "GeistPixel-Circle.ttf"}   # both SIL OFL 1.1, in ../fonts
+FONTS = {"jetbrains": "JetBrainsMono.ttf", "grotesk": "SpaceGrotesk-Medium.ttf",   # all SIL OFL 1.1, in ../fonts
+         "pixel": "GeistPixel-Circle.ttf"}
 RAMP_POOL = " .`',:;-~_=+!*^ivxzcoeasunrOCQ0AKXUZ8B&%$#NMW@"   # no slashes or bars: they flash as edges move
 RAMPS = {"calm": 10, "detailed": 16}
 _ATLAS = {}
@@ -109,7 +110,7 @@ def font_path(font):
     return path
 
 
-def glyph_atlas(cw, ch, font="grotesk", scale=0.85, ramp="calm"):
+def glyph_atlas(cw, ch, font="jetbrains", scale=0.85, ramp="calm"):
     """Characters drawn at 4x and averaged down to cw x ch, all at one font size (the widest fits the width, all of
     them together fit `scale` of the height, on one shared baseline), and the ones whose ink coverage is closest to
     evenly spaced steps from blank to the densest. Returns (alpha masks n x ch x cw, coverage n, characters),
@@ -339,7 +340,7 @@ def main():
     for k in ("dot", "blur", "sat", "bright", "contrast", "glow", "mix"):
         a.add_argument("--" + k, type=float)
     a.add_argument("--shape", choices=["circle", "square", "line", "ascii"])
-    a.add_argument("--font", help="ascii: grotesk (default), pixel, or a .ttf/.otf file")
+    a.add_argument("--font", help="ascii: jetbrains (default), grotesk, pixel, or a .ttf/.otf file")
     a.add_argument("--ramp", choices=list(RAMPS), help="ascii: calm (10 characters, default) or detailed (16)")
     a.add_argument("--ink", choices=["light", "dark"], help="ascii: light (on dark, default) or dark (on paper)")
     a.add_argument("--glyph-aspect", type=float, help="ascii: character width / height, 0.55-1 (default 0.64)")

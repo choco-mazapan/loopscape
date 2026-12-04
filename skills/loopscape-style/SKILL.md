@@ -106,8 +106,8 @@ The user is usually not technical: explain in plain words, run the commands your
   with another preset switches it to this look (except the ASCII ones, where it recolours the letters).
 - ASCII (`--shape ascii`, or an `ascii-*` preset): each cell shows a real character from a bundled font, picked by
   how much ink it puts down, so the picture reads as ASCII art. Cells are `--cell` wide (14 default, 10–24 sensible)
-  and taller than wide (`--glyph-aspect`, width / height, 0.55–1, default 0.64). `--font grotesk` (Space Grotesk,
-  default), `pixel` (Geist Pixel) or a .ttf/.otf path; `--ramp calm` (about 10 characters, default) or `detailed`
+  and taller than wide (`--glyph-aspect`, width / height, 0.55–1, default 0.64). `--font jetbrains` (JetBrains
+  Mono, default), `grotesk` (Space Grotesk), `pixel` (Geist Pixel) or a .ttf/.otf path; `--ramp calm` (about 10 characters, default) or `detailed`
   (about 16); `--ink light` (letters lighter than the ground, default) or `dark` (ink on paper);
   `--glyph-scale 0.7–1` (how much of the cell's height letters fill, default 0.85). Colours come from `--duo DARK
   LIGHT`, `--grad … --mix`, or otherwise each letter takes its cell's colour on `--bg`. Letters follow a slightly

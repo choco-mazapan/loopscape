@@ -21,6 +21,10 @@ Geist Pixel font (widgets; and the style maker's ASCII look)
   https://github.com/vercel/geist-font  -  SIL Open Font License 1.1
   (Rainmeter\Skins\Loopscape\@Resources\Fonts\GeistPixel-LICENSE.txt; skills\loopscape-style\fonts)
 
+JetBrains Mono font (the style maker's ASCII look)
+  https://github.com/JetBrains/JetBrainsMono  -  SIL Open Font License 1.1
+  (skills\loopscape-style\fonts\JetBrainsMono-LICENSE.txt)
+
 Online services used while running (no account or API key; nothing about you is sent beyond the request itself):
   Open-Meteo weather and geocoding  https://open-meteo.com/   (weather for the city you typed)
   BigDataCloud reverse geocoding     https://www.bigdatacloud.com/  (only if you choose "Windows location")

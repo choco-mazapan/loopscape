@@ -802,7 +802,7 @@ def main():
     for k in ("dot", "blur", "sat", "bright", "contrast", "glow", "mix"):
         a.add_argument("--" + k, type=float)
     a.add_argument("--shape", choices=["circle", "square", "line", "ascii"])
-    a.add_argument("--font", help="ascii: grotesk (default), pixel, or a .ttf/.otf file")
+    a.add_argument("--font", help="ascii: jetbrains (default), grotesk, pixel, or a .ttf/.otf file")
     a.add_argument("--ramp", choices=list(dotfx.RAMPS), help="ascii: calm (10 characters, default) or detailed (16)")
     a.add_argument("--ink", choices=["light", "dark"], help="ascii: light (on dark, default) or dark (on paper)")
     a.add_argument("--glyph-aspect", type=float, help="ascii: character width / height, 0.55-1 (default 0.64)")
@@ -903,7 +903,7 @@ def main():
             fail("ascii needs --glyph-aspect 0.55-1, --glyph-scale 0.7-1 and --cell 6 or more")
         cell_h = cfg["cell_h"] = max(2, int(round(base / aspect * k)))
         try:
-            dotfx.font_path(cfg.get("font", "grotesk"))
+            dotfx.font_path(cfg.get("font", "jetbrains"))
         except ValueError as e:
             fail(str(e))
     if cfg.get("blur"):
