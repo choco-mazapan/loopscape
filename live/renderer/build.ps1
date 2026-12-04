@@ -16,6 +16,7 @@ $vcvars = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
 $steps = @(
   'fxc /nologo /T vs_5_0 /E VS /O3 /Vn g_test_vs /Fh out\test_vs.h shaders\test.hlsl',
   'fxc /nologo /T ps_5_0 /E PS /O3 /Vn g_test_ps /Fh out\test_ps.h shaders\test.hlsl',
+  'fxc /nologo /T ps_5_0 /E PS /O3 /Vn g_rain_ps /Fh out\rain_ps.h shaders\rain.hlsl',
   'cl /nologo /std:c++17 /O2 /MT /W4 /EHsc /DUNICODE /D_UNICODE main.cpp /Fo:out\ /Fe:out\loopscape-live.exe /link /SUBSYSTEM:WINDOWS user32.lib shell32.lib',
   'cl /nologo /std:c++17 /O2 /MT /W4 /EHsc /DUNICODE /D_UNICODE testhost.cpp /Fo:out\ /Fe:out\loopscape-live-testhost.exe /link /SUBSYSTEM:WINDOWS user32.lib shell32.lib'
 )

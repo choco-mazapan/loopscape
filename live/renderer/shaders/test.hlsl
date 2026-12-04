@@ -10,9 +10,10 @@ cbuffer Frame : register(b0)
 
 float4 VS(uint id : SV_VertexID) : SV_Position
 {
-    // one triangle that covers the screen: (-1,-1), (3,-1), (-1,3)
+    // one triangle that covers the screen: (-1,1), (3,1), (-1,-3), wound clockwise so the default back-face culling
+    // keeps it (wound the other way it is silently skipped and nothing draws)
     float2 p = float2((id << 1) & 2, id & 2);
-    return float4(p * 2 - 1, 0, 1);
+    return float4(p.x * 2 - 1, 1 - p.y * 2, 0, 1);
 }
 
 float4 PS(float4 pos : SV_Position) : SV_Target
