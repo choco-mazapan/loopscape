@@ -1,5 +1,6 @@
--- Loopscape settings panel: seven tabs down a sidebar (Wallpaper, Colors, Rotation, Widgets, Config, Look, Profiles).
--- Widgets shows a card per widget to switch it on or off; Config holds the widgets' settings. Shows the current value of each
+-- Loopscape settings panel: eight tabs down a sidebar (Wallpaper, Colors, Rotation, Widgets, Config, Look, Profiles,
+-- Credits). Widgets shows a card per widget to switch it on or off; Config holds the widgets' settings; Credits says
+-- what Loopscape is built on and who took the photos that styles were made from. Shows the current value of each
 -- preference and changes it on click. Preferences live in @Resources\Settings.inc (included by both widgets); changing one
 -- rewrites that file and applies it to the running widgets.
 
@@ -130,7 +131,7 @@ local NAMES = { rotate = 'Rotate day/night',
   nightclouds = 'Night clouds', aurora = 'Aurora', nebula = 'Nebula', moon = 'Halftone moon', embers = 'Embers',
   deepsea = 'Deep sea', rain = 'Rainy window', bounce = 'Bouncing logo', loop = 'Gradient' }
 
-local TABS = { 'Wallpaper', 'Colors', 'Rotation', 'Widgets', 'Config', 'Look', 'Profiles' }
+local TABS = { 'Wallpaper', 'Colors', 'Rotation', 'Widgets', 'Config', 'Look', 'Profiles', 'Credits' }
 local STYLES_DIR = (os.getenv('USERPROFILE') or '') .. '\\Loopscape\\styles\\'
 
 local function excluded()
@@ -495,6 +496,64 @@ function ShowTab(name)
   SKIN:Bang('!Redraw')
   ResetScroll()   -- a new tab starts at its top
   if name == 'Colors' then showColors() end   -- after the group is shown: it hides the unused colour tiles again
+  if name == 'Credits' then showCredits() end
+end
+
+-- ---------- Credits tab ----------
+-- styles\credits.txt has a "name<TAB>credit" line per style made from someone's photo (make_style.py --credit). Only
+-- styles still in the folder are listed: "postcard-fog" shows as "Postcard fog", its credit indented under it (the
+-- meter's InlinePattern greys the indented lines).
+local function exists(p) local f = io.open(p, 'rb'); if f then f:close(); return true end; return false end
+
+-- credits.txt is UTF-8 but Rainmeter hands Lua's text to meters as ANSI, so letters outside ASCII (an accented
+-- name) go over as Rainmeter character references, [\xHHHH]
+local function rmText(s)
+  return (s:gsub('[\192-\247][\128-\191]*', function(c)
+    local b, n = c:byte(1), #c
+    local cp, want
+    if b >= 240 then cp, want = b - 240, 4 elseif b >= 224 then cp, want = b - 224, 3 else cp, want = b - 192, 2 end
+    if n ~= want then return '?' end
+    for k = 2, n do cp = cp * 64 + (c:byte(k) - 128) end
+    if cp > 0xFFFF then return '?' end    -- outside what [\xHHHH] can say
+    return string.format('[\\x%04X]', cp)
+  end):gsub('[\128-\255]', '?'))
+end
+
+function creditsText()
+  local list = {}
+  local f = io.open(STYLES_DIR .. 'credits.txt', 'r')
+  if f then
+    for line in f:lines() do
+      local name, credit = line:gsub('^\239\187\191', ''):match('^([^\t]+)\t(.-)%s*$')
+      if name and credit ~= '' and exists(STYLES_DIR .. name .. '.mp4') then
+        local shown = name:gsub('[-_]+', ' '):gsub('^%l', string.upper)
+        -- one line: the name, then (three spaces, which the skin shows smaller and grey) who took the photo; the
+        -- heading already says these are photos, so a leading "Photo:" is dropped
+        credit = credit:gsub('^[Pp]hoto%s*:%s*', '')
+        list[#list + 1] = shown .. '   ' .. rmText(credit)
+      end
+    end
+    f:close()
+  end
+  if #list == 0 then return 'None yet. A style you make from a photo lists its photographer here.' end
+  return table.concat(list, '#CRLF#')
+end
+
+function showCredits()
+  SKIN:Bang('!SetOption', 'MeterCreditsPhotos', 'Text', creditsText())
+  SKIN:Bang('!UpdateMeter', 'MeterCreditsPhotos'); SKIN:Bang('!UpdateMeter', 'MeterCreditsOwn')
+  SKIN:Bang('!Redraw')
+  ResetScroll()   -- the list may be taller than the panel
+end
+
+-- Third-party notices: the copy installed beside Loopscape.exe, or the one on GitHub
+function OpenNotices()
+  local la = os.getenv('LOCALAPPDATA') or ''
+  for _, p in ipairs({ la .. '\\Programs\\Loopscape\\THIRD-PARTY-NOTICES.txt',
+                       (os.getenv('ProgramFiles') or '') .. '\\Loopscape\\THIRD-PARTY-NOTICES.txt' }) do
+    if exists(p) then SKIN:Bang('["' .. p .. '"]'); return end
+  end
+  SKIN:Bang('["https://github.com/choco-mazapan/loopscape/blob/main/THIRD-PARTY-NOTICES.txt"]')
 end
 
 -- ---------- Update Loopscape row (Look tab): what the last check found, from %LOCALAPPDATA%\Loopscape\updatestatus.txt ----------
@@ -1809,6 +1868,7 @@ local function contentBottom(tab)
   for n = 1, 40 do take('MeterHint' .. n) end
   for i = 1, #WIDGET_TILES do take('MeterWTile' .. i) end
   take('MeterProfilesNote')
+  take('MeterCreditsOwn')
   return bottom
 end
 

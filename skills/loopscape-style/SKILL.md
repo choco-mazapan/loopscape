@@ -29,13 +29,14 @@ The user is usually not technical: explain in plain words, run the commands your
    `python scripts/make_style.py INPUT --name NAME --preset led --preview led.png` (then `dither`, `pixel`, `soft-led`, …).
    A preview takes a few seconds. Look at each before showing it; if one is washed out or too dark, try `--bright 0.9`
    or `--bright 1.2`.
-5. **Make it:** `python scripts/make_style.py INPUT --name NAME --preset PRESET [same tweaks as the preview]`.
+5. **Make it:** `python scripts/make_style.py INPUT --name NAME --preset PRESET [same tweaks as the preview]`, plus
+   `--credit` when the photo is someone else's.
    On a laptop a 40-second photo loop takes about 3 minutes; a 60-second video about 4. With a 1440p monitor it takes
    about twice as long (the frames are made at 1440p); with 4K about four times. Say so before you start.
 6. **Tell them how to use it:** right-click the Loopscape tray icon > *Change wallpaper* > the new name. Also say:
    - It isn't part of *Rotate day/night*, which only cycles Loopscape's own styles. They pick it from the tray menu.
    - To remove it, delete `NAME.mp4` and `NAME.png` from the styles folder, and `NAME.mp4` from its `1440p` or
-     `2160p` subfolder if there is one.
+     `2160p` subfolder if there is one, and its line from `credits.txt`.
    - Remaking a style that is on screen right now (`--force`) fails on Windows, which won't replace a video that's
      playing. Ask them to pick another wallpaper first; the script leaves the new video as `NAME.mp4.new`.
    - Its size (the script prints it). If it's large (over about 60 MB), offer `--format hevc` (about half the size;
@@ -52,6 +53,9 @@ The user is usually not technical: explain in plain words, run the commands your
 | `duotone` | Two colours only (blue and white unless `--duo`), print-like |
 | `pixel` | Square pixels with lit gaps instead of black |
 | `screenprint` | Screen-print halftone: the photo at half strength with round dots on top that grow and merge in bright areas, all recoloured through a gradient (dark brown, orange, cream unless `--grad`). Keeps fine detail (fur, leaves, ripples) that the other presets average away; smooth skies become pure halftone. Best for photos with one detailed subject against a large smooth area |
+| `ascii-terminal` | ASCII art in real characters: pale green letters on near-black, denser letters where the picture is brighter |
+| `ascii-paper` | ASCII art as dark ink on cream paper: bright areas (sky) go blank, dark areas fill with dense letters |
+| `ascii-print` | ASCII art in the screenprint colours (or your `--grad`), with a quarter of the photo showing through behind the letters |
 
 ## Options
 
@@ -73,6 +77,21 @@ The user is usually not technical: explain in plain words, run the commands your
   is farther), so it suits a misty forest or valley with dark trees in front and pale fog behind. `--fog-strength`
   (0–3, default 1) sets how much the fog changes and `--fog-scale` (0.1–10) above 1 makes the banks smaller and
   slower. Seamless like the clouds, with finer wisps drifting the other way so the fog changes shape as it moves.
+- `--motion sunbeams --shaft X0 Y0 X1 Y1` (one `--shaft` per shaft): the camera stays still; shafts of sunlight
+  from a window brighten and dim as if thin cloud passed the sun, with specks of dust turning slowly in them. Each
+  shaft runs from the window (X0, Y0) to where the light lands (X1, Y1), as screen fractions; only the lit parts of
+  it change, so things standing in the shaft stay put. Suits a dim interior with clear shafts already in the photo.
+  `--shaft-width` (0.01–0.4 of the screen width, default 0.08), `--shaft-strength` (0–2, default 1), `--dust` (0–40
+  specks, default 16).
+- `--motion sway`: the camera stays still; tall grass or wheat bends in slow waves of wind, its tips moving most.
+  Above `--horizon` (screen fraction, default 0.6) the stems are dark against a lighter sky and move over it; below
+  it everything sways. Suits grass or wheat against a sunset sky. `--sway-root` (default 1, the bottom) is where the
+  stems grow from, `--sway-px` (0–12, default 7) how far the tips move, `--sway-wavelength` (320–900, default 520)
+  how big the gusts are.
+- `--motion ripple`: the camera stays still; slow rings spread across a pond from `--ripple-center X Y` (default
+  `0.55 0.55`) and bend the view of what's under the water, so fish wobble but stay where they are. Suits fish or
+  stones seen from above. `--ripple-radius` (0.12–0.4 of the screen width, default 0.24), `--ripple-px` (0–8, default
+  4.5, how much the view bends), `--ripple-wavelength` (80–220, default 125, ring spacing).
 - `--preview-at 0–0.99` (photos): which moment of the loop `--preview` shows, e.g. `0.1` to see a beam mid-sweep.
 - Videos: the first 60 seconds are used (`--seconds` to change). The last second crossfades into the first, so the
   loop has no jump (`--fade`, 0.1 to 5 seconds); the loop is that much shorter than the clip. Clips need to be longer
@@ -84,9 +103,21 @@ The user is usually not technical: explain in plain words, run the commands your
 - `screenprint` only: `--grad HEX HEX [HEX …]` (two or more colours, darkest first, e.g.
   `--grad "#0B0B2A" "#3B2FA0" "#F2E9FF"` for purple) and `--mix 0–1` (how strong the dots are; 0.5 default, lower
   keeps more of the photo). It ignores `--shape`, `--dot`, `--bg`, `--levels`, `--glow` and `--duo`. Giving `--grad`
-  with another preset switches it to this look.
+  with another preset switches it to this look (except the ASCII ones, where it recolours the letters).
+- ASCII (`--shape ascii`, or an `ascii-*` preset): each cell shows a real character from a bundled font, picked by
+  how much ink it puts down, so the picture reads as ASCII art. Cells are `--cell` wide (14 default, 10–24 sensible)
+  and taller than wide (`--glyph-aspect`, width / height, 0.55–1, default 0.64). `--font grotesk` (Space Grotesk,
+  default), `pixel` (Geist Pixel) or a .ttf/.otf path; `--ramp calm` (about 10 characters, default) or `detailed`
+  (about 16); `--ink light` (letters lighter than the ground, default) or `dark` (ink on paper);
+  `--glyph-scale 0.7–1` (how much of the cell's height letters fill, default 0.85). Colours come from `--duo DARK
+  LIGHT`, `--grad … --mix`, or otherwise each letter takes its cell's colour on `--bg`. Letters follow a slightly
+  smoothed brightness so slow motion doesn't make them flick back and forth; no slanted characters are used, since
+  they flash as edges move.
 - `--sizes`: which sizes to make. `auto` (default) makes 1080p plus one for each larger monitor on this PC; or list
   them, e.g. `--sizes 1080,1440` (1080 is always included; 1440 and 2160 are the others). Dots and blur are sized for
   1080p and grow with the size, so every copy looks the same. `--cell` etc. are in 1080p pixels.
+- `--credit "Photo: NAME, LICENCE (SOURCE)"`: who took the photo, shown on the Settings panel's *Credits* tab
+  (kept in `styles\credits.txt`; remaking the style without `--credit` keeps it, `--credit ""` removes it). Always
+  give it for a photo someone else took, e.g. a Wikimedia Commons photo under CC BY or CC BY-SA, which require it.
 - `--format h264` (default, plays everywhere) or `hevc` (smaller). `--force` replaces an existing style with the same
   name. Everything is 16:9 at 24 fps, like Loopscape's own styles.

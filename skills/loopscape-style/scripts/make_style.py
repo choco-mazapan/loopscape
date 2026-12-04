@@ -12,10 +12,11 @@ size (styles/1440p/NAME.mp4 or styles/2160p/NAME.mp4), which Loopscape plays on 
 A photo gets slow motion so the wallpaper isn't a still: --motion drift (a slow circle, default), breathe (slow zoom
 in and out), beam (a still camera with a lighthouse beam sweeping round, --beam X Y), clouds (a still camera with cloud
 shadows crossing the land and the sun breaking through), fog (a still camera with fog banks drifting through the
-trees) or none. A video is cut to --seconds and its end is crossfaded into its start (--fade).
+trees), sunbeams (shafts of sunlight pulsing, with dust, --shaft X0 Y0 X1 Y1), sway (grass bending in the wind),
+ripple (rings on a pond bending the view) or none. A video is cut to --seconds and its end is crossfaded into its start (--fade).
 Needs Python 3, Pillow, NumPy and ffmpeg.
 """
-import argparse, json, math, os, re, shutil, subprocess, sys, tempfile
+import argparse, json, math, os, re, shutil, subprocess, sys, tempfile, time
 from multiprocessing import Pool
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -157,10 +158,11 @@ def check_name(name, styles_dir, force):
 G = {}
 
 
-def _init(cfg, pad, src, beam=None, clouds=None, fog=None, size=(1920, 1080)):
+def _init(cfg, pad, src, beam=None, clouds=None, fog=None, size=(1920, 1080), extra=None):
     global W, H
     W, H = size     # workers start from a fresh import (Windows), so they get the size here
     G["cfg"], G["pad"], G["beam"], G["clouds"], G["fog"] = cfg, pad, beam, clouds, fog
+    G["extra"] = extra          # (motion, options) for sunbeams, sway and ripple
     G["src"] = Image.open(src).convert("RGB") if src else None
     if G["src"] is not None:
         G["src"].load()
@@ -168,6 +170,8 @@ def _init(cfg, pad, src, beam=None, clouds=None, fog=None, size=(1920, 1080)):
             G["cloud_prep"] = clouds_prepare(G["src"], pad, clouds)
         if fog is not None:
             G["fog_prep"] = fog_prepare(G["src"], pad, fog)
+        if extra is not None:
+            G["extra_prep"] = PREPARE[extra[0]](G["src"], pad, extra[1])
 
 
 # ---------- cloud shadows and sun breaking through (--motion clouds) ----------
@@ -371,6 +375,216 @@ def fog_frame(phase):
     return styled(Image.fromarray((np.clip(img, 0, 1) * 255 + 0.5).astype(np.uint8)))
 
 
+# ---------- shared by sunbeams, sway and ripple (designed with ChatGPT gpt-6.2-astra) ----------
+# Each frame is worked out from the photo alone (never from the frame before), and everything that changes goes round
+# a whole number of times per loop (theta = 2 pi i / n), so the last frame leads into the first like any other.
+def _screen_xy(fx, fy):
+    """a point given as fractions of the visible screen, in padded-frame pixels (the same offset as styled()'s crop)"""
+    pw, ph = G["pad"]
+    return (pw - W) // 2 + fx * W, (ph - H) // 2 + fy * H
+
+
+def _mesh_step():
+    return max(6, int(round(10 * _k())))
+
+
+def _warp(img, gx, gy, sx, sy, box=None):
+    """Bends a Pillow image: the output pixel at grid point (gx[i], gy[j]) shows the photo at (sx[j, i], sy[j, i]),
+    and the pixels between grid points follow bilinearly (Pillow's MESH transform, in C). gx and gy are the grid's
+    columns and rows in output pixels; box = (x0, y0) of the grid's output region if it's a part of the image."""
+    x0, y0 = box or (0, 0)
+    sx = np.clip(sx, 0, img.size[0])       # never fetch from outside the photo (that would be black); these are
+    sy = np.clip(sy, 0, img.size[1])       # pixel-edge coordinates, so the photo spans 0..width and 0..height
+    bx0, bx1 = (gx[:-1] - x0).astype(int), (gx[1:] - x0).astype(int)
+    by0, by1 = (gy[:-1] - y0).astype(int), (gy[1:] - y0).astype(int)
+    boxes = np.stack(np.broadcast_arrays(bx0[None, :], by0[:, None], bx1[None, :], by1[:, None]), -1)
+    quads = np.stack([sx[:-1, :-1], sy[:-1, :-1], sx[1:, :-1], sy[1:, :-1],
+                      sx[1:, 1:], sy[1:, 1:], sx[:-1, 1:], sy[:-1, 1:]], -1)
+    data = list(zip(map(tuple, boxes.reshape(-1, 4).tolist()), map(tuple, quads.reshape(-1, 8).tolist())))
+    return img.transform((int(gx[-1] - x0), int(gy[-1] - y0)), Image.Transform.MESH, data, Image.Resampling.BILINEAR)
+
+
+def _grid(x0, y0, x1, y1):
+    """grid points every _mesh_step() pixels from (x0, y0), ending exactly at (x1, y1)"""
+    s = _mesh_step()
+    gx = np.append(np.arange(x0, x1 - s / 2, s), x1).astype(np.float64)
+    gy = np.append(np.arange(y0, y1 - s / 2, s), y1).astype(np.float64)
+    return gx, gy
+
+
+def _to_u8(img):
+    return Image.fromarray((np.clip(img, 0, 1) * 255 + 0.5).astype(np.uint8))
+
+
+# ---------- sunlight shafts through a window, with dust (--motion sunbeams) ----------
+def sunbeams_prepare(src, pad, opt):
+    """once per worker: where each shaft of light is (a soft band from the window to where it lands, widening as it
+    goes), how much of it is lit (the bright pixels in it: dark things standing in the shaft don't pulse), and the
+    dust motes' paths"""
+    pw, ph = pad
+    img = np.asarray(src.resize((pw, ph), Image.BICUBIC), np.float32) / 255
+    q = 4
+    sw, sh = pw // q + 1, ph // q + 1
+    yy, xx = np.mgrid[0:sh, 0:sw].astype(np.float32) * q
+    band = np.zeros((sh, sw), np.float32)
+    shafts = []
+    for x0, y0, x1, y1 in opt["shafts"]:
+        ax, ay = _screen_xy(x0, y0)
+        bx, by = _screen_xy(x1, y1)
+        length = math.hypot(bx - ax, by - ay)
+        ux, uy = (bx - ax) / length, (by - ay) / length
+        s = ((xx - ax) * ux + (yy - ay) * uy) / length               # 0 at the window, 1 where it lands
+        t = (xx - ax) * -uy + (yy - ay) * ux                         # across the shaft, in pixels
+        half = opt["width"] * W / 2 * (0.6 + 0.4 * np.clip(s, 0, 1))  # wider as it goes
+        across = 1 - _smooth(0.55, 1.0, np.abs(t) / half)
+        along = _smooth(-0.02, 0.06, s) * (1 - _smooth(1.0, 1.12, s))   # past the end: the patch on the floor
+        band = np.maximum(band, across * along)
+        shafts.append((ax, ay, ux, uy, length))
+    band = np.asarray(Image.fromarray(band, "F").resize((sw * q, sh * q), Image.BICUBIC), np.float32)[:ph, :pw]
+    lum = _blur(img @ np.array([0.299, 0.587, 0.114], np.float32), 4 * _k())
+    lo, hi = np.percentile(lum[band > 0.5], (20, 90)) if (band > 0.5).sum() > 100 else (0.3, 0.8)
+    lit = band * _smooth(lo, max(hi, lo + 0.05), lum)
+    ys, xs = np.nonzero(lit > 0.25)             # where dust starts: well inside the light
+    ya, xa = np.nonzero(lit > 0.002)            # all of the light, so it never stops at a straight edge
+    m = int(30 * _k())                          # room for the dust's loops and glow
+    box = ((max(0, xa.min() - m), max(0, ya.min() - m), min(pw, xa.max() + 1 + m), min(ph, ya.max() + 1 + m))
+           if len(xa) else (0, 0, 1, 1))
+    # dust: motes scattered in the lit shafts, each turning slowly round its own small loop
+    rng = np.random.default_rng(3)
+    motes = []
+    if len(xs):
+        for j in rng.choice(len(xs), size=min(opt["dust"], len(xs)), replace=False):
+            motes.append((float(xs[j]), float(ys[j]), float(rng.uniform(0, 2 * math.pi)),
+                          int(rng.integers(1, 3)), float(rng.uniform(0.6, 1.0))))
+    return dict(img=img, lit=lit.astype(np.float32), box=box, motes=motes)
+
+
+def sunbeams_frame(i, n):
+    p, o = G["extra_prep"], G["extra"][1]
+    th = 2 * math.pi * i / n
+    # thin cloud passing the sun: the shafts fade a little and come back, never quite gone
+    pulse = 0.62 * math.cos(th) + 0.38 * math.cos(2 * th + 0.8)                # about -1..1
+    x0, y0, x1, y1 = p["box"]
+    img = p["img"].copy()
+    part = img[y0:y1, x0:x1]
+    g = p["lit"][y0:y1, x0:x1] * (0.38 * o["strength"] * pulse)
+    tint = np.array([1.0, 0.95, 0.84], np.float32)
+    part = part + (1 - part) * np.clip(g, 0, None)[..., None] * tint           # brighter: screened, so no clipping
+    part = part * (1 + np.clip(g, None, 0))[..., None]                         # dimmer
+    # dust: soft specks drifting round small loops, glinting as they turn, brighter while the sun is stronger
+    k = _k()
+    sig = 3.2 * k
+    r = int(3 * sig) + 1
+    light = np.zeros(part.shape[:2], np.float32)
+    for mx, my, ph, m, b in p["motes"]:
+        cx = mx + k * (16 * math.sin(th + ph) + 4 * math.sin(2 * th - ph)) - x0
+        cy = my + k * (9 * math.cos(th + ph)) - y0
+        ix, iy = int(cx), int(cy)
+        ya, yb, xa, xb = max(iy - r, 0), min(iy + r + 1, light.shape[0]), max(ix - r, 0), min(ix + r + 1, light.shape[1])
+        if ya >= yb or xa >= xb:
+            continue
+        yv = np.arange(ya, yb, dtype=np.float32)[:, None] - cy
+        xv = np.arange(xa, xb, dtype=np.float32)[None, :] - cx
+        glint = b * (0.55 + 0.45 * math.cos(m * th + 2 * ph))
+        light[ya:yb, xa:xb] += glint * np.exp(-(xv * xv + yv * yv) / (2 * sig * sig))
+    light *= 0.24 * o["strength"] * (0.7 + 0.3 * pulse) * np.clip(p["lit"][y0:y1, x0:x1] * 1.5, 0, 1)
+    part = 1 - (1 - part) * (1 - np.clip(light, 0, 1)[..., None] * tint)
+    img[y0:y1, x0:x1] = part
+    return styled(_to_u8(img))
+
+
+# ---------- tall grass swaying in the wind (--motion sway) ----------
+def sway_prepare(src, pad, opt):
+    """once per worker: the photo, how far up each row is (stems are rooted at --sway-root and bend more towards
+    their tips), and, above the horizon, the sky without the stalks (so a stalk can move off the sky behind it)"""
+    pw, ph = pad
+    img = np.asarray(src.resize((pw, ph), Image.BICUBIC), np.float32) / 255
+    lum = img @ np.array([0.299, 0.587, 0.114], np.float32)
+    k = _k()
+    # the sky behind the stalks: they're darker than it, so the brightest nearby pixel is sky; then smoothed
+    q = 4
+    small = src.resize((pw, ph), Image.BICUBIC).resize((pw // q, ph // q), Image.BOX)
+    size = 2 * int(round(9 * k)) + 1
+    sky = small.filter(ImageFilter.MaxFilter(size)).filter(ImageFilter.GaussianBlur(5 * k))
+    sky = np.asarray(sky.resize((pw, ph), Image.BICUBIC), np.float32) / 255
+    sky_l = sky @ np.array([0.299, 0.587, 0.114], np.float32)
+    stalk = _smooth(0.06, 0.28, (sky_l - lum) / np.maximum(sky_l, 0.05)).astype(np.float32)
+    _, hy = _screen_xy(0, opt["horizon"])
+    _, ry = _screen_xy(0, opt["root"])
+    rows = np.arange(ph, dtype=np.float32)[:, None]
+    above = (1 - _smooth(hy - 0.02 * H, hy + 0.01 * H, rows)).astype(np.float32)   # 1 in the sky
+    gx, gy = _grid(0, 0, pw, ph)
+    height = np.clip((ry - gy) / max(ry, 1), 0, 1)[:, None] ** 1.3                 # 0 at the roots, 1 at the top
+    X, Y = gx[None, :] / k, gy[:, None] / k                                       # 1080p-sized coordinates
+    lam = opt["wavelength"]
+    a0 = 2 * math.pi * (X + 0.32 * Y) / lam
+    b0 = 2 * math.pi * (X - 0.18 * Y) / (0.62 * lam) + 1.1
+    wide = Image.fromarray((stalk * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(2 * int(round(2 * k)) + 1))
+    wide = np.asarray(wide.filter(ImageFilter.GaussianBlur(1.5 * k)), np.float32)[..., None] / 255
+    wide = np.maximum(wide, stalk[..., None])
+    back = img * (1 - wide) + sky * wide        # the photo with the stalks taken out (a little wider than they are)
+    return dict(src=_to_u8(img), stalk=Image.fromarray(stalk, "F"), back=back, above=above[..., None],
+                gx=gx, gy=gy, amp=k * opt["px"] * height, a0=a0, b0=b0)
+
+
+def sway_frame(i, n):
+    p = G["extra_prep"]
+    th = 2 * math.pi * i / n
+    # two broad gusts travelling with the wind; a stem's lean grows towards its tip
+    dx = p["amp"] * (0.78 * np.sin(p["a0"] - th) + 0.22 * np.sin(p["b0"] - 2 * th))
+    sx = p["gx"][None, :] - dx                      # each pixel shows the photo from upwind of it
+    sy = np.broadcast_to(p["gy"][:, None], sx.shape)
+    moved = np.asarray(_warp(p["src"], p["gx"], p["gy"], sx, sy), np.float32)[:G["pad"][1], :G["pad"][0]] / 255
+    a = np.asarray(_warp(p["stalk"], p["gx"], p["gy"], sx, sy), np.float32)[:G["pad"][1], :G["pad"][0], None]
+    # in the sky, the moved stalks go over the sky behind where they were; below the horizon everything sways
+    sky = p["back"] * (1 - a) + moved * a
+    img = sky * p["above"] + moved * (1 - p["above"])
+    return styled(_to_u8(img))
+
+
+# ---------- ripples bending the view into a pond (--motion ripple) ----------
+def ripple_prepare(src, pad, opt):
+    """once per worker: the photo, and where the rings spread (a soft ellipse, faded at its middle and its edge, so
+    neither shows)"""
+    pw, ph = pad
+    k = _k()
+    cx, cy = _screen_xy(*opt["center"])
+    R = opt["radius"] * W
+    q = 0.72                                        # seen at a slant: rings are wider than they are tall
+    x0, y0 = max(0, int(cx - R) - 2), max(0, int(cy - q * R) - 2)
+    x1, y1 = min(pw, int(cx + R) + 3), min(ph, int(cy + q * R) + 3)
+    gx, gy = _grid(x0, y0, x1, y1)
+    u = gx[None, :] - cx
+    v = (gy[:, None] - cy) / q
+    rho = np.hypot(u, v)
+    e = rho / R
+    env = _smooth(0, 0.14, e) * (1 - _smooth(0.55, 1, e))
+    # fade to nothing towards the edges of the picture, so no pixel is fetched from outside it
+    edge = max(4 * opt["px"], 2) * k
+    env *= _smooth(0, edge, np.minimum(gx[None, :], pw - gx[None, :])) * _smooth(0, edge, np.minimum(gy[:, None], ph - gy[:, None]))
+    lam = opt["wavelength"] * k
+    rr = np.maximum(rho, 1)
+    return dict(img=src.resize((pw, ph), Image.BICUBIC), gx=gx, gy=gy, box=(x0, y0),
+                ux=u / rr, uy=q * v / rr, amp=k * opt["px"] * env, r1=2 * math.pi * rho / lam,
+                r2=2 * math.pi * rho / (1.6 * lam))
+
+
+def ripple_frame(i, n):
+    p = G["extra_prep"]
+    th = 2 * math.pi * i / n
+    wave = 0.80 * np.sin(p["r1"] - 2 * th) + 0.20 * np.sin(p["r2"] - th + 0.9)    # rings spreading outwards
+    d = p["amp"] * wave
+    sx = p["gx"][None, :] + d * p["ux"]
+    sy = p["gy"][:, None] + d * p["uy"]
+    img = p["img"].copy()
+    img.paste(_warp(p["img"], p["gx"], p["gy"], sx, sy, box=p["box"]), p["box"])
+    return styled(img)
+
+
+PREPARE = {"sunbeams": sunbeams_prepare, "sway": sway_prepare, "ripple": ripple_prepare}
+FRAME = {"sunbeams": sunbeams_frame, "sway": sway_frame, "ripple": ripple_frame}
+
+
 def styled(frame):
     """dotfx on a padded frame (a whole number of dot cells), cropped to the screen"""
     pw, ph = G["pad"]
@@ -411,6 +625,8 @@ def photo_frame(job):
     i, n, motion = job
     src, (pw, ph) = G["src"], G["pad"]
     a = 2 * math.pi * i / n
+    if motion in FRAME:         # the camera stays still: sunbeams pulse, grass sways, or ripples bend a pond
+        return FRAME[motion](i, n)
     if motion == "fog":          # the camera stays still; fog banks drift and thin out through the trees
         return fog_frame(i / n)
     if motion == "clouds":       # the camera stays still; cloud shadows cross the land, the sun breaks through
@@ -497,13 +713,64 @@ def batched(it, n):
         yield batch
 
 
+def save_credit(styles_dir, name, text):
+    """Keeps styles/credits.txt, one "name<TAB>credit" line per style, which the Settings panel's Credits tab lists.
+    An empty text removes the style's line."""
+    path = os.path.join(styles_dir, "credits.txt")
+    lines = []
+    if os.path.exists(path):
+        with open(path, encoding="utf-8-sig") as f:
+            lines = [ln.rstrip("\r\n") for ln in f if ln.strip() and ln.split("\t", 1)[0] != name]
+    text = " ".join(text.split())       # one line, no tabs
+    if text:
+        lines.append(f"{name}\t{text}")
+    # a temporary file of its own (two makes finishing together don't share one), swapped in whole; the Settings panel
+    # may be reading the old file just then, so try again for a moment
+    fd, tmp = tempfile.mkstemp(prefix="credits-", suffix=".tmp", dir=styles_dir)
+    with open(fd, "w", encoding="utf-8", newline="\r\n") as f:
+        f.write("".join(ln + "\n" for ln in sorted(lines)))
+    for _ in range(20):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            time.sleep(0.1)
+    os.remove(tmp)
+    print(f"couldn't save the credit in {path}: it's in use", file=sys.stderr)
+
+
 def main():
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument("input", help="a photo (jpg, png, ...) or a video (mp4, mov, webm, gif, ...)")
     a.add_argument("--name", required=True, help="style name shown in Loopscape, e.g. harbour (lowercase, dashes)")
     a.add_argument("--preset", default="led", choices=list(dotfx.PRESETS), help="dotfx look (default led)")
-    a.add_argument("--motion", default="drift", choices=["drift", "breathe", "beam", "clouds", "fog", "none"],
+    a.add_argument("--motion", default="drift",
+                   choices=["drift", "breathe", "beam", "clouds", "fog", "sunbeams", "sway", "ripple", "none"],
                    help="photos only")
+    a.add_argument("--shaft", nargs=4, type=float, action="append", metavar=("X0", "Y0", "X1", "Y1"),
+                   help="--motion sunbeams: a shaft of light from the window (X0 Y0) to where it lands (X1 Y1), as "
+                        "fractions of the screen; give one --shaft for each shaft")
+    a.add_argument("--shaft-width", type=float, default=0.08, help="--motion sunbeams: shaft width, a fraction of the "
+                                                                    "screen width, 0.01-0.4 (default 0.08)")
+    a.add_argument("--shaft-strength", type=float, default=1.0, help="--motion sunbeams: how much the light changes, "
+                                                                      "0-2 (default 1)")
+    a.add_argument("--dust", type=int, default=16, help="--motion sunbeams: dust specks in the light, 0-40 (default 16)")
+    a.add_argument("--horizon", type=float, default=0.6, help="--motion sway: where the sky ends, a fraction of the "
+                                                               "screen height (default 0.6)")
+    a.add_argument("--sway-root", type=float, default=1.0, help="--motion sway: where the stems are rooted, a fraction "
+                                                                 "of the screen height (default 1, the bottom)")
+    a.add_argument("--sway-px", type=float, default=7.0, help="--motion sway: how far the tips sway, in 1080p pixels, "
+                                                               "0-12 (default 7)")
+    a.add_argument("--sway-wavelength", type=float, default=520, help="--motion sway: gust size in 1080p pixels, "
+                                                                       "320-900 (default 520)")
+    a.add_argument("--ripple-center", nargs=2, type=float, default=(0.55, 0.55), metavar=("X", "Y"),
+                   help="--motion ripple: where the rings start, as fractions of the screen (default 0.55 0.55)")
+    a.add_argument("--ripple-radius", type=float, default=0.24, help="--motion ripple: how far the rings spread, a "
+                                                                      "fraction of the screen width, 0.12-0.4 (default 0.24)")
+    a.add_argument("--ripple-px", type=float, default=4.5, help="--motion ripple: how much they bend the view, in 1080p "
+                                                                 "pixels, 0-8 (default 4.5)")
+    a.add_argument("--ripple-wavelength", type=float, default=125, help="--motion ripple: ring spacing in 1080p "
+                                                                         "pixels, 80-220 (default 125)")
     a.add_argument("--sun", nargs=2, type=float, default=(0.7, 0.25), metavar=("X", "Y"),
                    help="--motion clouds: where the sun glow is, as fractions of the screen (default 0.7 0.25)")
     a.add_argument("--shadows", type=float, default=1.0, help="--motion clouds: cloud shadow strength (0 = none)")
@@ -524,6 +791,8 @@ def main():
                    help="1080 plus larger copies, e.g. 1080,1440 (default auto: one for each larger monitor here)")
     a.add_argument("--preview", metavar="PNG", help="only render the first frame to this file, to check the look")
     a.add_argument("--force", action="store_true", help="replace an existing style with the same name")
+    a.add_argument("--credit", help='who took the photo and its licence, e.g. "Photo: Jo Bloggs, CC BY-SA 4.0 '
+                                    '(Wikimedia Commons)"; shown on the Settings panel\'s Credits tab ("" removes it)')
     a.add_argument("--styles-dir", default=os.path.join(loopscape_dir(), "styles"))
     a.add_argument("--ffmpeg")
     a.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 1))
@@ -532,7 +801,12 @@ def main():
         a.add_argument("--" + k, type=int)
     for k in ("dot", "blur", "sat", "bright", "contrast", "glow", "mix"):
         a.add_argument("--" + k, type=float)
-    a.add_argument("--shape", choices=["circle", "square", "line"])
+    a.add_argument("--shape", choices=["circle", "square", "line", "ascii"])
+    a.add_argument("--font", help="ascii: grotesk (default), pixel, or a .ttf/.otf file")
+    a.add_argument("--ramp", choices=list(dotfx.RAMPS), help="ascii: calm (10 characters, default) or detailed (16)")
+    a.add_argument("--ink", choices=["light", "dark"], help="ascii: light (on dark, default) or dark (on paper)")
+    a.add_argument("--glyph-aspect", type=float, help="ascii: character width / height, 0.55-1 (default 0.64)")
+    a.add_argument("--glyph-scale", type=float, help="ascii: how much of the height a character fills, 0.7-1 (default 0.85)")
     a.add_argument("--bg", help="black, white, soft or #hex")
     a.add_argument("--duo", nargs=2, metavar=("DARK", "LIGHT"))
     a.add_argument("--grad", nargs="+", metavar="HEX", help="screenprint: gradient map colours, dark to light")
@@ -544,7 +818,9 @@ def main():
         fail(f"can't find {o.input}")
     if not 0.1 <= o.fade <= 5:      # each second of fade keeps 48 full frames in memory
         fail("--fade must be between 0.1 and 5 seconds")
-    if o.seconds is not None and o.seconds <= 0:
+    if o.workers < 1:
+        fail("--workers must be 1 or more")
+    if o.seconds is not None and not (math.isfinite(o.seconds) and o.seconds > 0):
         fail("--seconds must be more than 0")
     is_video = o.input.lower().endswith(VIDEO_EXT)
     beam = None
@@ -573,6 +849,33 @@ def main():
         if not 0.1 <= o.fog_scale <= 10 or not 0 <= o.fog_strength <= 3:   # also rejects nan
             fail("--fog-scale must be from 0.1 to 10 and --fog-strength from 0 to 3")
         fog = dict(strength=o.fog_strength, scale=o.fog_scale)
+    extra = None
+    if o.motion in ("sunbeams", "sway", "ripple"):
+        if is_video:
+            fail(f"--motion {o.motion} is for photos")
+        inside = lambda v, lo, hi: lo <= v <= hi        # also rejects nan
+        if o.motion == "sunbeams":
+            if not o.shaft or not all(inside(v, -0.5, 1.5) for s in o.shaft for v in s):
+                fail("--motion sunbeams needs --shaft X0 Y0 X1 Y1 for each shaft: from the window to where the light "
+                     "lands, as fractions of the screen (e.g. --shaft 0.62 0.1 0.3 0.85)")
+            if any(math.hypot(s[2] - s[0], s[3] - s[1]) < 0.02 for s in o.shaft):
+                fail("each --shaft must go somewhere: its two ends are too close together")
+            if not (inside(o.shaft_width, 0.01, 0.4) and inside(o.shaft_strength, 0, 2) and inside(o.dust, 0, 40)):
+                fail("--shaft-width must be 0.01-0.4, --shaft-strength 0-2 and --dust 0-40")
+            extra = ("sunbeams", dict(shafts=[tuple(s) for s in o.shaft], width=o.shaft_width,
+                                      strength=o.shaft_strength, dust=o.dust))
+        elif o.motion == "sway":
+            if not (inside(o.horizon, 0, 1) and inside(o.sway_root, 0.05, 1.5) and inside(o.sway_px, 0, 12)
+                    and inside(o.sway_wavelength, 320, 900)):
+                fail("--horizon must be 0-1, --sway-root 0.05-1.5, --sway-px 0-12 and --sway-wavelength 320-900")
+            extra = ("sway", dict(horizon=o.horizon, root=o.sway_root, px=o.sway_px, wavelength=o.sway_wavelength))
+        else:
+            if not (all(inside(v, 0, 1) for v in o.ripple_center) and inside(o.ripple_radius, 0.12, 0.4)
+                    and inside(o.ripple_px, 0, 8) and inside(o.ripple_wavelength, 80, 220)):
+                fail("--ripple-center must be 0-1, --ripple-radius 0.12-0.4, --ripple-px 0-8 and "
+                     "--ripple-wavelength 80-220")
+            extra = ("ripple", dict(center=tuple(o.ripple_center), radius=o.ripple_radius, px=o.ripple_px,
+                                    wavelength=o.ripple_wavelength))
     if not 0 <= o.preview_at < 1:
         fail("--preview-at must be from 0 to just under 1")
     if not o.preview:
@@ -581,17 +884,31 @@ def main():
 
     cfg = {**dotfx.PRESETS[o.preset],
            **{k: getattr(o, k) for k in ("cell", "levels", "bayer", "dot", "blur", "sat", "bright", "contrast", "glow",
-                                         "mix", "shape", "bg", "duo", "grad") if getattr(o, k) is not None}}
+                                         "mix", "shape", "bg", "duo", "grad", "font", "ramp", "ink", "glyph_aspect", "glyph_scale")
+              if getattr(o, k) is not None}}
     # Rendered once, at the largest size wanted; the smaller copies are scaled down from it while encoding. Dots and
     # blur are sized for 1080p, so they grow with it and every copy looks the same.
     sizes = pick_sizes(o.sizes)     # the preview too, so it shows exactly the dots the style will have
     rh = sizes[-1]
     rw, k = rh * 16 // 9, rh / 1080
-    cell = max(1, int(round(int(cfg.get("cell", dotfx.DEFAULTS["cell"])) * k)))
+    base = int(cfg.get("cell", dotfx.DEFAULTS["cell"]))
+    if not 1 <= base <= 120:
+        fail("--cell must be 1-120")
+    cell = max(1, int(round(base * k)))
     cfg["cell"] = cell
+    cell_h = cell
+    if cfg.get("shape") == "ascii":     # characters are taller than wide: rows sized from the 1080p design too
+        aspect = cfg.get("glyph_aspect", dotfx.DEFAULTS["glyph_aspect"])
+        if not (0.55 <= aspect <= 1 and 0.7 <= cfg.get("glyph_scale", 0.85) <= 1 and base >= 6):
+            fail("ascii needs --glyph-aspect 0.55-1, --glyph-scale 0.7-1 and --cell 6 or more")
+        cell_h = cfg["cell_h"] = max(2, int(round(base / aspect * k)))
+        try:
+            dotfx.font_path(cfg.get("font", "grotesk"))
+        except ValueError as e:
+            fail(str(e))
     if cfg.get("blur"):
         cfg["blur"] = cfg["blur"] * k
-    pw, ph = math.ceil(rw / cell) * cell, math.ceil(rh / cell) * cell    # whole cells, cropped to rw x rh after
+    pw, ph = math.ceil(rw / cell) * cell, math.ceil(rh / cell_h) * cell_h   # whole cells, cropped to rw x rh after
     cfg["width"] = pw
 
     tmp = tempfile.mkdtemp(prefix="loopscape-style-")
@@ -624,7 +941,7 @@ def main():
             work = photo_frame
 
         if o.preview:       # one frame: no worker processes needed
-            _init(cfg, (pw, ph), init_src, beam, clouds, fog, (rw, rh))
+            _init(cfg, (pw, ph), init_src, beam, clouds, fog, (rw, rh), extra)
             img = Image.frombytes("RGB", (rw, rh), work(next(iter(frames))))
             (img if rh == 1080 else img.resize((1920, 1080), Image.BOX)).save(o.preview)
             print(f"preview: {o.preview}")
@@ -643,7 +960,7 @@ def main():
                      "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
                      "-movflags", "+faststart", videos[h]]
         with Pool(o.workers, initializer=_init,
-                  initargs=(cfg, (pw, ph), init_src, beam, clouds, fog, (rw, rh))) as pool:
+                  initargs=(cfg, (pw, ph), init_src, beam, clouds, fog, (rw, rh), extra)) as pool:
             enc = subprocess.Popen([ff, "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{rw}x{rh}",
                                     "-r", str(FPS), "-i", "-", "-filter_complex", graph, *outs], stdin=subprocess.PIPE)
             count, still = 0, None
@@ -691,6 +1008,8 @@ def main():
                     os.remove(old)
                 except OSError:
                     print(f"couldn't remove the old {h}p copy {old}; delete it by hand", file=sys.stderr)
+        if o.credit is not None:
+            save_credit(o.styles_dir, o.name, o.credit)
         for h in sizes[::-1]:
             d = variant_path(o.styles_dir, o.name, h)
             print(f"saved {d} ({count / FPS:.0f} s loop, {os.path.getsize(d) / 1e6:.1f} MB)")
