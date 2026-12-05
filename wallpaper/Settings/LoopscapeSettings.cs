@@ -146,7 +146,7 @@ class SettingsForm : Form
     int modal;          // a dialog or menu is open: don't rebuild the page under it
     bool loopscapeAway; // the last command found Loopscape not running
 
-    static readonly string[] Pages = { "Wallpaper", "Colors", "Rotation", "Live styles", "Widgets", "Options", "Look", "Profiles", "About" };
+    static readonly string[] Pages = { "Wallpaper", "Colors", "Playback", "Widgets", "Options", "Look", "Profiles", "About" };
 
     // A panel that scrolls without flicker
     class ScrollBox : Panel
@@ -157,8 +157,12 @@ class SettingsForm : Form
 
     public SettingsForm(string startPage)
     {
+        // (Rotation and Live styles were pages of their own before they became Playback)
+        if (startPage == "Rotation" || startPage == "Live styles") startPage = "Playback";
         if (startPage != null && Array.IndexOf(Pages, startPage) >= 0) page = startPage;
         Text = "Loopscape settings";
+        Theme.DarkTitle(this);
+        Theme.DarkScrollBars(content);
         AutoScaleMode = AutoScaleMode.None;
         Font = Theme.Body;
         BackColor = Theme.Back;
@@ -433,8 +437,7 @@ class SettingsForm : Form
             {
                 case "Wallpaper": BuildWallpaper(); break;
                 case "Colors": BuildColors(); break;
-                case "Rotation": BuildRotation(); break;
-                case "Live styles": BuildLive(); break;
+                case "Playback": BuildPlayback(); break;
                 case "Widgets": BuildWidgets(); break;
                 case "Options": BuildOptions(); break;
                 case "Look": BuildLook(); break;
@@ -480,14 +483,14 @@ class SettingsForm : Form
     {
         var t = new Label { Text = title, Font = Theme.Title, ForeColor = Theme.Text, AutoSize = true, Location = new Point(x0 - Theme.Px(2), y) };
         content.Controls.Add(t);
-        y = t.Bottom + Theme.Px(2);
+        y = t.Bottom + Theme.Px(4);
         if (sub != null)
         {
-            var s = new Label { Text = sub, ForeColor = Theme.Sub, AutoSize = true, MaximumSize = new Size(width, 0), Location = new Point(x0, y) };
+            var s = new Label { Text = sub, ForeColor = Theme.Sub, AutoSize = true, MaximumSize = new Size(Math.Min(width, Theme.Px(640)), 0), Location = new Point(x0, y) };
             content.Controls.Add(s);
             y = s.Bottom;
         }
-        y += Theme.Px(14);
+        y += Theme.Px(22);
     }
 
     // A group's heading, with a thin line above every group but the first
@@ -495,14 +498,14 @@ class SettingsForm : Form
     {
         if (groupStarted)
         {
-            y += Theme.Px(10);
+            y += Theme.Px(12);
             content.Controls.Add(new Panel { Location = new Point(x0, y), Size = new Size(width, 1), BackColor = Theme.Line });
-            y += Theme.Px(16);
+            y += Theme.Px(20);
         }
         groupStarted = true;
-        var h = new Label { Text = text.ToUpperInvariant(), Font = Theme.Head, ForeColor = Theme.Sub, AutoSize = true, Location = new Point(x0, y) };
+        var h = new Label { Text = text, Font = Theme.Head, ForeColor = Theme.Text, AutoSize = true, Location = new Point(x0, y) };
         content.Controls.Add(h);
-        y = h.Bottom + Theme.Px(8);
+        y = h.Bottom + Theme.Px(6);
     }
 
     Label AddText(string text, Color color)
@@ -513,15 +516,23 @@ class SettingsForm : Form
         return l;
     }
 
-    // A row: label and hint on the left, the control on the right. dimWhy: the row does nothing now, and why.
+    // A row: label and hint on the left, the control on the right. hint may be null (the label says it all).
+    // dimWhy: the row does nothing now, and why (shown in place of the hint).
     void Row(string label, string hint, Control control, string dimWhy)
     {
-        int h = Theme.Px(54);
         bool dim = dimWhy != null;
-        var l = new Label { Text = label, ForeColor = dim ? Theme.Faint : Theme.Text, AutoSize = true, Location = new Point(x0, y + Theme.Px(8)) };
-        var s = new Label { Text = dim ? dimWhy : hint, ForeColor = Theme.Sub, Font = Theme.Small, AutoSize = true, Location = new Point(x0, y + Theme.Px(28)) };
+        string under = dim ? dimWhy : hint;
+        int h = Theme.Px(under != null ? 58 : 44);
+        // the words stop short of the control, and shorten with "..." rather than run into it
+        int room = width - (control != null ? control.Width + Theme.Px(16) : 0);
+        var l = new Label { Text = label, ForeColor = dim ? Theme.Faint : Theme.Text, AutoSize = false, AutoEllipsis = true, Width = room, Height = Theme.Px(22) };
+        l.Location = new Point(x0, under != null ? y + Theme.Px(8) : y + (h - l.Height) / 2);
         content.Controls.Add(l);
-        content.Controls.Add(s);
+        if (under != null)
+        {
+            var s = new Label { Text = under, ForeColor = Theme.Sub, Font = Theme.Small, AutoSize = false, AutoEllipsis = true, Width = room, Height = Theme.Px(20), Location = new Point(x0, y + Theme.Px(30)) };
+            content.Controls.Add(s);
+        }
         if (control != null)
         {
             if (control.AccessibleName == null && !(control is FlatButton)) control.AccessibleName = label;
@@ -630,7 +641,7 @@ class SettingsForm : Form
         int gap = Theme.Px(12);
         int w = Math.Max(Theme.Px(130), (width - (across - 1) * gap) / across);
         int pic = w * 9 / 16;
-        return new Size(w, pic + Theme.Px(12) + Theme.Px(note ? 40 : 26));
+        return new Size(w, pic + Theme.Px(12) + Tile.TitleH + (note ? Tile.NoteH : 0));
     }
 
     // ================= Wallpaper =================
@@ -670,7 +681,8 @@ class SettingsForm : Form
         string name = st.ContainsKey("name") && st["name"].Length > 0 ? st["name"] : (playing.Length > 0 ? StyleInfo.Pretty(playing) : "Nothing yet");
         var nm = new Label { Text = name, Font = BigName, ForeColor = Theme.Text, AutoSize = true, Location = new Point(tx, Theme.Px(32)), BackColor = Color.Transparent };
         var lines = new List<string>();
-        if (st.ContainsKey("reason") && st["reason"].Length > 0) lines.Add(st["reason"]);
+        // "One style" isn't shown: the Rotate switch below already says whether it's rotating
+        if (st.ContainsKey("reason") && st["reason"].Length > 0 && st["reason"] != "One style") lines.Add(st["reason"]);
         if (st.ContainsKey("next") && st["next"].Length > 0) lines.Add(st["next"]);
         if (st.ContainsKey("state") && st["state"].Length > 0) lines.Add(st["state"]);
         if (loopscapeAway) lines.Add("Loopscape isn't running");
@@ -681,20 +693,32 @@ class SettingsForm : Form
             if (r.Ok) Say("Changing the wallpaper...", false);
         });
         next.Primary = true;
+        // taller when the lines about it need the room (a rotation, what's next, paused)
+        if (why.Text.Length > 0) card.Height = Math.Max(card.Height, why.Top + why.GetPreferredSize(new Size(why.MaximumSize.Width, 0)).Height + Theme.Px(12) + next.Height + Theme.Px(12));
         next.Location = new Point(tx, card.Height - next.Height - Theme.Px(12));
-        card.Controls.Add(head); card.Controls.Add(nm); card.Controls.Add(why); card.Controls.Add(next);
+        var keys = new Label { Text = "or Win+Alt+N", ForeColor = Theme.Sub, Font = Theme.Small, AutoSize = true, BackColor = Color.Transparent };
+        keys.Location = new Point(next.Right + Theme.Px(12), next.Top + (next.Height - keys.PreferredHeight) / 2);
+        card.Controls.Add(head); card.Controls.Add(nm); card.Controls.Add(why); card.Controls.Add(next); card.Controls.Add(keys);
         content.Controls.Add(card);
-        y = card.Bottom + Theme.Px(6);
+        y = card.Bottom + Theme.Px(10);
+
+        // Rotate, or keep playing the one style on now
+        string keep = playing.Length > 0 && playing != "rotate" ? playing : null;
+        var rotSwitch = new Switch { Name = "set:rotate", On = mode == "rotate" };
+        rotSwitch.Toggled += delegate
+        {
+            string v = rotSwitch.On ? "rotate" : keep;
+            if (v == null || !Set("panel", "WallpaperMode", v)) rotSwitch.On = !rotSwitch.On;
+            RebuildSoon();
+        };
+        Row("Rotate through the styles", "Day styles by day, night ones after dark. Off: keep the one playing now.", rotSwitch,
+            mode == "rotate" && keep == null ? "Pick a style below to play just that one" : null);
         Toggle("AutoPlace", "Move widgets with the wallpaper", "Each style picks its calmest spot for them", "0", null);
+        groupStarted = true;
 
         var ex = Excluded();
         var cat = StyleInfo.Catalogue();
-        Size ts = TileSize(width >= Theme.Px(760) ? 5 : 4, true);
-
-        Heading("Rotation");
-        var rot = StyleTile("rotate", mode, ex, ts, playing.Length > 0 ? StillOf(playing) : null);
-        rot.Note = "Day styles by day, night ones after dark";
-        Grid(new List<Tile> { rot });
+        Size ts = TileSize(width >= Theme.Px(760) ? 5 : 4, false);
 
         foreach (var group in new[] { new { Head = "Day styles", List = StyleInfo.Day, Extra = "gradient" }, new { Head = "Night styles", List = StyleInfo.Night, Extra = (string)null } })
         {
@@ -744,11 +768,11 @@ class SettingsForm : Form
             Selected = id == mode,
             Faded = ex.Contains(id),
             Struck = ex.Contains(id),
-            Badge = here ? null : "Download",
+            // only what's out of the ordinary is marked (every day and night style is in the rotation unless left out)
+            Badge = !here ? "Download" : inRotation && ex.Contains(id) ? "Left out" : null,
         };
-        if (id != "rotate")
-            t.Note = !here ? "Downloads when picked" : !inRotation ? "Not in the rotation"
-                   : ex.Contains(id) ? "Left out of the rotation" : "In the rotation";
+        t.AccessibleDescription = !here ? "Downloads when picked" : !inRotation ? "Not in the rotation"
+                                : ex.Contains(id) ? "Left out of the rotation" : "In the rotation";
         EventHandler pick = delegate
         {
             if (id == WallMode()) return;
@@ -929,7 +953,7 @@ class SettingsForm : Form
 
     void BuildColors()
     {
-        PageTitle("Colors", "Other colours for the styles that have them. The wallpaper changes as soon as you pick.");
+        PageTitle("Colors", "Pick a style, then its colours. The wallpaper changes as soon as you pick.");
         var all = ColorOptions();
         var styles = ColorStyles.Where(s => all.ContainsKey(s) || StyleInfo.OnDisk(s)).ToList();
         if (styles.Count == 0)
@@ -939,14 +963,15 @@ class SettingsForm : Form
         }
         if (!styles.Contains(colorStyle)) colorStyle = styles[0];
 
-        // the styles, as small tiles showing each one in its chosen colours
+        // the styles, as one row of small choices showing each in its chosen colours (what's below is for the one picked)
         Heading("Style");
         var styleTiles = new List<Tile>();
-        Size small = TileSize(Math.Max(4, styles.Count), false);
+        int across = Math.Max(4, styles.Count), gap = Theme.Px(12);
+        var small = new Size(Math.Max(Theme.Px(130), (width - (across - 1) * gap) / across), Theme.Px(48));
         foreach (string s in styles)
         {
             string st = s;
-            var t = new Tile(small.Width, small.Height) { Name = "cstyle:" + s, Title = StyleInfo.Pretty(s), ImagePath = StillOf(s), Selected = s == colorStyle };
+            var t = new Tile(small.Width, small.Height) { Name = "cstyle:" + s, Title = StyleInfo.Pretty(s), ImagePath = StillOf(s), Selected = s == colorStyle, Compact = true };
             t.Click += delegate { colorStyle = st; RebuildSoon(); };
             styleTiles.Add(t);
         }
@@ -1210,28 +1235,23 @@ class SettingsForm : Form
         return m;
     }
 
-    // ================= Rotation =================
+    // ================= Playback (the rotation, pausing, and drawing styles live) =================
 
-    void BuildRotation()
+    void BuildPlayback()
     {
-        PageTitle("Rotation", "How Loopscape moves between styles while the Wallpaper page is set to Rotate day/night.");
+        PageTitle("Playback", "How the rotation moves between styles, when the wallpaper pauses, and drawing styles live.");
         bool always = AlwaysAnimate() == "1";
-        Heading("Choosing styles");
-        Pick("WallRotateMinutes", "Change every", "How long each style stays",
+        Heading("Rotation");
+        Pick("WallRotateMinutes", "Change every", null,
              new[] { "15", "15 minutes", "30", "30 minutes", "60", "1 hour", "120", "2 hours", "240", "4 hours" }, "60", null);
         Pick("WallNight", "Night styles", "At a set time, or after sunset", new[] { "fixed", "19:00 – 07:00", "sun", "Sunset to sunrise" }, "fixed", null);
         Toggle("WallWeather", "Match the weather", "Rain, clear nights, grey skies", "0", null);
-        Heading("Battery and pausing");
-        Pick("WallOnBattery", "On battery", "What it does when unplugged", new[] { "pause", "Pause", "play", "Keep playing", "static", "Still image" }, "pause",
+        Heading("Pausing");
+        Pick("WallOnBattery", "On battery", null, new[] { "pause", "Pause", "play", "Keep playing", "static", "Still image" }, "pause",
              always ? "Always animate overrides it" : null);
         Toggle("WallPauseCovered", "Pause when covered", "While a window fills the screen", "1", always ? "Always animate overrides it" : null);
         Setting("WallAlwaysAnimate", "Always animate", "Never pause for battery or windows", OnOff, AlwaysAnimate, null, null);
-        Heading("Skip");
-        Row("Next wallpaper", "Also Win+Alt+N, or a widget's menu", Button("Skip  ›", delegate
-        {
-            var r = Command("next", false, "Loopscape isn't running, so there's no wallpaper to change.");
-            if (r.Ok) Say("Changing the wallpaper...", false);
-        }), null);
+        BuildLive();
     }
 
     // Settings.inc's WallAlwaysAnimate, or while it's empty, alwaysAnimate= in Loopscape.ini (the tray used to set it)
@@ -1243,9 +1263,9 @@ class SettingsForm : Form
         return v == "true" || v == "1" || v == "yes" ? "1" : "0";
     }
 
-    // ================= Live styles =================
+    // ---- drawing styles live (on the Playback page) ----
     const int MinSpeed = 25, MaxSpeed = 300;   // slider range, in hundredths
-    readonly Dictionary<string, TrackBar> unsavedSpeeds = new Dictionary<string, TrackBar>();
+    readonly Dictionary<string, Slider> unsavedSpeeds = new Dictionary<string, Slider>();
     bool dragging;
 
     // Styles with live data (in styles\live, being tried, or beside Loopscape.exe) that can play here: their video is
@@ -1270,21 +1290,20 @@ class SettingsForm : Form
 
     void BuildLive()
     {
-        PageTitle("Live styles", "Some styles can be drawn live instead of played from their video: sharp at any size, and the loop never shows a seam. They use a little more of the graphics chip.");
+        Heading("Drawing styles live");
         string on = IniValue("liveStyles", "false").ToLowerInvariant();
-        Setting("liveStyles", "Draw styles live when they can", "Otherwise every style plays its video",
+        Setting("liveStyles", "Draw styles live when they can", "Sharper, with no seam in the loop. Uses a little more graphics power.",
                 new[] { "true", "On", "false", "Off" }, () => on == "true" || on == "1" || on == "yes" ? "true" : "false",
                 v => Settle(link.Send("save live " + v, true), "ini", "liveStyles", v), null);
         var styles = LiveStyles();
-        Heading("Speed");
         if (styles.Count == 0) { AddText("No style on this PC can be drawn live yet.", Theme.Sub); return; }
         foreach (string name in styles)
         {
             string n = name;
-            var bar = new TrackBar
+            var bar = new Slider
             {
-                Name = "speed:" + n, Minimum = MinSpeed, Maximum = MaxSpeed, TickFrequency = 25, SmallChange = 5, LargeChange = 25,
-                Width = Theme.Px(260), TickStyle = TickStyle.None, BackColor = Theme.Back, AutoSize = false, Height = Theme.Px(30)
+                Name = "speed:" + n, Minimum = MinSpeed, Maximum = MaxSpeed, SmallChange = 5, LargeChange = 25,
+                Width = Theme.Px(220), Height = Theme.Px(30), AccessibleName = StyleInfo.Pretty(n) + " speed"
             };
             bar.Value = Math.Max(MinSpeed, Math.Min(MaxSpeed, (int)Math.Round(Speed(n) * 100)));
             var shown = new Label { Text = SpeedLabel(bar.Value), AutoSize = false, Width = Theme.Px(56), ForeColor = Theme.Text, TextAlign = ContentAlignment.MiddleRight };
@@ -1307,7 +1326,7 @@ class SettingsForm : Form
             bar.MouseUp += delegate { dragging = false; SaveSpeed(n); };
             bar.KeyUp += delegate { dragging = false; SaveSpeed(n); };
             reset.Click += delegate { bar.Value = 100; shown.Text = SpeedLabel(100); unsavedSpeeds[n] = bar; SaveSpeed(n); };
-            Row(StyleInfo.Pretty(n), "How fast it moves (1.00× as made)", holder, null);
+            Row(StyleInfo.Pretty(n) + " speed", "1.00× is as it was made", holder, null);
         }
     }
 
@@ -1321,7 +1340,7 @@ class SettingsForm : Form
 
     void SaveSpeed(string name)
     {
-        TrackBar bar;
+        Slider bar;
         if (!unsavedSpeeds.TryGetValue(name, out bar)) return;
         unsavedSpeeds.Remove(name);
         string v = SpeedValue(bar.Value);
@@ -1346,7 +1365,7 @@ class SettingsForm : Form
     static readonly string[][] WidgetList = {
         new[] { "Clock", "Clock", "Time, date and the weather", "1" },
         new[] { "WiFi", "Wi-Fi", "Network name and signal", "1" },
-        new[] { "NowShowing", "Now showing", "The wallpaper, with back, pause and next", "1" },
+        new[] { "NowShowing", "Now showing", "The wallpaper's name and controls", "1" },
         new[] { "SunMoon", "Sun & moon", "The sun's arc and the moon's phase", "0" },
         new[] { "Rain", "Rain", "Rain or snow in the next 3 hours", "0" },
         new[] { "System", "System", "Processor, memory and free space", "0" },
@@ -1355,7 +1374,7 @@ class SettingsForm : Form
 
     void BuildWidgets()
     {
-        PageTitle("Widgets", "Click a widget to show or hide it. Drag widgets on the desktop to move them; right-click one for its own options.");
+        PageTitle("Widgets", "Click a widget to show or hide it. On the desktop, drag a widget to move it, or right-click it for its own options.");
         var tiles = new List<Tile>();
         Size ts = TileSize(width >= Theme.Px(760) ? 4 : 3, true);
         foreach (var w in WidgetList)
@@ -1376,14 +1395,14 @@ class SettingsForm : Form
     {
         PageTitle("Options", "The clock, the weather and where widgets go.");
         Heading("Clock");
-        Pick("ClockFormat", "Clock format", "14:30 or 2:30 PM", new[] { "24", "24-hour", "12", "12-hour" }, "24", null);
-        Pick("DateFormat", "Date format", "How the clock writes the date", new[] {
+        Pick("ClockFormat", "Clock format", null, new[] { "24", "24-hour", "12", "12-hour" }, "24", null);
+        Pick("DateFormat", "Date format", null, new[] {
             "%a, %#d %B", "Wed, 25 November", "%a, %m/%d/%y", "MM/DD/YY", "%a, %d/%m/%y", "DD/MM/YY",
             "%a, %m/%d/%Y", "MM/DD/YYYY", "%a, %d/%m/%Y", "DD/MM/YYYY" }, "%a, %#d %B", null);
 
         Heading("Weather");
-        Pick("WeatherUnit", "Temperature", "Unit for weather and forecast", new[] { "fahrenheit", "°F", "celsius", "°C" }, "fahrenheit", null);
-        Pick("WeatherLocation", "Weather location", "A typed city or Windows location", new[] { "city", "City", "windows", "Windows location" }, "city", null);
+        Pick("WeatherUnit", "Temperature", null, new[] { "fahrenheit", "°F", "celsius", "°C" }, "fahrenheit", null);
+        Pick("WeatherLocation", "Weather location", null, new[] { "city", "City", "windows", "Windows location" }, "city", null);
         bool windows = Inc("WeatherLocation", "city") == "windows";
         var city = new TextBox
         {
@@ -1405,7 +1424,9 @@ class SettingsForm : Form
         };
         city.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; saveCity(); RebuildSoon(); } };
         city.Leave += delegate { saveCity(); };
-        Row("City", "Type it, then press Enter (e.g. Paris, France)", city, windows ? "Not used with Windows location" : null);
+        // (only asked for when the weather is for a typed city)
+        if (!windows) Row("City", "Type it, then press Enter (e.g. Paris, France)", city, null);
+        else city.Dispose();
 
         Heading("Placement");
         Setting("SnapEnabled", "Snap after dragging", "How near a spot a drop has to land",
@@ -1427,7 +1448,7 @@ class SettingsForm : Form
 
     void BuildLook()
     {
-        PageTitle("Look", "How the widgets' text stays readable over the wallpaper.");
+        PageTitle("Look", "How the widgets look, and how their text stays readable over the wallpaper.");
         bool panel = Inc("PanelAlpha", "0") != "0";
         bool boost = Inc("TextBoost", "0") != "0";
         Heading("Readability");
@@ -1457,7 +1478,7 @@ class SettingsForm : Form
 
     void BuildProfiles()
     {
-        PageTitle("Profiles", "A profile keeps the widget and wallpaper settings and each widget's view (not the live style settings or Loopscape.ini). Loading one applies it to the widgets and the wallpaper.");
+        PageTitle("Profiles", "Save how your wallpaper and widgets are set up, and switch back to it any time.");
         for (int i = 1; i <= 3; i++)
         {
             int n = i;
@@ -1520,6 +1541,8 @@ class SettingsForm : Form
             box.Width = bx - Theme.Px(8);
             Row(name, hint, box, null);
         }
+        y += Theme.Px(10);
+        AddText("A profile keeps the wallpaper and widget settings and where each widget is. Drawing styles live and their speeds aren't part of it.", Theme.Sub);
     }
 
     bool Confirm(string title, string question)
