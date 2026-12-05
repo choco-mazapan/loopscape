@@ -29,6 +29,7 @@ static partial class Loopscape
         public int Width { get { return Bounds.R - Bounds.L; } }
         public int Height { get { return Bounds.B - Bounds.T; } }
         Thread thread;
+        uint threadId;
         int createError;
 
         public static Surface Create(IntPtr parent, RECT bounds)
@@ -38,6 +39,7 @@ static partial class Loopscape
             var ready = new ManualResetEvent(false);
             s.thread = new Thread(delegate ()
             {
+                s.threadId = GetCurrentThreadId();
                 s.Host = CreateHostWindow(parent, bounds);
                 if (s.Host == IntPtr.Zero) s.createError = Marshal.GetLastWin32Error();
                 ready.Set();
@@ -63,6 +65,7 @@ static partial class Loopscape
             Destroy();
             Host = fresh.Host;
             thread = fresh.thread;
+            threadId = fresh.threadId;
             return true;
         }
 
@@ -89,12 +92,14 @@ static partial class Loopscape
         public void Destroy()
         {
             if (Host != IntPtr.Zero && IsWindow(Host)) PostMessage(Host, WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+            // already gone with Explorer's window it sat in: its thread got no WM_DESTROY to end on, so end it directly
+            else if (threadId != 0) PostThreadMessage(threadId, WM_QUIT, IntPtr.Zero, IntPtr.Zero);
             if (thread != null && !thread.Join(2000)) Log("wallpaper window thread did not stop");
             Host = IntPtr.Zero;
         }
     }
 
-    const uint WM_DESTROY = 0x0002, WM_SIZE = 0x0005, WM_CLOSE = 0x0010, WM_ERASEBKGND = 0x0014;
+    const uint WM_DESTROY = 0x0002, WM_SIZE = 0x0005, WM_CLOSE = 0x0010, WM_QUIT = 0x0012, WM_ERASEBKGND = 0x0014;
     const uint WS_CHILD = 0x40000000, WS_VISIBLE = 0x10000000, WS_CLIPCHILDREN = 0x02000000;
     const uint WS_EX_NOACTIVATE = 0x08000000;
     const uint SWP_NOZORDER = 0x0004, SWP_NOACTIVATE = 0x0010;
@@ -175,6 +180,8 @@ static partial class Loopscape
     [DllImport("user32.dll")] static extern IntPtr DispatchMessage(ref MSG m);
     [DllImport("user32.dll")] static extern void PostQuitMessage(int code);
     [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
+    [DllImport("user32.dll")] static extern bool PostThreadMessage(uint thread, uint msg, IntPtr w, IntPtr l);
+    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
     [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hgt, uint flags);
     [DllImport("user32.dll")] static extern int MapWindowPoints(IntPtr from, IntPtr to, ref POINT p, int count);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr GetModuleHandle(string name);

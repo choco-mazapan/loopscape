@@ -14,6 +14,7 @@
 //            --snapshot-at S FILE.bmp (save the frame shown S seconds in, exactly as sent to the window)
 //            --pipe NAME (take commands from the tray app, see Control)   --parent PID (exit when that process ends)
 //            --hang-after S (test only: freeze S seconds in, to test the tray app's fallback)
+//            --lose-device-after S (test only: end S seconds in as if the graphics device were lost, exit code 5)
 //   loopscape-live.exe --style DIR --capture OUT --frames 0,1,960
 //            draws those loop frames off-screen at the style's own size and saves them as raw RGB
 //            (OUT\frame-NNN.rgb), for comparing with the answer key; no window
@@ -73,6 +74,7 @@ struct Options {
     std::wstring pipe;          // control pipe name (see Control)
     DWORD parent = 0;           // process id of the tray app: exit when it is gone
     double hangAfter = -1;      // test only: stop drawing and answering S seconds in, as a frozen renderer would
+    double loseAfter = -1;      // test only: end S seconds in as a lost graphics device would (exit 5)
 };
 
 static bool ParseLevel(const wchar_t* s, D3D_FEATURE_LEVEL& out)
@@ -121,6 +123,7 @@ static bool ParseArgs(Options& o)
         else if (!wcscmp(a, L"--pipe") && v) { o.pipe = v; i++; }
         else if (!wcscmp(a, L"--parent") && v) { o.parent = DWORD(wcstoul(v, nullptr, 10)); ok = o.parent != 0; i++; }
         else if (!wcscmp(a, L"--hang-after") && v) { o.hangAfter = _wtof(v); i++; }
+        else if (!wcscmp(a, L"--lose-device-after") && v) { o.loseAfter = _wtof(v); i++; }
         else ok = false;
     }
     LocalFree(argv);
@@ -742,7 +745,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
     if (!ParseArgs(o)) {
         fprintf(stderr, "usage: loopscape-live.exe (--hwnd N | --window) [--style DIR] [--fps 1-60] [--seconds S] "
                         "[--stats] [--speed X] [--speed-change-at S X] [--snapshot-at S FILE.bmp]\n"
-                        "       [--require-level 11_0|11_1|12_0|12_1|12_2] [--pipe NAME] [--parent PID] [--hang-after S]\n"
+                        "       [--require-level 11_0|11_1|12_0|12_1|12_2] [--pipe NAME] [--parent PID] [--hang-after S] [--lose-device-after S]\n"
                         "       loopscape-live.exe --style DIR --capture OUT --frames 0,1,960\n");
         return 2;
     }
@@ -806,6 +809,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
         if (parent && WaitForSingleObject(parent, 0) == WAIT_OBJECT_0) { exitCode = 8; break; }
         if (o.seconds > 0 && Now() - start >= o.seconds) break;
         if (o.hangAfter >= 0 && Now() - start >= o.hangAfter) Sleep(INFINITE);   // test: a frozen renderer
+        if (o.loseAfter >= 0 && Now() - start >= o.loseAfter) { exitCode = 5; break; }   // test: a lost device
 
         // the tray app's commands, carried out here between frames, then answered
         bool quitCommand = false;
@@ -876,7 +880,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
             clock = std::fmod(clock + step, double(style.frames));
             prevNow = now;
             double head = 0;
-            if (!r.PlaceStreams(clock, &head)) { exitCode = 5; break; }
+            if (!r.PlaceStreams(clock, &head)) { exitCode = IsWindow(target) ? 5 : 4; break; }   // gone: Explorer restarted
             if (frames > 0 && style.StreamCount() > 0) {
                 // how far stream 0's head moved against how far this frame's clock step says it should have, both
                 // taken around the track (a long stall can carry it more than once around)
@@ -894,7 +898,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
                    now - start);
             o.snapshotAt = -1;
         }
-        if (!r.Present()) { exitCode = 5; break; }
+        if (!r.Present()) { exitCode = IsWindow(target) ? 5 : 4; break; }
         double t = Now();
         if (frames == 0) firstPresent = t - start;
         else if (o.stats) intervals.push_back(t - last);   // only kept when asked for, so long runs don't grow

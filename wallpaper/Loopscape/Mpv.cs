@@ -66,8 +66,9 @@ static partial class Loopscape
             var p = Players[i];
             if (SameRect(layout[i], p.Surface.Bounds)) continue;
             p.Surface.Move(layout[i]);
-            // another resolution may want the style in another size: stop it, the main loop starts it again (fading in)
-            if (p.Running && p.Playing != null && !string.Equals(p.VideoFor(p.Playing), p.PlayingFile, StringComparison.OrdinalIgnoreCase))
+            // another resolution may want the style in another size: stop it, the main loop starts it again (fading in).
+            // A live renderer follows its window's size by itself.
+            if (p.Running && !p.IsLive && p.Playing != null && !string.Equals(p.VideoFor(p.Playing), p.PlayingFile, StringComparison.OrdinalIgnoreCase))
             {
                 Log("monitor resized; changing to " + p.VideoFor(p.Playing));
                 p.Stop();
@@ -335,6 +336,7 @@ static partial class Loopscape
         // a live renderer ended here without letting go of the window (killed, crashed, or couldn't attach): Windows
         // refuses the next renderer on it, so it is renewed before one starts here. mpv doesn't mind (its own child window).
         bool hostTainted;
+        bool renewFailed;   // the last try to renew this window failed: until one works, its video plays (SyncColors)
 
         public bool Running
         {
@@ -350,7 +352,7 @@ static partial class Loopscape
         public int TakeLiveEnd()
         {
             if (live == null || !live.Exited || live.Intentional) return -1;
-            int code = NoteLiveEnd(live);
+            int code = NoteLiveEnd(live, this);
             if (LiveEndTaintsWindow(live, code)) hostTainted = true;
             live = null;
             return code;
@@ -389,7 +391,8 @@ static partial class Loopscape
             string data = LiveDataFor(video);
             if (data != null && hostTainted)
             {
-                if (Surface.Renew()) hostTainted = false;
+                renewFailed = !Surface.Renew();
+                if (!renewFailed) hostTainted = false;
                 else data = null;   // no fresh window: the video, which doesn't mind
             }
             if (data != null && StartLive(video, data)) return;
@@ -440,7 +443,13 @@ static partial class Loopscape
         {
             LiveLaunch l;
             try { l = LiveLaunch.Start(data, StyleName(video), Surface.Host); }
-            catch (Exception e) { Log("live: could not start the renderer: " + e.Message); return false; }
+            catch (Exception e)
+            {
+                // the video from now on: SyncColors would otherwise try live again on every pass
+                lock (LiveFailed) LiveFailed.Add(StyleName(video));
+                Log("live: could not start the renderer: " + e.Message);
+                return false;
+            }
             if (l == null) return true;   // quitting: start nothing at all
             live = l;
             Playing = video;
@@ -646,6 +655,15 @@ static partial class Loopscape
                 return;
             }
             if (!Running || lutAfterFade != "") return;
+            // a live style mpv plays although it could be drawn live now (its colour option removed, liveStyles turned
+            // on, a graphics device usable again): the renderer takes over (in a renewed window if need be). Not after
+            // renewing the window here failed: Start would only stop the video and play it again.
+            if (!renewFailed && LiveDataFor(Playing) != null)
+            {
+                Log("live: " + StyleName(Playing) + " is drawn live again");
+                Start(Playing, false);
+                return;
+            }
             if (coverFile != null) Uncover();   // an earlier Uncover got no answer
             // new colours whose table is still being made (custom colours take a second or two): keep the colours on
             // screen until it is there, rather than showing the video's own colours in between. The table is looked

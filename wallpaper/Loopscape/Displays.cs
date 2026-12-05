@@ -97,6 +97,7 @@ static partial class Loopscape
     {
         Interlocked.Exchange(ref displaysChangedAt, displayClock.ElapsedMilliseconds);
         displaysChanged = true;
+        LiveRecheckDevice();
         Wake.Set();
     }
     static bool DisplaysSettled()

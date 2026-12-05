@@ -33,7 +33,14 @@ static partial class Loopscape
         // single-threaded like Main), it starts one of its own.
         var power = new Thread(delegate ()
         {
-            try { Microsoft.Win32.SystemEvents.PowerModeChanged += delegate { Wake.Set(); }; }
+            try
+            {
+                Microsoft.Win32.SystemEvents.PowerModeChanged += delegate (object o, Microsoft.Win32.PowerModeChangedEventArgs e)
+                {
+                    if (e.Mode == Microsoft.Win32.PowerModes.Resume) LiveRecheckDevice();   // woke from sleep
+                    Wake.Set();
+                };
+            }
             catch (Exception e) { Log("power notifications: " + e.Message); }
             // Monitors plugged in or out, moved or set to another resolution (FitSurfaces follows them)
             try { Microsoft.Win32.SystemEvents.DisplaySettingsChanged += delegate { NoteDisplayChange(); }; }

@@ -22,9 +22,32 @@ static partial class Loopscape
     // Each renderer is watched over its control pipe (the protocol is described in live\renderer\main.cpp). A
     // renderer that never shows a frame, stops answering or exits by itself is replaced by the style's MP4, within
     // about 5 seconds, and that style stays on its MP4 until Loopscape restarts.
+    //
+    // Everyday events end renderers too, and those don't send a style to its MP4 for good (NoteLiveEnd):
+    //   - Explorer restarting, a monitor unplugged: the window is gone (exit 4); the main loop makes new windows and
+    //     starts the renderers again
+    //   - waking from sleep, a graphics driver reset or update, Remote Desktop: the graphics device is lost (exit 5),
+    //     or a renderer that had been drawing for a while fails some other way; it is started again, up to 3 times in
+    //     10 minutes
+    //   - no suitable graphics device (exit 3, e.g. the basic display driver while a driver installs): video for every
+    //     style until the displays change or the PC wakes, then live is tried again (LiveRecheckDevice)
 
     static readonly HashSet<string> LiveFailed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     static volatile bool liveDeviceUnavailable;
+
+    // The displays changed or the PC woke: a graphics device that wasn't suitable may be now (a driver finished
+    // installing, the PC was docked). Live styles playing their video go live again (MpvPlayer.SyncColors).
+    static void LiveRecheckDevice()
+    {
+        // counted even when nothing is off yet: a renderer started before this change may still report exit 3 later,
+        // and that report is out of date (NoteLiveEnd)
+        Interlocked.Increment(ref liveDeviceEpoch);
+        if (!liveDeviceUnavailable) return;
+        liveDeviceUnavailable = false;
+        Log("live: the displays changed or the PC woke; live styles will try the graphics device again");
+        Wake.Set();
+    }
+    static int liveDeviceEpoch;
 
     static string LiveRendererExe
     {
@@ -76,6 +99,9 @@ static partial class Loopscape
         readonly string pipeName;
         public volatile bool Intentional;      // stopped by us: its ending is no failure
         public volatile string FailReason;     // set when the watcher gave up on it (and killed it)
+        long drewAt;                           // when it was first seen showing frames (a ping with presented > 0), ticks
+        public DateTime? DrewAt { get { long t = Interlocked.Read(ref drewAt); return t == 0 ? (DateTime?)null : new DateTime(t); } }
+        public readonly int Epoch;             // liveDeviceEpoch just before it started (NoteLiveEnd)
         volatile bool wantPaused;
         readonly AutoResetEvent kick = new AutoResetEvent(false);
 
@@ -83,7 +109,7 @@ static partial class Loopscape
         // PingMs. Worst case from a freeze to the MP4 on screen: PingMs + ReplyMs + mpv's start, well inside 5 s.
         const int StartupMs = 3000, ReplyMs = 2000, PingMs = 1000;
 
-        LiveLaunch(Process proc, string style, string pipe) { Proc = proc; Style = style; pipeName = pipe; }
+        LiveLaunch(Process proc, string style, string pipe, int epoch) { Proc = proc; Style = style; pipeName = pipe; Epoch = epoch; }
 
         public static LiveLaunch Start(string data, string style, IntPtr hwnd)
         {
@@ -96,13 +122,14 @@ static partial class Loopscape
             psi.UseShellExecute = false;
             psi.CreateNoWindow = true;
             psi.WorkingDirectory = Path.GetDirectoryName(LiveRendererExe);
+            int epoch = Thread.VolatileRead(ref liveDeviceEpoch);
             Process p;
             lock (MpvGate)
             {
                 if (quitting) return null;
                 p = Process.Start(psi);
             }
-            var l = new LiveLaunch(p, style, pipe);
+            var l = new LiveLaunch(p, style, pipe, epoch);
             try { p.EnableRaisingEvents = true; p.Exited += delegate { l.kick.Set(); Wake.Set(); }; } catch { }
             var t = new Thread(l.Watch);
             t.IsBackground = true;
@@ -203,6 +230,7 @@ static partial class Loopscape
                         if (!drawing && LongAfter(reply, "\"presented\":") > 0)
                         {
                             drawing = true;
+                            Interlocked.Exchange(ref drewAt, DateTime.Now.Ticks);
                             Log("live: " + Style + " drawing after " + since.ElapsedMilliseconds + " ms");
                         }
                         if (!drawing && since.ElapsedMilliseconds > StartupMs) { Fail("showed nothing within " + StartupMs / 1000 + " s"); return; }
@@ -229,21 +257,37 @@ static partial class Loopscape
     }
 
     // A live run that ended by itself: note what it means for the next start. Returns the exit code, or -1.
-    static int NoteLiveEnd(LiveLaunch l)
+    // monitor: the player whose renderer it was (retries count each monitor once per event). Players' threads call this
+    // at the same time during a style switch (OnAllPlayers), hence the lock.
+    static int NoteLiveEnd(LiveLaunch l, object monitor)
+    {
+        lock (liveEndGate) return NoteLiveEndLocked(l, monitor);
+    }
+    static readonly object liveEndGate = new object();
+    static int NoteLiveEndLocked(LiveLaunch l, object monitor)
     {
         int code;
         try { code = l.Proc.ExitCode; } catch { code = -1; }
         string why = l.FailReason ?? LiveExitMeaning(code);
         if (l.FailReason == null && code == 3)
         {
-            liveDeviceUnavailable = true;
-            Log("live: " + why + "; all styles play their videos until Loopscape restarts");
+            if (l.Epoch != Thread.VolatileRead(ref liveDeviceEpoch))
+                Log("live: " + why + ", before the displays changed; trying again");
+            else
+            {
+                liveDeviceUnavailable = true;
+                Log("live: " + why + "; all styles play their videos until the displays change or the PC wakes");
+            }
         }
         else if (l.FailReason == null && (code == 4 || code == 8))
             Log("live: " + l.Style + " ended (" + why + ")");   // the surface's problem, not the style's: try again
         else if (l.FailReason == null && code == 9 && ++liveAttachFailures <= 1)
             // usually a window an earlier renderer was killed in: once, try again in a fresh window (MpvPlayer.Start)
             Log("live: " + l.Style + " couldn't attach to its window; trying again in a fresh window");
+        else if (((l.FailReason == null && code == 5) || DrewAMinute(l)) && LiveRetryAllowed(l.Style, monitor))
+            // the graphics device was lost, or it had been drawing fine for a minute and more: most likely something
+            // outside it (waking from sleep, a driver reset), not the style
+            Log("live: " + l.Style + " ended (" + why + "); starting it again");
         else
         {
             lock (LiveFailed) LiveFailed.Add(l.Style);
@@ -252,7 +296,38 @@ static partial class Loopscape
         return code;
     }
     // attach failures (exit 9) this session: one gets a retry in a fresh window, after that the style plays its video
-    static int liveAttachFailures;   // (main loop thread only)
+    static int liveAttachFailures;   // (under liveEndGate)
+
+    // From its first frame to its end (when it exited, not when that was noticed: after a sleep that can be much later)
+    static bool DrewAMinute(LiveLaunch l)
+    {
+        DateTime? drew = l.DrewAt;
+        if (drew == null) return false;
+        DateTime end;
+        try { end = l.Proc.ExitTime; } catch { end = DateTime.Now; }
+        return (end - drew.Value).TotalSeconds > 60;
+    }
+
+    // Retries after endings from outside (NoteLiveEnd): up to 3 events in 10 minutes per style. An event is the
+    // renderers that end within 30 s of its first (one wake, one driver reset), each monitor once.
+    // (Under liveEndGate.)
+    class LiveRetryEvent { public long At; public readonly HashSet<object> Monitors = new HashSet<object>(); }
+    static readonly Dictionary<string, List<LiveRetryEvent>> liveRetries = new Dictionary<string, List<LiveRetryEvent>>(StringComparer.OrdinalIgnoreCase);
+    static readonly Stopwatch liveRetryClock = Stopwatch.StartNew();   // not the wall clock, which can be set forward
+    static bool LiveRetryAllowed(string style, object monitor)
+    {
+        long now = liveRetryClock.ElapsedMilliseconds;
+        List<LiveRetryEvent> events;
+        if (!liveRetries.TryGetValue(style, out events)) liveRetries[style] = events = new List<LiveRetryEvent>();
+        var last = events.Count > 0 ? events[events.Count - 1] : null;
+        if (last != null && now - last.At < 30000 && last.Monitors.Add(monitor)) return true;   // the same event
+        events.RemoveAll(e => now - e.At > 600000);
+        if (events.Count >= 3) return false;
+        var ev = new LiveRetryEvent { At = now };
+        ev.Monitors.Add(monitor);
+        events.Add(ev);
+        return true;
+    }
 
     // Whether a renderer that ended by itself may have left its window unable to take another one: anything but an
     // exit before it attached (bad command line, no graphics chip, bad style data, no pipe) or a clean quit
