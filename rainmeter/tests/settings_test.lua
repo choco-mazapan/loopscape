@@ -247,6 +247,15 @@ return {
     t.check(var(skin, 'Tab') == tab, 'Ctrl+Tab should not switch tabs while typing')
   end },
 
+  { 'Colors tab: before Loopscape has listed the colours, Custom starts from the original ones', function(t)
+    local skin = panel(t)
+    local function chosen(style) return (var(skin, 'WallColors') or ''):match(style .. ':([%w%-]+)') end
+    run(skin, "ShowTab('Colors')")
+    run(skin, 'PickColorStyle(2)')   -- riso: grey steps would be black paper, on which no ink prints
+    run(skin, 'PickColor(7)')
+    t.check(chosen('riso') == 'custom-f5f0e3-f5437d-0c8491', 'riso Custom should start from the original colours, got ' .. tostring(chosen('riso')))
+  end },
+
   { 'Colors tab: Custom keeps colours of your own, typed into its chips, and broken ones fall back', function(t)
     local skin = panel(t)
     local function shown(name) return not skin.meters[name:lower()]:hidden() end
@@ -370,6 +379,25 @@ return {
     run(skin, 'PickColorStyle(2)')
     run(skin, 'ColorGradients()'); run(skin, 'PickDropdown(1)')   -- Sunset
     t.check(chosen('riso') == 'custom-fff1e0-e0503a-5a1a6b', 'Sunset should fill riso\'s three chips, got ' .. tostring(chosen('riso')))
+    -- riso's inks can only darken the paper: every gradient's inks print, and an ink lighter than the paper gets a note
+    local function note() return skin:option('MeterColorCustomNote', 'Text') or '' end
+    for i = 1, 8 do
+      run(skin, 'ColorGradients()'); run(skin, 'PickDropdown(' .. i .. ')')
+      t.check(not note():find('paper,', 1, true), 'gradient ' .. i .. ' should print both inks on riso (' .. tostring(chosen('riso')) .. '): ' .. note())
+    end
+    t.check(chosen('riso') == 'custom-fff0f8-ff71ce-01cdfe', 'the last gradient should be Vaporwave, got ' .. tostring(chosen('riso')))
+    run(skin, "EditField('chip1')"); skin:setVariable('TextInput', '1a0533')
+    run(skin, 'FieldEntered()'); run(skin, 'EndEdit()')
+    t.check(note():find("Ink 1 is no darker than the paper, so it won't show", 1, true) ~= nil, 'dark paper should get the note that ink 1 does not show, note: ' .. note())
+    run(skin, "EditField('chip1')"); skin:setVariable('TextInput', '808080')
+    run(skin, 'FieldEntered()'); run(skin, 'EndEdit()')
+    run(skin, "EditField('chip2')"); skin:setVariable('TextInput', 'ff0000')
+    run(skin, 'FieldEntered()'); run(skin, 'EndEdit()')
+    t.check(note():find('Ink 1 is lighter than the paper in part, so it prints darker', 1, true) ~= nil, 'red on grey should get the note that ink 1 prints darker, note: ' .. note())
+    run(skin, "EditField('chip1')"); skin:setVariable('TextInput', 'ffffff')
+    run(skin, 'FieldEntered()'); run(skin, 'EndEdit()')
+    t.check(not note():find('paper,', 1, true), 'white paper should clear the note, note: ' .. note())
+    run(skin, 'ColorGradients()'); run(skin, 'PickDropdown(1)')   -- Sunset again, for the saved colours below
 
     -- saved colours: save, change, load back, delete; in their own file, so a widget profile does not overwrite them
     run(skin, 'ColorSaved()'); run(skin, 'PickDropdown(1)')

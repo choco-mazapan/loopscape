@@ -817,15 +817,20 @@ local COLOR_TILES = 7                                  -- MeterCTile1..7: the pr
 local CUSTOM_TILE = COLOR_TILES + 1                    -- MeterCTile8: Custom
 local CHIPS = 6                                        -- MeterCChip1..6: the custom colours
 -- Each style's colours, in ColorVariants.cs's order: the chips' names, which three the Custom tile's swatches show
--- (as its Style.Swatch), and the note under the chips
+-- (as its Style.Swatch), its original colours (as colors.txt lists them; Custom starts from these before Loopscape
+-- has written colors.txt) and the note under the chips
 local CUSTOM = {
   halftone = { names = { 'Back', '1', '2', '3', '4', '5' }, swatch = { 3, 4, 6 },
+               original = { '030408', '03050f', '051a4c', '0f52a6', '73b2e0', 'edf2e0' },
                note = 'The background, then the dots from dark (1) to light (5)' },
   riso     = { names = { 'Paper', 'Ink 1', 'Ink 2' }, swatch = { 1, 2, 3 },
+               original = { 'f5f0e3', 'f5437d', '0c8491' },
                note = 'The paper and the two inks printed on it' },
   moon     = { names = { 'Sky', 'Dark', 'Light' }, swatch = { 1, 2, 3 },
+               original = { '030408', '4c5c8f', 'f2f0db' },
                note = 'The sky, then the moon\'s dots from dark to light' },
   ['code-rain'] = { names = { 'Back', '1', '2', '3', '4', '5' }, swatch = { 3, 4, 6 },
+               original = { '05090a', '05090a', '254d40', '44846b', '78bb97', 'cbe8cc' },
                note = 'The background, then the letters from dim (1) to bright (5)' },
 }
 local colorOpts = {}      -- style -> list of { id, label, sw = swatch colours, all = every colour }
@@ -885,6 +890,28 @@ local function customColors(style, id)
 end
 local function customId(colors) return 'custom-' .. table.concat(colors, '-') end
 
+-- Riso waves' inks multiply the paper (ColorVariants.cs Inks), so an ink can only darken it: in red, green or blue,
+-- an ink lighter than the paper prints as the paper. An ink no darker than the paper in any of them prints nothing
+-- (neon inks on dark paper); one lighter in some of them prints, but darker and duller than chosen (red on grey
+-- prints dark red). The note under the chips says which, for the first such ink; nil when both inks print as chosen.
+-- A few levels either way (8 of 255 for "nothing", 24 for "duller") don't show.
+local function lightInkNote(style, colors)
+  if style ~= 'riso' or not colors then return nil end
+  local function ch(h, i) return tonumber(h:sub(2 * i - 1, 2 * i), 16) or 0 end
+  for k = 2, 3 do
+    local darker, lighter = false, false
+    for i = 1, 3 do
+      local d = ch(colors[k], i) - ch(colors[1], i)
+      if d < -8 then darker = true end
+      if d > 24 then lighter = true end
+    end
+    local name = CUSTOM.riso.names[k]
+    if not darker then return name .. " is no darker than the paper, so it won't show: inks only darken the paper." end
+    if lighter then return name .. ' is lighter than the paper in part, so it prints darker: inks only darken the paper.' end
+  end
+  return nil
+end
+
 -- "halftone:ember,riso:custom-..." as a table: style -> option. Entries that aren't "style:option" through and
 -- through, and broken custom colours, are left out, as Loopscape leaves them out (ColorVariants.cs Parse).
 local function readChoice(text)
@@ -935,9 +962,9 @@ local function customFor(style)
       if o.id == want and #o.all == #c.names then return o.all end
     end
   end
-  -- (no colors.txt yet: grey steps)
+  -- (no colors.txt yet: the original colours. Grey steps gave Riso waves black paper, which no ink shows on.)
   list = {}
-  for k = 1, #c.names do list[k] = string.rep(string.format('%02x', math.floor((k - 1) * 255 / (#c.names - 1))), 3) end
+  for k, h in ipairs(c.original) do list[k] = h end
   return list
 end
 
@@ -1034,7 +1061,7 @@ showColors = function()
       SKIN:Bang('!HideMeter', m); SKIN:Bang('!HideMeter', 'MeterCChipName' .. k)
     end
   end
-  setText('MeterColorCustomNote', colors and (c.note .. '. Click one to pick a colour, or try a gradient.')
+  setText('MeterColorCustomNote', colors and (lightInkNote(colorStyle, colors) or (c.note .. '. Click one to pick a colour, or try a gradient.'))
                                   or 'Custom: pick colours of your own')
   -- Gradients and Saved colours, for any style that has custom colours (hidden ones get no action: Tab skips them)
   for _, p in ipairs({ { 'MeterColorGradients', 'ColorGradients()' }, { 'MeterColorSaved', 'ColorSaved()' } }) do
@@ -1365,7 +1392,12 @@ end
 -- background and letters from dim to bright (Halftone's colours).
 -- Halftone's darkest areas are dots of colour 1, so as in its presets (ColorVariants.cs) colour 1 is the background
 -- a quarter of the way to the gradient's darkest colour, and dots 2-5 are the gradient's four brightest colours.
--- A colour 1 far from the background showed up as a field of visible dots where the original is black.
+-- A colour 1 far from the background showed up as a field of visible dots where the original is black. Pastel is
+-- printed on light paper instead: its dots go from peach to lavender, darker toward the brightest corner, so they
+-- stand out from the paper there (light dots on it were barely visible).
+-- Riso waves' inks multiply the paper, so an ink can only darken it: no ink here is lighter than its paper in red,
+-- green or blue by more than a few levels (Synthwave's neon inks on dark paper printed nothing). Halftone moon's ramp from dark to light brightens
+-- all the way (Synthwave's pink is deep, or the dots just past the shadow would darken first).
 local GRADIENTS = {
   { name = 'Sunset',    halftone = '1a0b2e 260d39 9c2a5b e0503a f59b42 ffe08a', riso = 'fff1e0 e0503a 5a1a6b', moon = '1a0b2e 9c2a5b ffd38a',
                   ['code-rain'] = '1a0b2e 260d39 9c2a5b e0503a f59b42 ffe08a' },
@@ -1375,9 +1407,9 @@ local GRADIENTS = {
                   ['code-rain'] = '0d0716 1b0626 3b528b 21918c 5ec962 fde725' },
   { name = 'Magma',     halftone = '050310 120628 8c2981 de4968 fe9f6d fcfdbf', riso = 'fcf6e6 de4968 3b0f70', moon = '050310 8c2981 fcfdbf',
                   ['code-rain'] = '050310 120628 8c2981 de4968 fe9f6d fcfdbf' },
-  { name = 'Synthwave', halftone = '120024 190332 7a1fa2 ff2e97 ff9e3d fff36b', riso = '1a0533 ff2e97 22e3ff', moon = '120024 ff2e97 22e3ff',
+  { name = 'Synthwave', halftone = '120024 190332 7a1fa2 ff2e97 ff9e3d fff36b', riso = 'fff5ff ff2e97 22e3ff', moon = '120024 a01e66 22e3ff',
                   ['code-rain'] = '120024 190332 7a1fa2 ff2e97 ff9e3d fff36b' },
-  { name = 'Pastel',    halftone = 'fffaf5 e6dfe9 c3a5d9 f4b6c2 ffd6a5 fdffb6', riso = 'fffaf5 f4a6b8 9fc8e8', moon = '3c3f66 b8a4e3 fde2f3',
+  { name = 'Pastel',    halftone = 'fffaf5 fbf1ef ffd6a5 f4b6c2 c3a5d9 9d8fc6', riso = 'fffaf5 f4a6b8 9fc8e8', moon = '3c3f66 b8a4e3 fde2f3',
                   ['code-rain'] = 'fffaf5 e6dfe9 c3a5d9 f4b6c2 ffd6a5 fdffb6' },
   { name = 'Mono',      halftone = '0a0a0a 141414 666666 999999 cccccc ffffff', riso = 'f2f0ea 1a1a1a 8a8a8a', moon = '000000 555555 f0f0f0',
                   ['code-rain'] = '0a0a0a 141414 666666 999999 cccccc ffffff' },

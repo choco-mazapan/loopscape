@@ -174,7 +174,7 @@ static class ColorVariants
         riso.Options.Add(new Option("sunrise", "Sunrise", Hexes("#F5F0E3", "#FF6C2F", "#2F5FD0")));
         riso.Options.Add(new Option("mint", "Mint & violet", Hexes("#F5F0E3", "#00A95C", "#765BA7")));
         riso.Options.Add(new Option("sunflower", "Sunflower", Hexes("#F5F0E3", "#FFB511", "#3255A4")));
-        riso.Options.Add(new Option("kraft", "Kraft", Hexes("#D9C3A0", "#E8452C", "#1D2F5C")));
+        riso.Options.Add(new Option("kraft", "Kraft", Hexes("#D9C3A0", "#D9452C", "#1D2F5C")));   // red ink no lighter than the paper: inks only darken it (Inks)
         riso.Options.Add(new Option("mono", "Mono", Hexes("#F2F0EA", "#A0A0A0", "#2B2B2B")));
         list.Add(riso);
 

@@ -799,27 +799,34 @@ class SettingsForm : Form
     // colours, so picking a preset doesn't lose them. Saved colour sets are in @Resources\ColorSets.txt.
 
     static readonly string[] ColorStyles = { "halftone", "riso", "moon", "code-rain" };
-    class CustomInfo { public string[] Names; public int[] Swatch; public string Note; }
+    class CustomInfo { public string[] Names; public int[] Swatch; public string Note; public string[] Original; }
     static readonly Dictionary<string, CustomInfo> Custom = new Dictionary<string, CustomInfo> {
-        { "halftone", new CustomInfo { Names = new[] { "Back", "1", "2", "3", "4", "5" }, Swatch = new[] { 3, 4, 6 }, Note = "The background, then the dots from dark (1) to light (5)" } },
-        { "riso", new CustomInfo { Names = new[] { "Paper", "Ink 1", "Ink 2" }, Swatch = new[] { 1, 2, 3 }, Note = "The paper and the two inks printed on it" } },
-        { "moon", new CustomInfo { Names = new[] { "Sky", "Dark", "Light" }, Swatch = new[] { 1, 2, 3 }, Note = "The sky, then the moon's dots from dark to light" } },
-        { "code-rain", new CustomInfo { Names = new[] { "Back", "1", "2", "3", "4", "5" }, Swatch = new[] { 3, 4, 6 }, Note = "The background, then the letters from dim (1) to bright (5)" } },
+        { "halftone", new CustomInfo { Names = new[] { "Back", "1", "2", "3", "4", "5" }, Swatch = new[] { 3, 4, 6 }, Note = "The background, then the dots from dark (1) to light (5)",
+                                      Original = new[] { "030408", "03050f", "051a4c", "0f52a6", "73b2e0", "edf2e0" } } },
+        { "riso", new CustomInfo { Names = new[] { "Paper", "Ink 1", "Ink 2" }, Swatch = new[] { 1, 2, 3 }, Note = "The paper and the two inks printed on it",
+                                  Original = new[] { "f5f0e3", "f5437d", "0c8491" } } },
+        { "moon", new CustomInfo { Names = new[] { "Sky", "Dark", "Light" }, Swatch = new[] { 1, 2, 3 }, Note = "The sky, then the moon's dots from dark to light",
+                                  Original = new[] { "030408", "4c5c8f", "f2f0db" } } },
+        { "code-rain", new CustomInfo { Names = new[] { "Back", "1", "2", "3", "4", "5" }, Swatch = new[] { 3, 4, 6 }, Note = "The background, then the letters from dim (1) to bright (5)",
+                                       Original = new[] { "05090a", "05090a", "254d40", "44846b", "78bb97", "cbe8cc" } } },
     };
-    // Ready-made gradients for the custom colours: name, then each style's colours
+    // Ready-made gradients for the custom colours: name, then Halftone's, Riso waves', Halftone moon's and (when it
+    // differs from Halftone's) Code rain's colours. As in the old panel (settings.lua GRADIENTS): Riso waves' inks only
+    // darken the paper, so no ink is lighter than its paper (Synthwave's inks are on pale lilac paper); Halftone's
+    // Pastel dots go from peach to lavender, darker toward the bright corner; Halftone moon's ramp brightens all the way.
     static readonly string[][] Gradients = {
         new[] { "Sunset", "1a0b2e 260d39 9c2a5b e0503a f59b42 ffe08a", "fff1e0 e0503a 5a1a6b", "1a0b2e 9c2a5b ffd38a" },
         new[] { "Ocean", "031a2b 042438 0a7c8c 2eb5a8 8de0c8 e6fff5", "eef7f6 0a6c8c 053050", "031a2b 0a6c8c bff3ec" },
         new[] { "Viridis", "0d0716 1b0626 3b528b 21918c 5ec962 fde725", "f7f7e8 21918c 440154", "0d0716 3b528b fde725" },
         new[] { "Magma", "050310 120628 8c2981 de4968 fe9f6d fcfdbf", "fcf6e6 de4968 3b0f70", "050310 8c2981 fcfdbf" },
-        new[] { "Synthwave", "120024 190332 7a1fa2 ff2e97 ff9e3d fff36b", "1a0533 ff2e97 22e3ff", "120024 ff2e97 22e3ff" },
-        new[] { "Pastel", "fffaf5 e6dfe9 c3a5d9 f4b6c2 ffd6a5 fdffb6", "fffaf5 f4a6b8 9fc8e8", "3c3f66 b8a4e3 fde2f3" },
+        new[] { "Synthwave", "120024 190332 7a1fa2 ff2e97 ff9e3d fff36b", "fff5ff ff2e97 22e3ff", "120024 a01e66 22e3ff" },
+        new[] { "Pastel", "fffaf5 fbf1ef ffd6a5 f4b6c2 c3a5d9 9d8fc6", "fffaf5 f4a6b8 9fc8e8", "3c3f66 b8a4e3 fde2f3", "fffaf5 e6dfe9 c3a5d9 f4b6c2 ffd6a5 fdffb6" },
         new[] { "Mono", "0a0a0a 141414 666666 999999 cccccc ffffff", "f2f0ea 1a1a1a 8a8a8a", "000000 555555 f0f0f0" },
         new[] { "Vaporwave", "1b1035 2f174c b967ff ff71ce 01cdfe 05ffa1", "fff0f8 ff71ce 01cdfe", "1b1035 b967ff 01cdfe" },
     };
     static string[] GradientFor(string[] g, string style)
     {
-        string s = style == "riso" ? g[2] : style == "moon" ? g[3] : g[1];   // halftone and code rain share theirs
+        string s = style == "riso" ? g[2] : style == "moon" ? g[3] : style == "code-rain" && g.Length > 4 ? g[4] : g[1];   // code rain shares Halftone's unless it has its own
         return s.Split(' ');
     }
 
@@ -896,9 +903,8 @@ class SettingsForm : Form
         foreach (string want in new[] { chosen ?? "original", "original" })
             foreach (var o in opts ?? new List<ColorOption>())
                 if (o.Id == want && o.All.Length == c.Names.Length) return o.All;
-        var grey = new string[c.Names.Length];
-        for (int k = 0; k < grey.Length; k++) { int v = k * 255 / (grey.Length - 1); grey[k] = v.ToString("x2") + v.ToString("x2") + v.ToString("x2"); }
-        return grey;
+        // (no colors.txt yet: the original colours. Grey steps gave Riso waves black paper, which no ink shows on.)
+        return (string[])c.Original.Clone();
     }
 
     bool ChooseColor(string style, string id)
@@ -990,6 +996,8 @@ class SettingsForm : Form
         var info = Custom[colorStyle];
         var colors = CustomFor(colorStyle, opts);
         AddText(info.Note + ". Click a colour to change it.", Theme.Sub);
+        string inkNote = LightInkNote(colorStyle, colors);
+        if (inkNote != null) AddText(inkNote, Theme.Warn);
         int cx = x0;
         for (int i = 0; i < colors.Length; i++)
         {
@@ -1015,6 +1023,29 @@ class SettingsForm : Form
         sets.Click += delegate { ShowMenu(SetsMenu(colors), sets); };
         foreach (var b in new[] { type, grad, sets }) { b.Location = new Point(bx, y); content.Controls.Add(b); bx += b.Width + Theme.Px(8); }
         y += type.Height + Theme.Px(8);
+    }
+
+    // Riso waves' inks multiply the paper (ColorVariants.cs Inks), so an ink can only darken it: in red, green or blue,
+    // an ink lighter than the paper prints as the paper. An ink no darker than the paper in any of them prints nothing;
+    // one lighter in some of them prints darker and duller than chosen. Says which, for the first such ink; null when
+    // both print as chosen. A few levels either way (8 of 255, and 24) don't show. (As settings.lua lightInkNote.)
+    static string LightInkNote(string style, string[] colors)
+    {
+        if (style != "riso" || colors == null || colors.Length < 3 || colors.Take(3).Any(h => h == null || !Regex.IsMatch(h, "^[0-9a-fA-F]{6}$"))) return null;
+        for (int k = 1; k <= 2; k++)
+        {
+            bool darker = false, lighter = false;
+            for (int i = 0; i < 3; i++)
+            {
+                int d = Convert.ToInt32(colors[k].Substring(2 * i, 2), 16) - Convert.ToInt32(colors[0].Substring(2 * i, 2), 16);
+                if (d < -8) darker = true;
+                if (d > 24) lighter = true;
+            }
+            string name = Custom["riso"].Names[k];
+            if (!darker) return name + " is no darker than the paper, so it won't show: inks only darken the paper.";
+            if (lighter) return name + " is lighter than the paper in part, so it prints darker: inks only darken the paper.";
+        }
+        return null;
     }
 
     void ShowMenu(DarkMenu m, Control under)
