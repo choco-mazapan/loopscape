@@ -14,9 +14,14 @@ PRESETS = {
     "pixel":       dict(cell=9,  shape="square", dot=0.78, bg="soft", levels=6, bayer=4, sat=0.75, bright=1.05, contrast=1.1),
     # the photo at half strength with a halftone of itself on top, recoloured by a gradient map (see screen_print)
     "screenprint": dict(cell=7,  grad=("#2A0B03", "#C0601F", "#FFF4E2"), mix=0.5, contrast=1.1),
+    # real characters (see ascii_art): green on black, ink on paper, and the screenprint colours
+    "ascii-terminal": dict(cell=14, shape="ascii", duo=("#09120E", "#A6D8AE"), ink="light", contrast=1.1),
+    "ascii-paper":    dict(cell=16, shape="ascii", duo=("#39342E", "#EEE6D7"), ink="dark", contrast=1.1),
+    "ascii-print":    dict(cell=14, shape="ascii", grad=("#2A0B03", "#C0601F", "#FFF4E2"), mix=0.75, contrast=1.1),
 }
 DEFAULTS = dict(cell=12, shape="circle", dot=0.8, bg="black", blur=0, sat=1.0, bright=1.0, contrast=1.0,
-                glow=0.0, levels=0, bayer=8, duo=None, stretch=False, width=1512, grad=None, mix=0.5)
+                glow=0.0, levels=0, bayer=8, duo=None, stretch=False, width=1512, grad=None, mix=0.5,
+                font="jetbrains", ramp="calm", ink="light", glyph_aspect=0.64, glyph_scale=0.85, cell_h=None)
 
 def bayer(n):
     m = np.array([[0]])
@@ -85,6 +90,131 @@ def screen_print(img, cell, grad, mix, stretch=False):
     return Image.fromarray((np.clip(rgb, 0, 1) * 255 + 0.5).astype(np.uint8))
 
 
+# ---------- ASCII: real characters from a font, one per cell, chosen by how much ink they put down ----------
+# (designed with ChatGPT gpt-6.2-astra)
+FONT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir, "fonts")
+FONTS = {"jetbrains": "JetBrainsMono.ttf", "grotesk": "SpaceGrotesk-Medium.ttf",   # all SIL OFL 1.1, in ../fonts
+         "pixel": "GeistPixel-Circle.ttf"}
+RAMP_POOL = " .`',:;-~_=+!*^ivxzcoeasunrOCQ0AKXUZ8B&%$#NMW@"   # no slashes or bars: they flash as edges move
+RAMPS = {"calm": 10, "detailed": 16}
+_ATLAS = {}
+
+
+def font_path(font):
+    if font in FONTS:
+        path = os.path.normpath(os.path.join(FONT_DIR, FONTS[font]))
+    else:
+        path = os.path.abspath(font)
+    if not os.path.isfile(path):
+        raise ValueError(f"can't find the font {path} (use {', '.join(FONTS)} or a .ttf/.otf file)")
+    return path
+
+
+def glyph_atlas(cw, ch, font="jetbrains", scale=0.85, ramp="calm"):
+    """Characters drawn at 4x and averaged down to cw x ch, all at one font size (the widest fits the width, all of
+    them together fit `scale` of the height, on one shared baseline), and the ones whose ink coverage is closest to
+    evenly spaced steps from blank to the densest. Returns (alpha masks n x ch x cw, coverage n, characters),
+    lightest first. Kept per process, so each worker builds it once."""
+    path, ss = font_path(font), 4
+    key = (cw, ch, path, scale, ramp)
+    if key in _ATLAS:
+        return _ATLAS[key]
+    from PIL import ImageDraw, ImageFont
+    W, H = cw * ss, ch * ss
+
+    def fits(size):
+        f = ImageFont.truetype(path, size)
+        boxes = [f.getbbox(c, anchor="ls") for c in RAMP_POOL if c != " "]
+        wide = max(b[2] - b[0] for b in boxes)
+        top, bottom = min(b[1] for b in boxes), max(b[3] for b in boxes)
+        return wide <= W - 2 * ss and bottom - top <= scale * H, f, boxes, top, bottom
+
+    lo, hi = 1, H * 2               # largest size that fits
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if fits(mid)[0]:
+            lo = mid
+        else:
+            hi = mid - 1
+    ok, f, boxes, top, bottom = fits(lo)
+    if not ok:
+        raise ValueError(f"characters can't fit in a {cw}x{ch} cell; use a bigger cell")
+    base = (H - (bottom - top)) / 2 - top           # the whole set's height centred: '.' sits low, '-' mid
+    masks, cover = [], []
+    for c in RAMP_POOL:
+        im = Image.new("L", (W, H), 0)
+        if c != " ":
+            b = f.getbbox(c, anchor="ls")
+            ImageDraw.Draw(im).text(((W - (b[2] - b[0])) / 2 - b[0], base), c, font=f, fill=255, anchor="ls")
+        m = np.asarray(im.resize((cw, ch), Image.BOX), np.float32) / 255
+        masks.append(m)
+        cover.append(float(m.mean()))
+    cover = np.array(cover)
+    n = RAMPS.get(ramp, 10)
+    picked = []
+    for t in np.linspace(0, cover.max(), n):        # nearest unused character to each step; ties go to the earlier
+        order = np.argsort(np.abs(cover - t), kind="stable")     # (more legible) one in the pool
+        j = next((int(j) for j in order                 # skipping ones too close to a character already picked
+                  if all(abs(cover[j] - cover[k]) > 0.004 for k in picked)), None)
+        if j is not None:
+            picked.append(j)
+    picked.sort(key=lambda j: cover[j])
+    out = (np.stack([masks[j] for j in picked]), cover[picked], "".join(RAMP_POOL[j] for j in picked))
+    _ATLAS[key] = out
+    return out
+
+
+def ascii_art(img, p):
+    """ASCII look: the picture as a grid of characters (cw wide, ch tall), each picked by its cell's brightness.
+    Light ink on a dark ground by default (`ink` "dark": dark ink on paper, where bright areas go blank)."""
+    cw = max(2, int(p["cell"]))
+    ch = max(2, int(p.get("cell_h") or round(cw / p["glyph_aspect"])))
+    W0, H0 = img.size
+    gw, gh = -(-W0 // cw), -(-H0 // ch)            # whole cells; partial ones at the edges are padded, then cut off
+    if (gw * cw, gh * ch) != (W0, H0):
+        img = Image.fromarray(np.pad(np.asarray(img), ((0, gh * ch - H0), (0, gw * cw - W0), (0, 0)), mode="edge"))
+    masks, cover, _ = glyph_atlas(cw, ch, p["font"], p["glyph_scale"], p["ramp"])
+    g = np.asarray(img.resize((gw, gh), Image.BOX), np.float32) / 255
+    lum = g @ np.array([.299, .587, .114], np.float32)
+    # the character follows a slightly smoothed brightness (the colour doesn't), so small moving details don't make
+    # characters flick back and forth
+    pad = np.pad(lum, 1, mode="edge")
+    near = (pad[:-2, 1:-1] + 2 * lum + pad[2:, 1:-1]) / 4
+    near = np.pad(near, ((0, 0), (1, 1)), mode="edge")
+    near = (near[:, :-2] + 2 * lum + near[:, 2:]) / 4
+    t = 0.75 * lum + 0.25 * near
+    dark_ink = p["ink"] == "dark"
+    if dark_ink:
+        t = 1 - t
+    target = cover[0] + np.clip(t, 0, 1) * (cover[-1] - cover[0])
+    idx = np.searchsorted((cover[1:] + cover[:-1]) / 2, target)
+    alpha = masks[idx].transpose(0, 2, 1, 3).reshape(gh * ch, gw * cw)        # (rows, cols, ch, cw) -> picture
+    if p["grad"]:
+        if len(p["grad"]) < 2:
+            raise ValueError("grad needs at least two colours")
+        full = np.asarray(img.convert("L"), np.float32) / 255
+        mix = float(np.clip(p["mix"], 0, 1))
+        grey = (1 - mix) * full + mix * (1 - alpha if dark_ink else alpha)
+        stops = np.array([hex_rgb(c) for c in p["grad"]], np.float32)
+        lut = np.stack([np.interp(np.linspace(0, 1, 256), np.linspace(0, 1, len(stops)), stops[:, k])
+                        for k in range(3)], -1)
+        rgb = lut[np.clip(grey * 255 + 0.5, 0, 255).astype(np.uint8)]
+    elif p["duo"]:
+        d, l = (hex_rgb(c) for c in p["duo"])
+        ground, ink = (l, d) if dark_ink else (d, l)
+        rgb = ground + (ink - ground) * alpha[..., None]
+    else:
+        # each character in its cell's colour, lifted a little so dark areas still show their letters
+        inkc = 0.75 * g + 0.25 * np.array([1.0, 0.96, 0.88], np.float32)
+        inkc = np.repeat(np.repeat(inkc, ch, 0), cw, 1)
+        bg = p["bg"]
+        ground = (hex_rgb(bg) if bg.startswith("#") else
+                  np.ones(3, np.float32) if bg == "white" else np.zeros(3, np.float32))
+        rgb = ground + (inkc - ground) * alpha[..., None]
+    out = Image.fromarray((np.clip(rgb, 0, 1) * 255 + 0.5).astype(np.uint8))
+    return out if out.size == (W0, H0) else out.crop((0, 0, W0, H0))
+
+
 def apply(img, **o):
     p = {**DEFAULTS, **{k: v for k, v in o.items() if v is not None}}
     img = img.convert("RGB")
@@ -96,6 +226,8 @@ def apply(img, **o):
     img = ImageEnhance.Brightness(img).enhance(p["bright"])
     img = ImageEnhance.Contrast(img).enhance(p["contrast"])
     cell = max(1, int(p["cell"]))
+    if p["shape"] == "ascii":       # before the gradient: --grad recolours the characters, not round dots
+        return ascii_art(img, p)
     if p["grad"]:
         if len(p["grad"]) < 2:
             raise ValueError("grad needs at least two colours")
@@ -207,7 +339,12 @@ def main():
         a.add_argument("--" + k, type=int)
     for k in ("dot", "blur", "sat", "bright", "contrast", "glow", "mix"):
         a.add_argument("--" + k, type=float)
-    a.add_argument("--shape", choices=["circle", "square", "line"])
+    a.add_argument("--shape", choices=["circle", "square", "line", "ascii"])
+    a.add_argument("--font", help="ascii: jetbrains (default), grotesk, pixel, or a .ttf/.otf file")
+    a.add_argument("--ramp", choices=list(RAMPS), help="ascii: calm (10 characters, default) or detailed (16)")
+    a.add_argument("--ink", choices=["light", "dark"], help="ascii: light (on dark, default) or dark (on paper)")
+    a.add_argument("--glyph-aspect", type=float, help="ascii: character width / height, 0.55-1 (default 0.64)")
+    a.add_argument("--glyph-scale", type=float, help="ascii: how much of the height a character fills, 0.7-1 (default 0.85)")
     a.add_argument("--bg", help="black, white, soft or #hex")
     a.add_argument("--duo", nargs=2, metavar=("DARK", "LIGHT"), help="two hex colors")
     a.add_argument("--grad", nargs="+", metavar="HEX", help="screenprint: gradient map colours, dark to light")

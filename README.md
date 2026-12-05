@@ -61,17 +61,17 @@ Bouncing logo is also a night style.
 
 Halftone, Riso waves and Halftone moon come in other colours too. Pick one in **Settings → Colors**: hover a colour tile to preview it, click it to use it. The video is recoloured while it plays, so there's nothing extra to download.
 
-To use your own colours, click **Custom**, then click one of the colour chips beside it. A colour picker opens: pick a shade on the strip and the square, then click **Use**. To enter a code such as `#FF8800` or a name such as *teal*, click **Type**. Loopscape remembers your custom colours when you switch to another option.
+To use your own colours, click **Custom**, then click one of the colour chips under *Your colours*. The Windows colour picker opens: pick a shade and click **OK**. To enter a code such as `#FF8800`, right-click a chip and choose *Type a code*, or click **Type a code...** to enter all of them at once. Loopscape remembers your custom colours when you switch to another option.
 
-**Gradients** fills every chip at once from a ready-made gradient, such as Sunset, Ocean, Viridis or Vaporwave. **Saved colours** keeps the colours you like as a named set: click **+ Save these colours** to save them, click a set to load it again, or right-click a set to delete it.
+**Gradients** fills every chip at once from a ready-made gradient, such as Sunset, Ocean, Viridis or Vaporwave. **Saved colours** keeps the colours you like as a named set: choose *Save these colours...* to save them, click a set to load it again, or use its *Delete* item to remove it.
 
-![The Colors tab with Riso waves on custom colours: the Gradients list open on the left, the colour picker open on the right](screenshots/colors-tab.png)
+![The settings window's Colors page: a style picked at the top, and its colour options below](screenshots/colors-tab.png)
 
 ## Widgets
 
 All widgets live in `Documents\Rainmeter\Skins\Loopscape`. Clock, Network and Now Showing start visible; the others start hidden. Show or hide any of them from the cards in **Settings → Widgets**, which show each widget in the view it's in.
 
-Each widget's picture below shows its **Full** view on the left and its **Simple** view on the right, with the same sample data the Settings panel uses (12:00 on Thursday 31 December, overcast in Lisbon, "Home Wi‑Fi"). Middle-click or right-click a widget to switch views.
+Each widget's picture below shows its **Full** view on the left and its **Simple** view on the right, with the same sample data the settings window uses (12:00 on Thursday 31 December, overcast in Lisbon, "Home Wi‑Fi"). Middle-click or right-click a widget to switch views.
 
 ### Clock
 
@@ -129,7 +129,7 @@ This month with today circled. Scroll over it to see other months. The week star
 
 ### Placement, views and looks
 
-**Placement.** Each wallpaper style suggests a calm spot for the widgets. Turn on Settings → Wallpaper → *Move widgets with wallpaper* and they move there when the style changes (it's off by default). Drop a widget near a screen spot, or next to another widget's edge or corners, and it snaps there; anywhere else it lines up on a grid. Widgets stacked on each other move together and share one width. The calendar stacks only in its Simple view; its full month stands on its own. On the right side of the screen, the widgets line up with the right edge: Sun & Moon and Rain right-align their text, the calendar right-aligns its heading and details (the grid of days stays as it is), and the clock and Now Showing mirror their layout. Settings → Config sets how close a drop has to land to snap, a grid for drops that land elsewhere, matching widths, the height of the bottom snap spots (above the taskbar, over it, at the screen edge, or any number of pixels), and room for a bar at the top of the screen so widgets stay below it.
+**Placement.** Each wallpaper style suggests a calm spot for the widgets. Turn on Settings → Wallpaper → *Move widgets with wallpaper* and they move there when the style changes (it's off by default). Drop a widget near a screen spot, or next to another widget's edge or corners, and it snaps there; anywhere else it lines up on a grid. Widgets stacked on each other move together and share one width. The calendar stacks only in its Simple view; its full month stands on its own. On the right side of the screen, the widgets line up with the right edge: Sun & Moon and Rain right-align their text, the calendar right-aligns its heading and details (the grid of days stays as it is), and the clock and Now Showing mirror their layout. Settings → Options sets how close a drop has to land to snap, a grid for drops that land elsewhere, matching widths, the height of the bottom snap spots (above the taskbar, over it, at the screen edge, or any number of pixels), and room for a bar at the top of the screen so widgets stay below it.
 
 **Views.** Middle-click a widget, or right-click it, to pick a view. Every widget has Full and Simple; the Clock also has Compact and Time only, and Network has Speeds.
 
@@ -137,11 +137,11 @@ This month with today circled. Scroll over it to see other months. The week star
 
 **Size.** Settings → Look → *Widget size* makes the widgets bigger. On *Auto* they grow with the screen: 100% up to 1080p, 125% at 1440p, 200% at 4K. You can also pick a fixed size from 100% to 250%.
 
-**Profiles.** Settings → Profiles saves everything in the panel, plus each widget's view, to one of three slots. Load a slot to switch back to that setup.
+**Profiles.** Settings → Profiles saves your widget settings, plus each widget's view, to one of three slots. Load a slot to switch back to that setup.
 
 ## Using Loopscape
 
-Click the Loopscape tray icon to open the widgets' Settings panel, or right-click it for the menu. While the panel is open it has its own taskbar button and shows up in Alt+Tab. When the panel is the active window, the arrow keys, Page Up, Page Down, Home and End scroll a long tab, and Ctrl+Tab and Ctrl+Shift+Tab switch tabs. Tab and Shift+Tab move an outline from one setting or tile to the next, and Enter or Space does what a click on it would: it toggles the value, opens its list, or picks the tile. Esc takes the outline away. In an open list, the arrows move the highlight, Enter or Space picks the highlighted item and Esc closes the list. The keys come from Loopscape, so the panel works with the mouse only when Loopscape isn't running.
+Click the Loopscape tray icon to open the settings window, or right-click it for the menu (its *Settings* item, and each widget's right-click menu, open the same window). Every setting is there, on pages down the left side: Wallpaper, Colors, Rotation, Live styles, Widgets, Options, Look, Profiles and About. Changes apply as you make them; there's no Save button. If Loopscape isn't running, the window still saves your choices, and you see them when it starts. Earlier versions had these settings in a panel drawn by Rainmeter.
 
 ### Pick and rotate styles
 
@@ -159,14 +159,15 @@ Click the Loopscape tray icon to open the widgets' Settings panel, or right-clic
 
 ### Other settings
 
-- **Weather location:** Settings → Config → *Weather location*. Type a city, or use Windows location.
-- **Clock format, date format and temperature unit:** Settings → Config.
+- **Weather location:** Settings → Options → *Weather*. Type a city and press Enter, or use Windows location.
+- **Clock format, date format and temperature unit:** Settings → Options.
+- **Live styles (new, off by default):** Settings → Live styles lets styles that support it be drawn live by the graphics chip instead of played from their video: sharp at any size, and the loop never shows a seam. Each live style has a speed slider that changes it as you drag. Its colour options work as they do for the video.
 - **Start with Windows:** a checkbox in the tray menu (also in Task Manager → Startup apps).
 - **Advanced settings:** `%USERPROFILE%\Loopscape\Loopscape.ini`. It's commented, and changes apply on their own.
 
 ### Update Loopscape
 
-*Update Loopscape* is in the tray menu and in Settings → Look.
+*Update Loopscape* is in the tray menu and in Settings → About.
 
 It opens a window that asks GitHub for the newest published release and compares it with your version. Press **Update** to download its installer. That's `Loopscape-Update-<version>.exe` when the release has one: the program and widgets without the videos, so a much smaller download. Older releases only have the full `Loopscape-Setup-<version>.exe`. Loopscape checks the file against the release's `SHA256SUMS.txt` and the size and version GitHub lists, then runs it. Setup shows only its progress bar and starts the new Loopscape, which then says it was updated. It keeps your settings, where each widget is and which view it shows, your styles and videos (including a `loop.mp4` you replaced) and *Start with Windows*, and adds any settings the new version introduced. Versions 1.0.0 and older open the [newest release](https://github.com/choco-mazapan/loopscape/releases/latest) instead, so install the next version from there once.
 
@@ -176,7 +177,7 @@ A copy that wasn't installed with the setup program, such as one built from a cl
 
 If setup stops partway, it puts the previous program files back and starts the Loopscape that was running again. Before it changes anything, it saves a copy of your settings and widget layout in `%LOCALAPPDATA%\Loopscape\upgrade-backup`: `Loopscape.ini`, `Rainmeter.ini`, the widgets' `Settings.inc`, the files in `@Resources\Layout` and each widget's `.ini`. Each upgrade replaces the previous copy. To repair an installation, run the newest setup program again without uninstalling first; it keeps your settings and layout. If a widget's place or settings are still wrong, quit Rainmeter, copy the files back from `upgrade-backup` and start Rainmeter again.
 
-After it has checked once, the tray menu and Settings → Look show the result: *Loopscape is up to date* with this PC's version, or what's waiting. The result is from the last time you chose *Update Loopscape*; Loopscape doesn't check by itself.
+After it has checked once, the tray menu and Settings → About show the result: *Loopscape is up to date* with this PC's version, or what's waiting. The result is from the last time you chose *Update Loopscape*; Loopscape doesn't check by itself.
 
 ## Make your own style with Claude
 
@@ -199,7 +200,7 @@ There's no IP-address location lookup, telemetry or automatic update check. Loop
 
 | What | Where | Removed by uninstall |
 |---|---|---|
-| The program (Loopscape, mpv video player, list of downloadable styles) | `%LOCALAPPDATA%\Programs\Loopscape` | Yes |
+| The program (Loopscape, its settings window, mpv video player, the live renderer, list of downloadable styles) | `%LOCALAPPDATA%\Programs\Loopscape` | Yes |
 | Videos, stills, Loopscape.ini, log | `%USERPROFILE%\Loopscape` | If you choose to |
 | Status files Loopscape and the widgets share while they run, weather cache, the last upgrade's backup | `%LOCALAPPDATA%\Loopscape` | Yes |
 | The widgets, with your widget settings (`@Resources\Settings.inc`) and where each widget is (`@Resources\Layout`) | `Documents\Rainmeter\Skins\Loopscape` | Yes (your widget settings and layout only if you choose to) |
@@ -218,7 +219,7 @@ This section is for developers. You don't need any of it to use Loopscape.
 | Path | Contents |
 |---|---|
 | `wallpaper/` | The Loopscape launcher (`Loopscape/`, one C# file per part: `Program.cs` holds the main loop, `InstallerUpdate.cs` updates an installed copy) and the video and still renderers (`make-loop.ps1`, `styles/`). |
-| `rainmeter/Loopscape/` | The Rainmeter skin: Clock, WiFi (the Network widget), NowShowing, SunMoon, Rain, System, Calendar, Settings, ViewMenu and SnapGuides, with shared code in `@Resources` (`snap.lua` handles placement and snapping). Versions before 1.1 installed it as `Skins\LaptopInfo`; the installer moves it. |
+| `rainmeter/Loopscape/` | The Rainmeter skin: Clock, WiFi (the Network widget), NowShowing, SunMoon, Rain, System, Calendar, Settings (the old settings panel, no longer opened), ViewMenu and SnapGuides, with shared code in `@Resources` (`snap.lua` handles placement and snapping). Versions before 1.1 installed it as `Skins\LaptopInfo`; the installer moves it. |
 | `rainmeter/WeatherFetch.cs`, `rainmeter/WifiInfo.cs` | Helpers the skin calls. |
 | `rainmeter/gen-settings-ini.ps1` | Generates `Settings/Settings.ini`. Edit the script, not the generated file. |
 | `build/` | `build.ps1` compiles everything with the C# compiler built into Windows (.NET Framework 4.x). `stage.ps1` and `make-styles-release.ps1` prepare a release. |
@@ -241,7 +242,7 @@ Clone the repository and run `.\sync.ps1`. To update, run `git pull` and then `.
 
 The skin ships defaults; your choices live in files that installs and `sync.ps1` never replace:
 
-- `@Resources\Settings.inc` holds the Settings panel's choices. `Loopscape.exe` adds the keys a newer version introduced, with their comments, and never changes a value: at every start, and when the installer or `sync.ps1` runs `Loopscape.exe --merge-settings`. The templates it adds them from (`wallpaper\Loopscape.ini` and `rainmeter\Loopscape\@Resources\Settings.inc`) are compiled into it (`DefaultSettings.cs`).
+- `@Resources\Settings.inc` holds the widget choices made in the settings window (`wallpaper\Settings`, built as `LoopscapeSettings.exe`). The window sends each change to Loopscape, which writes the file; it writes the file itself only while Loopscape isn't running. `Loopscape.exe` adds the keys a newer version introduced, with their comments, and never changes a value: at every start, and when the installer or `sync.ps1` runs `Loopscape.exe --merge-settings`. The templates it adds them from (`wallpaper\Loopscape.ini` and `rainmeter\Loopscape\@Resources\Settings.inc`) are compiled into it (`DefaultSettings.cs`).
 - `@Resources\Layout\<widget>.inc` holds each widget's view and place (`View`, `SnapAttach`, `SnapPlace`, `SnapSize`; `Tab` for the Settings panel). Each skin includes its layout file at the end of `[Variables]`, so the saved values override the defaults in its `.ini`, and `snap.lua` and `settings.lua` write there. Versions 1.1 and older kept these values in each widget's `.ini`; the installer and `sync.ps1` move them over once.
 
 ### Checks

@@ -1,0 +1,90 @@
+{
+ "version": 1,
+ "style": "code-rain",
+ "width": 1920,
+ "height": 1080,
+ "frames_per_loop": 960,
+ "fps": 24,
+ "seed": 7,
+ "pad": [
+  1932,
+  1100
+ ],
+ "crop": [
+  6,
+  10
+ ],
+ "cell": [
+  14,
+  22
+ ],
+ "grid": [
+  138,
+  50
+ ],
+ "laps": 1,
+ "strength": 1.0,
+ "brightness": {
+  "file": "brightness.f32",
+  "dtype": "float32",
+  "shape": [
+   50,
+   138
+  ]
+ },
+ "photo_letter": {
+  "file": "photo_letter.u8",
+  "dtype": "uint8",
+  "shape": [
+   50,
+   138
+  ]
+ },
+ "code_letter": {
+  "file": "code_letter.u8",
+  "dtype": "uint8",
+  "shape": [
+   50,
+   138
+  ]
+ },
+ "atlas": {
+  "file": "atlas.f32",
+  "dtype": "float32",
+  "shape": [
+   26,
+   22,
+   14
+  ]
+ },
+ "streams": {
+  "file": "streams.f64",
+  "dtype": "float64",
+  "shape": [
+   138,
+   5
+  ]
+ },
+ "palette": {
+  "file": "palette.f32",
+  "dtype": "float32",
+  "shape": [
+   256,
+   3
+  ]
+ },
+ "reference_frames": [
+  0,
+  1,
+  2,
+  3,
+  120,
+  240,
+  241,
+  480,
+  600,
+  720,
+  958,
+  959
+ ]
+}

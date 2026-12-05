@@ -42,6 +42,9 @@ static partial class Loopscape
         IntPtr parent = FindWallpaperHost();
         if (parent == IntPtr.Zero) return;
         displaysChanged = false;   // the layout below is the current one
+        // stills from a fade cut short when Loopscape last stopped (FadeToLive, FadeFromLive)
+        DeleteFadeStills(Dir, ".bmp");
+        DeleteFadeStills(State, ".png");
         var layout = SurfaceLayout(Displays());
         for (int i = 0; i < layout.Count; i++)
         {
@@ -53,6 +56,19 @@ static partial class Loopscape
         mainBounds = new[] { b.L, b.T, b.R - b.L, b.B - b.T };
     }
 
+    static void DeleteFadeStills(string folder, string extension)
+    {
+        string prefix = "fade-" + PipeName;
+        // The main monitor uses the pipe name alone; the others add -1, -2, and so on.
+        string pattern = @"\A" + Regex.Escape(prefix) + @"(?:-[1-9][0-9]*)?" + Regex.Escape(extension) + @"\z";
+        try
+        {
+            foreach (string file in Directory.GetFiles(folder, prefix + "*" + extension))
+                if (Regex.IsMatch(Path.GetFileName(file), pattern)) try { File.Delete(file); } catch { }
+        }
+        catch { }
+    }
+
     // The monitors changed: move the windows to the new layout. mpv keeps playing and follows its window's size. If
     // the number of surfaces changed, start over with new ones.
     static void FitSurfaces()
@@ -62,7 +78,18 @@ static partial class Loopscape
         var layout = SurfaceLayout(Displays());
         if (layout.Count != Players.Count) { Log("monitor layout changed; restarting the wallpaper"); StopPlayers(); return; }
         for (int i = 0; i < layout.Count; i++)
-            if (!SameRect(layout[i], Players[i].Surface.Bounds)) Players[i].Surface.Move(layout[i]);
+        {
+            var p = Players[i];
+            if (SameRect(layout[i], p.Surface.Bounds)) continue;
+            p.Surface.Move(layout[i]);
+            // another resolution may want the style in another size: stop it, the main loop starts it again (fading in).
+            // A live renderer follows its window's size by itself.
+            if (p.Running && !p.IsLive && p.Playing != null && !string.Equals(p.VideoFor(p.Playing), p.PlayingFile, StringComparison.OrdinalIgnoreCase))
+            {
+                Log("monitor resized; changing to " + p.VideoFor(p.Playing));
+                p.Stop();
+            }
+        }
         var b = layout[0];
         mainBounds = new[] { b.L, b.T, b.R - b.L, b.B - b.T };
     }
@@ -122,11 +149,12 @@ static partial class Loopscape
 
     static string Num(double d) { return d.ToString("0.###", CultureInfo.InvariantCulture); }
 
-    // Video filter that blends the static wallpaper over the video. opacity 1 = only the wallpaper, 0 = only the video.
+    // Video filter that blends a picture over the video: the static wallpaper, or (picture, relative to our folder) a
+    // still of a live style faded from. opacity 1 = only the picture, 0 = only the video.
     // videoLut: colour table of the video (ColorVariants), applied in the blend; "" = its own colours.
-    static string BlendFilter(int[] size, double opacity, string videoLut)
+    static string BlendFilter(int[] size, double opacity, string videoLut, string picture = "static.jpg")
     {
-        return BlendGraph("movie=static.jpg", ",scale=out_color_matrix=bt709:out_range=tv", size, opacity, "", videoLut);
+        return BlendGraph("movie=" + picture, ",scale=out_color_matrix=bt709:out_range=tv", size, opacity, "", videoLut);
     }
 
     // Colour options (ColorVariants) and the blend: mpv applies a colour table to everything it draws, so while a blend
@@ -177,6 +205,38 @@ static partial class Loopscape
         return h < 2 || w < 2 ? new[] { sw, sh } : new[] { w, h };
     }
 
+    // Sizes a style comes in besides its own styles\NAME.mp4 (1080p): styles\<height>p\NAME.mp4, e.g. 1440p\NAME.mp4,
+    // which make_style.py writes for a 1440p monitor. In subfolders they stay out of the style list, the rotation and
+    // the downloads, which only look at styles\*.mp4. Each surface plays the smallest size that still fills it without
+    // scaling up (mpv fills the surface, --panscan=1.0, so a wide one needs the width), or the largest there is.
+    // Looked up when a video starts or the monitors change, never on the main loop's tick.
+    static readonly Regex VariantFolder = new Regex(@"^[1-9][0-9]{2,3}p$", RegexOptions.IgnoreCase);
+    static string VideoFor(string video, int sw, int sh)
+    {
+        if (string.IsNullOrEmpty(video) || sw <= 0 || sh <= 0) return video;
+        try
+        {
+            string styles = Path.GetFullPath(Path.Combine(Dir, "styles"));
+            if (!string.Equals(Path.GetDirectoryName(Path.GetFullPath(video)), styles, StringComparison.OrdinalIgnoreCase))
+                return video;
+            int[] own = Mp4.VideoSize(video);
+            double vw = own != null ? own[0] : 1920, vh = own != null ? own[1] : 1080;
+            double need = Math.Ceiling(Math.Max(sh, sw * vh / vw));
+            string best = video; double bestH = vh;
+            foreach (string d in Directory.GetDirectories(styles))
+            {
+                string folder = Path.GetFileName(d);
+                if (!VariantFolder.IsMatch(folder)) continue;
+                int h = int.Parse(folder.Substring(0, folder.Length - 1), CultureInfo.InvariantCulture);
+                string f = Path.Combine(d, Path.GetFileName(video));
+                // still too small: any larger size is better; big enough: the smallest one that is
+                if ((bestH < need ? h > bestH : h >= need && h < bestH) && File.Exists(f)) { best = f; bestH = h; }
+            }
+            return best;
+        }
+        catch (Exception e) { Log("video size pick: " + e.Message); return video; }
+    }
+
     // Quit holds MpvGate while it stops mpv, and Start while it starts one, so no mpv starts once Quit has begun
     static readonly object MpvGate = new object();
     static volatile bool quitting;
@@ -223,6 +283,7 @@ static partial class Loopscape
     static void QuitStrayMpv()
     {
         QuitStrayMpv(PipeName, false);
+        for (int i = 1; i < 16; i++) QuitStrayMpv(PipeName + "-" + i, false);   // the other monitors' players
         QuitStrayMpv(LegacyPipeName, true);
     }
     static void QuitStrayMpv(string pipeName, bool onlyThisSession)
@@ -284,30 +345,83 @@ static partial class Loopscape
             set { playingHere = value; if (IsMain) Loopscape.Playing = value; }
         }
 
-        public bool Running { get { try { return proc != null && !proc.HasExited; } catch { return false; } } }
+        // The live renderer drawing this surface instead of mpv (LiveRenderer.cs), or null when mpv plays it
+        LiveLaunch live;
+        public bool IsLive { get { return live != null; } }
+        // a stopped mpv that didn't exit in time may still hold the window: the surface is made again
+        bool hostInDoubt;
+        // a live renderer ended here without letting go of the window (killed, crashed, or couldn't attach): Windows
+        // refuses the next renderer on it, so it is renewed before one starts here. mpv doesn't mind (its own child window).
+        bool hostTainted;
+        bool renewFailed;   // the last try to renew this window failed: until one works, its video plays (SyncColors)
+
+        public bool Running
+        {
+            get
+            {
+                if (live != null) return !live.Exited;
+                try { return proc != null && !proc.HasExited; } catch { return false; }
+            }
+        }
+
+        // The live renderer ended by itself: note why (LiveRenderer.cs) and forget it. Returns its exit code, or -1
+        // when there is nothing to note. Called by the main loop before it starts anything new here.
+        public int TakeLiveEnd()
+        {
+            var l = live;
+            if (l == null || !l.Exited || l.Intentional) return -1;
+            if (Interlocked.CompareExchange(ref live, null, l) != l) return -1;   // Stop took it meanwhile
+            int code = NoteLiveEnd(l, this);
+            if (LiveEndTaintsWindow(l, code)) hostTainted = true;
+            l.Release();
+            return code;
+        }
 
         // The video can be "playing" yet invisible: the surface's window or its WorkerW got hidden or replaced, or
         // mpv's window never attached to it
         public bool HostProblem()
         {
-            if (Surface.Broken) return true;
+            if (Surface.Broken || hostInDoubt) return true;
+            if (live != null) return false;   // the renderer draws into the surface's window itself; no child window
             if ((DateTime.Now - started).TotalSeconds > 8 && FindWindowEx(Surface.Host, IntPtr.Zero, "mpv", null) == IntPtr.Zero)
             { Log("mpv window not inside the wallpaper window; re-attaching"); return true; }
             return false;
         }
 
-        int[] BlendSize(string video) { return Loopscape.BlendSize(video, Surface.Width, Surface.Height); }
-        bool SharpScaling(string video) { return Loopscape.SharpScaling(video, Surface.Width, Surface.Height); }
+        // The file mpv actually plays: Playing in the size that suits this surface (VideoFor). Playing stays the style's
+        // own path, which the colour options, widgets and style comparisons go by.
+        public string PlayingFile { get; private set; }
+        public string VideoFor(string video) { return Loopscape.VideoFor(video, Surface.Width, Surface.Height); }
+        int[] BlendSize(string file) { return Loopscape.BlendSize(file, Surface.Width, Surface.Height); }
+        // sharp 2x scaling is for the 1080p videos only
+        bool SharpScaling(string video, string file)
+        {
+            return string.Equals(video, file, StringComparison.OrdinalIgnoreCase) && Loopscape.SharpScaling(video, Surface.Width, Surface.Height);
+        }
         // loadfile options for a video (mpv drops them again when the next file loads)
-        string FileOptions(string video) { return SharpScaling(video) ? "scale=nearest" : ""; }
+        string FileOptions(string video, string file) { return SharpScaling(video, file) ? "scale=nearest" : ""; }
 
         // The colour table mpv applies now (its image-lut, "" = none), and the one to hand over to when the fade-in ends
         string lutHere = "", lutAfterFade = "";
 
-        public void Start(string video, bool startOnWallpaper)
+        public void Start(string video, bool startOnWallpaper) { Start(video, startOnWallpaper, null); }
+
+        // fadeFrom: with startOnWallpaper, the picture (relative to our folder) mpv starts on instead of the wallpaper
+        void Start(string video, bool startOnWallpaper, string fadeFrom)
         {
             Stop();
+            string data = LiveDataFor(video);
+            if (data != null && hostTainted)
+            {
+                renewFailed = !Surface.Renew();
+                if (!renewFailed) hostTainted = false;
+                else data = null;   // no fresh window: the video, which doesn't mind
+            }
+            // a live style fades in from the desktop picture too: the renderer starts showing it (FadeIn)
+            string wallpaper = Path.Combine(Dir, "static.jpg");
+            if (data != null && StartLive(video, data, startOnWallpaper && File.Exists(wallpaper) ? wallpaper : null)) return;
             Playing = video;
+            string file = PlayingFile = VideoFor(video);
             string lut = LutFor(video);
             lutHere = startOnWallpaper ? "" : lut;
             lutAfterFade = startOnWallpaper ? lut : "";
@@ -328,9 +442,9 @@ static partial class Loopscape
                           " --input-ipc-server=\\\\.\\pipe\\" + pipeName;
             args += WallpaperMpvOptions(mpvPath);
             if (lutHere != "") args += " \"--image-lut=" + lutHere + "\"";
-            if (startOnWallpaper) args += " \"--vf=" + BlendFilter(BlendSize(video), 1, lutAfterFade) + "\"";
+            if (startOnWallpaper) args += " \"--vf=" + BlendFilter(BlendSize(file), 1, lutAfterFade, fadeFrom ?? "static.jpg") + "\"";
             args += " " + Get("mpvArgs", "");
-            args += SharpScaling(video) ? " --{ --scale=nearest \"" + video + "\" --}" : " \"" + video + "\"";
+            args += SharpScaling(video, file) ? " --{ --scale=nearest \"" + file + "\" --}" : " \"" + file + "\"";
             var psi = new ProcessStartInfo(mpvPath, args);
             psi.UseShellExecute = false;
             psi.CreateNoWindow = true;
@@ -343,29 +457,236 @@ static partial class Loopscape
             try { proc.EnableRaisingEvents = true; proc.Exited += delegate { Wake.Set(); }; } catch { }   // restart it right away
             started = DateTime.Now;
             lastPaused = null;
-            Log("started mpv pid=" + proc.Id + " on " + Describe(Surface.Bounds) + (startOnWallpaper ? " (fade in)" : ""));
+            Log("started mpv pid=" + proc.Id + " on " + Describe(Surface.Bounds) + (file != video ? " playing " + file : "") +
+                (fadeFrom != null ? " (fade from live)" : startOnWallpaper ? " (fade in)" : ""));
+        }
+
+        // The live renderer instead of mpv. It shows its first frame about a fifth of a second after it starts; with
+        // fadeFrom, that picture first, until FadeIn. False if it couldn't be started (mpv plays instead).
+        bool StartLive(string video, string data, string fadeFrom)
+        {
+            LiveLaunch l;
+            string lut = LutFor(video);
+            double speed = LiveSpeedFor(StyleName(video));
+            try { l = LiveLaunch.Start(data, StyleName(video), Surface.Host, lut, fadeFrom, speed); }
+            catch (Exception e)
+            {
+                // the video from now on: SyncColors would otherwise try live again on every pass
+                lock (LiveFailed) LiveFailed.Add(StyleName(video));
+                Log("live: could not start the renderer: " + e.Message);
+                return false;
+            }
+            if (l == null) return true;   // quitting: start nothing at all
+            live = l;
+            Playing = video;
+            PlayingFile = VideoFor(video);   // what FitSurfaces compares; the renderer itself fits any size
+            lutHere = lut; lutAfterFade = "";
+            speedHere = speed;
+            started = DateTime.Now;
+            lastPaused = null;
+            if (IsMain) IncomingStill = null;
+            Log("started live renderer pid=" + l.Proc.Id + " on " + Describe(Surface.Bounds) + " drawing " + StyleName(video) +
+                (lut != "" ? " in " + Path.GetFileNameWithoutExtension(lut) : "") + (fadeFrom != null ? " (fade in)" : ""));
+            return true;
+        }
+
+        // How long a fade waits for a new renderer's first frame: its watcher gives up on it within about this long
+        const int LiveFirstFrameWaitMs = 5500;
+
+        // Video -> live as a fade. mpv is paused and a still taken of what it shows; the renderer starts showing that
+        // still in the same window, under mpv's own window, so nothing changes on screen. Once it draws, mpv goes and
+        // the renderer fades the still away. False (nothing changed, the video plays on) if it can't be done: the
+        // caller then cuts.
+        bool FadeToLive(string next, int ms)
+        {
+            string data = LiveDataFor(next);
+            if (data == null || hostTainted || proc == null || !Running) return false;
+            string png = Path.Combine(State, "fade-" + pipeName + ".png");
+            try { Directory.CreateDirectory(State); File.Delete(png); } catch { }
+            SetPausedNow(true);
+            lastPaused = null;   // the main loop's next SetPaused sends it again if it needs to
+            if (!Ok(Cmd("{\"command\":[\"screenshot-to-file\"," + Q(png) + ",\"window\"]}")) || !File.Exists(png))
+            {
+                Log("fade to live: no still of the video");
+                SetPausedNow(false);
+                try { File.Delete(png); } catch { }   // a half-written one
+                return false;
+            }
+            string lut = LutFor(next);
+            double speed = LiveSpeedFor(StyleName(next));
+            LiveLaunch l;
+            try { l = LiveLaunch.Start(data, StyleName(next), Surface.Host, lut, png, speed); }
+            catch (Exception e)
+            {
+                lock (LiveFailed) LiveFailed.Add(StyleName(next));
+                Log("live: could not start the renderer: " + e.Message);
+                SetPausedNow(false);
+                try { File.Delete(png); } catch { }
+                return false;
+            }
+            if (l == null) return true;   // quitting
+            if (!l.WaitUntilDrawing(LiveFirstFrameWaitMs))
+            {
+                // mpv is still on top. Treat an early exit just like one during playback.
+                if (l.Exited)
+                {
+                    int code = NoteLiveEnd(l, this);
+                    if (LiveEndTaintsWindow(l, code)) hostTainted = true;
+                }
+                else
+                {
+                    Log("fade to live: the renderer didn't draw; staying with the video");
+                    if (!l.Stop()) hostTainted = true;
+                    lock (LiveFailed) LiveFailed.Add(StyleName(next));
+                }
+                l.Release();
+                SetPausedNow(false);
+                try { File.Delete(png); } catch { }
+                return false;
+            }
+            StopMpv();
+            live = l;
+            if (IsMain) { holdPublish = true; IncomingStill = null; }
+            try { Playing = next; } finally { if (IsMain) holdPublish = false; }
+            PlayingFile = VideoFor(next);
+            lutHere = lut; lutAfterFade = "";
+            speedHere = speed;
+            started = DateTime.Now;
+            Log("started live renderer pid=" + l.Proc.Id + " on " + Describe(Surface.Bounds) + " drawing " + StyleName(next) +
+                (lut != "" ? " in " + Path.GetFileNameWithoutExtension(lut) : "") + " (fade from video)");
+            if (IsMain) PublishStyle(next, ms);
+            if (!l.AskOk("\"cmd\":\"fade\",\"ms\":" + ms, 3000)) Log("fade to live: the renderer didn't take the fade");
+            try { File.Delete(png); } catch { }
+            return true;
+        }
+
+        // Live -> video as a fade. The renderer draws one more frame, saves it and stands still; mpv starts blending
+        // from that still in a fresh window just under the renderer's (Surface.SlideUnder), where its first moments
+        // (no picture at all) can't be seen. Once mpv shows frames the old window is put away and the renderer quits:
+        // nothing changes on screen, and the still fades into the video (FadeIn). False (still live) if it can't be
+        // done: the caller then cuts.
+        bool FadeFromLive(string next, int ms)
+        {
+            var old = live;
+            if (old == null || old.Exited || old.DrewAt == null || LiveDataFor(next) != null) return false;
+            // mpv's filter reads it relative to our folder (its working folder)
+            string bmp = Path.Combine(Dir, "fade-" + pipeName + ".bmp");
+            string rel = RelativeToDir(bmp);
+            if (rel == null) return false;
+            try { File.Delete(bmp); } catch { }
+            if (!old.AskOk("\"cmd\":\"freeze\",\"path\":" + LiveLaunch.PathJson(bmp), 4000) || !File.Exists(bmp))
+            {
+                Log("fade from live: no still of the renderer");
+                old.SetPaused(false);   // the main loop pauses it again if it should be
+                try { File.Delete(bmp); } catch { }   // a half-written one
+                return false;
+            }
+            var front = Surface.SlideUnder();
+            if (front == null)
+            {
+                Log("fade from live: no window to start the video in");
+                old.SetPaused(false);
+                try { File.Delete(bmp); } catch { }
+                return false;
+            }
+            // taken (so Start leaves it running until mpv shows), unless Quit's thread stopped it meanwhile
+            if (Interlocked.CompareExchange(ref live, null, old) != old) { front.Destroy(); try { File.Delete(bmp); } catch { } return false; }
+            try
+            {
+                if (IsMain) holdPublish = true;
+                try { Start(next, true, rel); } finally { if (IsMain) holdPublish = false; }
+                // slow to show (a busy PC): the window changes anyway, so a renderer doesn't stay frozen on screen
+                if (Running && !WaitForFrames(2, 5000)) Log("fade from live: mpv slow to show its first frames");
+            }
+            catch (Exception e)
+            {
+                // mpv couldn't be started: the main loop starts the video again (Running is false)
+                Log("fade from live: " + e.Message);
+                try { File.Delete(bmp); } catch { }
+                return false;
+            }
+            finally
+            {
+                // mpv shows the still now (or didn't start: the main loop starts it again). The renderer's window goes
+                // away whatever happens, so a renderer that had to be killed leaves no window behind for the next one.
+                front.Hide();
+                if (!old.Stop()) Log("live renderer didn't quit when asked");
+                old.Release();
+                front.Destroy();
+            }
+            if (IsMain) PublishStyle(next, ms);
+            if (Running) FadeIn(ms);
+            try { File.Delete(bmp); } catch { }
+            return Running;
         }
 
         public void Stop()
         {
-            try { if (proc != null && !proc.HasExited) { proc.Kill(); proc.WaitForExit(2000); } } catch { }
+            if (live != null && live.Exited && !live.Intentional) TakeLiveEnd();   // ended by itself: still note why
+            // taken first, in one step: Quit's thread may stop the players at the same time (KillPlayers), and only
+            // the one that takes it releases it
+            var l = Interlocked.Exchange(ref live, null);
+            if (l != null)
+            {
+                // killed rather than quit: the window can't take another renderer (LiveLaunch.Stop)
+                if (!l.Stop()) { hostTainted = true; Log("live renderer didn't quit when asked; its window is renewed before the next one"); }
+                l.Release();
+            }
+            StopMpv();
+        }
+
+        void StopMpv()
+        {
+            try
+            {
+                if (proc != null && !proc.HasExited)
+                {
+                    proc.Kill();
+                    if (!proc.WaitForExit(2000)) { hostInDoubt = true; Log("mpv didn't exit; making the wallpaper window again"); }
+                }
+            }
+            catch { }
             proc = null;
         }
 
         // Live crossfade between two videos, both moving the whole time:
         // the next video is loaded as the main (hardware-decoded) stream, and for this one file the current
         // video keeps playing on top of it through a blend filter, picked up from where it was. Its opacity
-        // then ramps 1 -> 0 and the filter is dropped, leaving only the new video.
+        // then ramps 1 -> 0 and the filter is dropped, leaving only the new video. (SwitchTo, below.)
+
+        // How long a switch fades: manualFadeMs (picked by the user) or switchFadeMs, kept to what the live renderer
+        // takes (up to a minute), which would otherwise refuse the fade and keep showing the still it started on
+        static int FadeMs(bool manual)
+        {
+            int ms = manual ? Math.Max(200, GetInt("manualFadeMs", 1000)) : Math.Max(500, GetInt("switchFadeMs", 5000));
+            return Math.Min(60000, ms);
+        }
+
         // manual = picked by the user (Loopscape.ini just changed): use the short manualFadeMs instead of switchFadeMs
         public void SwitchTo(string next, bool fade, bool manual = false)
         {
+            // to or from a live style: the incoming side starts on a still of the outgoing one and fades it away
+            // (FadeToLive, FadeFromLive). Between two live styles, or when that can't be done, a cut: the new one shows
+            // its first frame within a fraction of a second, and the window keeps the last frame until then.
+            if (live != null || LiveDataFor(next) != null)
+            {
+                int fadeMs = FadeMs(manual);
+                bool faded = false;
+                if (fade && live == null) faded = FadeToLive(next, fadeMs);
+                else if (fade && live != null) faded = FadeFromLive(next, fadeMs);
+                if (!faded) Start(next, false);
+                if (Running) Log("switched to " + next + (faded ? " (fade, live)" : " (cut, live)"));
+                if (IsMain) WidgetThemes.Kick();
+                return;
+            }
             bool crossfaded = false;
             if (IsMain) IncomingStill = null;
-            string rel = fade ? RelativeToDir(Playing) : null;
+            string rel = fade ? RelativeToDir(PlayingFile) : null;
+            string nextFile = VideoFor(next);
             string lutOld = lutHere, lutNew = LutFor(next);
             if (rel != null)
             {
-                int ms = manual ? Math.Max(200, GetInt("manualFadeMs", 1000)) : Math.Max(500, GetInt("switchFadeMs", 5000));
+                int ms = FadeMs(manual);
                 lastPaused = null; SetPaused(false);
                 double pos = GetNum("time-pos"), dur = GetNum("duration");
                 if (!double.IsNaN(pos) && !double.IsNaN(dur) && dur > 0)
@@ -395,10 +716,15 @@ static partial class Loopscape
                     // 1080p24 style. FFmpeg's default thread pool keeps a set of frames per thread and spends extra
                     // time syncing them: measured during a 5 s fade, one thread used ~90 MB less memory at peak and
                     // ~20% less CPU.
-                    string graph = BlendGraph("movie=" + rel + ":seek_point=" + Num(seek) + ":dec_threads=1,setpts=PTS-STARTPTS", "", BlendSize(next), 1, lutOld, lutNew);
+                    // movie= starts at the first keyframe at or after seek_point, up to a keyframe interval later than
+                    // asked (2 s in Loopscape's own styles, 4 s in make_style.py's): start a little more than that
+                    // before, and drop the frames up to the moment wanted (trim; about half a second of decoding)
+                    double from = Math.Max(0, seek - 4.5);
+                    string graph = BlendGraph("movie=" + rel + ":seek_point=" + Num(from) + ":dec_threads=1,trim=start=" + Num(seek) +
+                                              ",setpts=PTS-STARTPTS", "", BlendSize(nextFile), 1, lutOld, lutNew);
                     string opt = "vf=%" + Encoding.UTF8.GetByteCount(graph) + "%" + graph;
-                    if (FileOptions(next) != "") opt = FileOptions(next) + "," + opt;
-                    if (Ok(Cmd("{\"command\":[\"loadfile\"," + Q(next) + ",\"replace\",-1," + Q(opt) + "]}")))
+                    if (FileOptions(next, nextFile) != "") opt = FileOptions(next, nextFile) + "," + opt;
+                    if (Ok(Cmd("{\"command\":[\"loadfile\"," + Q(nextFile) + ",\"replace\",-1," + Q(opt) + "]}")))
                     {
                         if (IsMain)
                         {
@@ -408,13 +734,14 @@ static partial class Loopscape
                             IncomingStill = File.Exists(still) ? still : null;
                             holdPublish = true;
                         }
+                        PlayingFile = nextFile;
                         try { Playing = next; } finally { if (IsMain) holdPublish = false; }
                         Thread.Sleep(300);          // let the old file's frame counter reset
                         WaitForFrames(2, 5000);
                         if (covered) { Thread.Sleep(50); Uncover(); }
                         // the blend is on screen and the ramp starts now: tell the widgets, so they move with it
                         if (IsMain) PublishStyle(next, ms);
-                        WidgetThemes.Kick(800);     // sample right away for the widgets' destinations (moveto.txt)
+                        if (IsMain) WidgetThemes.Kick(800);     // sample right away for the widgets' destinations (moveto.txt)
                         crossfaded = Ramp(1, 0, ms);
                         Thread.Sleep(150);
                         if (lutNew != "") HandOff(lutNew); else RemoveFilter();
@@ -439,12 +766,13 @@ static partial class Loopscape
                     SetLut(lutNew);
                 }
                 // tell the widgets only once the new frame is on screen, so they move together with the wallpaper
-                LoadAndWaitForFrame(next, 2000);
+                LoadAndWaitForFrame(next, nextFile, 2000);
                 if (covered) { Thread.Sleep(50); Uncover(); }
+                PlayingFile = nextFile;
                 Playing = next;
             }
             Log("switched to " + next + (crossfaded ? " (live crossfade)" : ""));
-            WidgetThemes.Kick();   // re-sample the widget backgrounds now instead of on the next 1-3 s poll
+            if (IsMain) WidgetThemes.Kick();   // re-sample the widget backgrounds now instead of on the next 1-3 s poll
         }
 
         // First frame of a style for the widgets' colours during a crossfade: in its colour option's colours if it has one
@@ -457,9 +785,9 @@ static partial class Loopscape
 
         // loadfile, then wait (on the same pipe) for mpv's playback-restart event: the first frame of the new file is shown,
         // paused or not
-        void LoadAndWaitForFrame(string file, int timeoutMs)
+        void LoadAndWaitForFrame(string video, string file, int timeoutMs)
         {
-            string opt = FileOptions(file);
+            string opt = FileOptions(video, file);
             CmdAndWaitForFrame("{\"command\":[\"loadfile\"," + Q(file) + ",\"replace\"" + (opt != "" ? ",-1," + Q(opt) : "") + "]}", timeoutMs);
         }
 
@@ -500,7 +828,22 @@ static partial class Loopscape
         // Other colours picked while this style plays: switch mpv's table right away (no fade; the change is wanted)
         public void SyncColors()
         {
-            if (!Running || lutAfterFade != "") return;
+            if (live != null)
+            {
+                // liveStyles turned off (or the style failed) while it is live: its video takes over
+                if (!live.Exited && LiveDataFor(Playing) == null) { Log("live: " + StyleName(Playing) + " now plays its video"); Start(Playing, false); return; }
+                if (live.Exited) return;
+            }
+            else if (!Running || lutAfterFade != "") return;
+            // a live style mpv plays although it could be drawn live now (its colour option removed, liveStyles turned
+            // on, a graphics device usable again): the renderer takes over (in a renewed window if need be). Not after
+            // renewing the window here failed: Start would only stop the video and play it again.
+            if (live == null && !renewFailed && LiveDataFor(Playing) != null)
+            {
+                Log("live: " + StyleName(Playing) + " is drawn live again");
+                Start(Playing, false);
+                return;
+            }
             if (coverFile != null) Uncover();   // an earlier Uncover got no answer
             // new colours whose table is still being made (custom colours take a second or two): keep the colours on
             // screen until it is there, rather than showing the video's own colours in between. The table is looked
@@ -512,8 +855,33 @@ static partial class Loopscape
             if (pending) ColorVariants.PrepareSoon();
             string want = cube ?? "";
             if (want == "" && lutHere != "" && pending) return;
-            if (want != lutHere && SetLut(want))
-                Log("colors: " + StyleName(Playing) + " now " + (want == "" ? "in its own colours" : Path.GetFileNameWithoutExtension(want)));
+            if (want == lutHere) return;
+            if (live != null)
+            {
+                // the renderer takes the same table. No answer (busy, or ending): try again on the next pass. Refused
+                // (an unreadable table): it shows the style's own colours, and isn't asked again for this table.
+                string reply = live.Ask("\"cmd\":\"set\",\"name\":\"lut\",\"value\":" + LiveLaunch.PathJson(want), 3000);
+                if (reply == null) return;
+                lutHere = want;
+                if (!reply.Contains("\"ok\":true")) { Log("colors: the live renderer couldn't read " + want + ": " + reply); return; }
+            }
+            else if (!SetLut(want)) return;
+            Log("colors: " + StyleName(Playing) + " now " + (want == "" ? "in its own colours" : Path.GetFileNameWithoutExtension(want)));
+        }
+
+        // How fast the renderer moves: the speed tried or saved in the settings window (LiveSpeedFor). No answer (busy,
+        // or ending): tried again on the next pass.
+        double speedHere = 1;
+        public void SyncSpeed()
+        {
+            var l = live;
+            if (l == null || l.Exited || l.DrewAt == null || Playing == null) return;
+            double want = LiveSpeedFor(StyleName(Playing));
+            if (want == speedHere) return;
+            string reply = l.Ask("\"cmd\":\"set\",\"name\":\"speed\",\"value\":" + SpeedText(want), 3000);
+            if (reply == null) return;
+            speedHere = want;
+            if (!reply.Contains("\"ok\":true")) Log("live: the renderer refused speed " + SpeedText(want) + ": " + reply);
         }
 
         bool PausedNow() { string r = Cmd("{\"command\":[\"get_property\",\"pause\"]}"); return r != null && r.Contains("\"data\":true"); }
@@ -598,6 +966,7 @@ static partial class Loopscape
         // "label":"xf matches both xf and xfdl.
         public void RemoveStrayFilter()
         {
+            if (live != null) return;
             string r = Cmd("{\"command\":[\"get_property\",\"vf\"]}");
             if (r != null && r.Contains("\"label\":\"xf"))
             {
@@ -608,7 +977,9 @@ static partial class Loopscape
             }
         }
 
-        // Sends one JSON IPC command to mpv and returns its reply line (or null).
+        const int CmdTimeoutMs = 3000;
+
+        // Sends one JSON IPC command to mpv and returns its reply line (or null, also when it takes over CmdTimeoutMs).
         string Cmd(string json)
         {
             try
@@ -619,9 +990,13 @@ static partial class Loopscape
                     var w = new StreamWriter(pipe); w.AutoFlush = true;
                     var r = new StreamReader(pipe);
                     w.Write(json + "\n");
+                    // mpv answers within milliseconds; one that hangs mustn't hold up the main loop (or a fade) for good
+                    var sw = Stopwatch.StartNew();
                     for (int i = 0; i < 50; i++)
                     {
-                        string line = r.ReadLine();
+                        var read = r.ReadLineAsync();
+                        if (!read.Wait(Math.Max(1, CmdTimeoutMs - (int)sw.ElapsedMilliseconds))) { Log("mpv: no answer to " + json); return null; }
+                        string line = read.Result;
                         if (line == null) return null;
                         if (line.IndexOf("\"event\"", StringComparison.Ordinal) < 0) return line;
                     }
@@ -633,6 +1008,7 @@ static partial class Loopscape
 
         public void SetPaused(bool paused)
         {
+            if (live != null) { live.SetPaused(paused); return; }   // its watcher passes it on
             if (lastPaused.HasValue && lastPaused.Value == paused) return;
             if (Ok(Cmd("{\"command\":[\"set_property\",\"pause\"," + (paused ? "true" : "false") + "]}")))
                 lastPaused = paused;
@@ -678,6 +1054,13 @@ static partial class Loopscape
         // mpv was started showing only the wallpaper: fade into the video, then drop the filter
         public void FadeIn(int ms)
         {
+            if (live != null)
+            {
+                // the renderer started on the desktop picture (StartLive): once it draws, fade that away
+                if (live.WaitUntilDrawing(LiveFirstFrameWaitMs) && !live.AskOk("\"cmd\":\"fade\",\"ms\":" + ms, 3000))
+                    Log("fade-in: the live renderer didn't take the fade");
+                return;
+            }
             if (!WaitForFrames(3, 5000)) { Log("fade-in: mpv not ready"); }
             lastPaused = null; SetPaused(false);
             Ramp(1, 0, ms);

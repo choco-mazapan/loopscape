@@ -111,7 +111,7 @@ static partial class Loopscape
     {
         try
         {
-            string f = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), @"Rainmeter\Rainmeter.ini");
+            string f = RainmeterIniPath();
             bool inSection = false;
             foreach (string raw in File.ReadAllLines(f))
             {
@@ -136,21 +136,30 @@ static partial class Loopscape
         if (File.Exists(inc)) SetLine(inc, "WallpaperMode", name, false);
         else
         {
-            string ini = Path.Combine(Dir, "Loopscape.ini");
-            if (name == "rotate")
-            {
-                SetLine(ini, "rotate", string.Join(",", KnownStyles(false).ToArray()), true);
-                SetLine(ini, "rotateDark", string.Join(",", KnownStyles(true).ToArray()), true);
-            }
-            else
-            {
-                SetLine(ini, "video", name == "gradient" ? Path.Combine(Dir, "loop.mp4") : Path.Combine(Dir, "styles", name + ".mp4"), true);
-                SetLine(ini, "rotate", "", true);
-            }
+            string err = SaveWallpaperModeInIni(name);
+            if (err != null) Log("tray: couldn't save wallpaper: " + err);
         }
         // an open panel shows the new pick after a refresh
         string rm = RainmeterExe();
         if (rm != null && SettingsPanelOpen())
             try { Process.Start(rm, "!Refresh \"Loopscape\\Settings\""); } catch { }
+    }
+
+    // Without Settings.inc, the tray and settings window both pick a wallpaper through the video and rotation keys.
+    static string SaveWallpaperModeInIni(string name)
+    {
+        string ini = Path.Combine(Dir, "Loopscape.ini");
+        lock (SettingsFileGate)
+        {
+            if (name == "rotate")
+            {
+                string darkError = SetLineChecked(ini, "rotateDark", string.Join(",", KnownStyles(true).ToArray()), true);
+                if (darkError != null) return darkError;
+                return SetLineChecked(ini, "rotate", string.Join(",", KnownStyles(false).ToArray()), true);
+            }
+            string video = name == "gradient" ? Path.Combine(Dir, "loop.mp4") : Path.Combine(Dir, "styles", name + ".mp4");
+            string err = SetLineChecked(ini, "video", video, true);
+            return err ?? SetLineChecked(ini, "rotate", "", true);
+        }
     }
 }
