@@ -327,13 +327,41 @@ static partial class Loopscape
             set { playingHere = value; if (IsMain) Loopscape.Playing = value; }
         }
 
-        public bool Running { get { try { return proc != null && !proc.HasExited; } catch { return false; } } }
+        // The live renderer drawing this surface instead of mpv (LiveRenderer.cs), or null when mpv plays it
+        LiveLaunch live;
+        public bool IsLive { get { return live != null; } }
+        // a stopped mpv that didn't exit in time may still hold the window: the surface is made again
+        bool hostInDoubt;
+        // a live renderer ended here without letting go of the window (killed, crashed, or couldn't attach): Windows
+        // refuses the next renderer on it, so it is renewed before one starts here. mpv doesn't mind (its own child window).
+        bool hostTainted;
+
+        public bool Running
+        {
+            get
+            {
+                if (live != null) return !live.Exited;
+                try { return proc != null && !proc.HasExited; } catch { return false; }
+            }
+        }
+
+        // The live renderer ended by itself: note why (LiveRenderer.cs) and forget it. Returns its exit code, or -1
+        // when there is nothing to note. Called by the main loop before it starts anything new here.
+        public int TakeLiveEnd()
+        {
+            if (live == null || !live.Exited || live.Intentional) return -1;
+            int code = NoteLiveEnd(live);
+            if (LiveEndTaintsWindow(live, code)) hostTainted = true;
+            live = null;
+            return code;
+        }
 
         // The video can be "playing" yet invisible: the surface's window or its WorkerW got hidden or replaced, or
         // mpv's window never attached to it
         public bool HostProblem()
         {
-            if (Surface.Broken) return true;
+            if (Surface.Broken || hostInDoubt) return true;
+            if (live != null) return false;   // the renderer draws into the surface's window itself; no child window
             if ((DateTime.Now - started).TotalSeconds > 8 && FindWindowEx(Surface.Host, IntPtr.Zero, "mpv", null) == IntPtr.Zero)
             { Log("mpv window not inside the wallpaper window; re-attaching"); return true; }
             return false;
@@ -358,6 +386,13 @@ static partial class Loopscape
         public void Start(string video, bool startOnWallpaper)
         {
             Stop();
+            string data = LiveDataFor(video);
+            if (data != null && hostTainted)
+            {
+                if (Surface.Renew()) hostTainted = false;
+                else data = null;   // no fresh window: the video, which doesn't mind
+            }
+            if (data != null && StartLive(video, data)) return;
             Playing = video;
             string file = PlayingFile = VideoFor(video);
             string lut = LutFor(video);
@@ -399,9 +434,43 @@ static partial class Loopscape
                 (startOnWallpaper ? " (fade in)" : ""));
         }
 
+        // The live renderer instead of mpv. No fade: it shows its first frame about a fifth of a second after it starts.
+        // False if it couldn't be started (mpv plays instead).
+        bool StartLive(string video, string data)
+        {
+            LiveLaunch l;
+            try { l = LiveLaunch.Start(data, StyleName(video), Surface.Host); }
+            catch (Exception e) { Log("live: could not start the renderer: " + e.Message); return false; }
+            if (l == null) return true;   // quitting: start nothing at all
+            live = l;
+            Playing = video;
+            PlayingFile = VideoFor(video);   // what FitSurfaces compares; the renderer itself fits any size
+            lutHere = lutAfterFade = "";
+            started = DateTime.Now;
+            lastPaused = null;
+            if (IsMain) IncomingStill = null;
+            Log("started live renderer pid=" + l.Proc.Id + " on " + Describe(Surface.Bounds) + " drawing " + StyleName(video));
+            return true;
+        }
+
         public void Stop()
         {
-            try { if (proc != null && !proc.HasExited) { proc.Kill(); proc.WaitForExit(2000); } } catch { }
+            if (live != null && live.Exited && !live.Intentional) TakeLiveEnd();   // ended by itself: still note why
+            if (live != null)
+            {
+                // killed rather than quit: the window can't take another renderer (LiveLaunch.Stop)
+                if (!live.Stop()) { hostTainted = true; Log("live renderer didn't quit when asked; its window is renewed before the next one"); }
+                live = null;
+            }
+            try
+            {
+                if (proc != null && !proc.HasExited)
+                {
+                    proc.Kill();
+                    if (!proc.WaitForExit(2000)) { hostInDoubt = true; Log("mpv didn't exit; making the wallpaper window again"); }
+                }
+            }
+            catch { }
             proc = null;
         }
 
@@ -412,6 +481,15 @@ static partial class Loopscape
         // manual = picked by the user (Loopscape.ini just changed): use the short manualFadeMs instead of switchFadeMs
         public void SwitchTo(string next, bool fade, bool manual = false)
         {
+            // to or from a live style: a cut (the renderer and mpv can't blend into each other). The new one shows
+            // its first frame within a fraction of a second; the window keeps the last frame until then.
+            if (live != null || LiveDataFor(next) != null)
+            {
+                Start(next, false);
+                if (Running) Log("switched to " + next + " (cut, live)");
+                if (IsMain) WidgetThemes.Kick();
+                return;
+            }
             bool crossfaded = false;
             if (IsMain) IncomingStill = null;
             string rel = fade ? RelativeToDir(PlayingFile) : null;
@@ -561,6 +639,12 @@ static partial class Loopscape
         // Other colours picked while this style plays: switch mpv's table right away (no fade; the change is wanted)
         public void SyncColors()
         {
+            if (live != null)
+            {
+                // a colour option picked (or liveStyles turned off) while it is live: its video takes over
+                if (!live.Exited && LiveDataFor(Playing) == null) { Log("live: " + StyleName(Playing) + " now plays its video"); Start(Playing, false); }
+                return;
+            }
             if (!Running || lutAfterFade != "") return;
             if (coverFile != null) Uncover();   // an earlier Uncover got no answer
             // new colours whose table is still being made (custom colours take a second or two): keep the colours on
@@ -659,6 +743,7 @@ static partial class Loopscape
         // "label":"xf matches both xf and xfdl.
         public void RemoveStrayFilter()
         {
+            if (live != null) return;
             string r = Cmd("{\"command\":[\"get_property\",\"vf\"]}");
             if (r != null && r.Contains("\"label\":\"xf"))
             {
@@ -694,6 +779,7 @@ static partial class Loopscape
 
         public void SetPaused(bool paused)
         {
+            if (live != null) { live.SetPaused(paused); return; }   // its watcher passes it on
             if (lastPaused.HasValue && lastPaused.Value == paused) return;
             if (Ok(Cmd("{\"command\":[\"set_property\",\"pause\"," + (paused ? "true" : "false") + "]}")))
                 lastPaused = paused;
@@ -739,6 +825,7 @@ static partial class Loopscape
         // mpv was started showing only the wallpaper: fade into the video, then drop the filter
         public void FadeIn(int ms)
         {
+            if (live != null) return;   // started without a fade
             if (!WaitForFrames(3, 5000)) { Log("fade-in: mpv not ready"); }
             lastPaused = null; SetPaused(false);
             Ramp(1, 0, ms);

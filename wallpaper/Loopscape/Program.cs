@@ -190,12 +190,24 @@ static partial class Loopscape
                     {
                         // Monitors were added, removed or moved: once they have settled, fit the windows to them
                         if (DisplaysSettled()) FitSurfaces();
-                        bool broken = Players.Count == 0 || Players.Exists(p => p.Surface.Broken) ||
+                        // A live renderer that ended by itself: its style (or every style, without a usable graphics
+                        // chip) plays its video from now on, which starts below at once. That is no mpv failure, so it
+                        // doesn't count towards the 60 s wait. Exit code 4: its window went away; make the surface again.
+                        bool liveEnded = false, liveLostWindow = false;
+                        foreach (var p in Players)
+                        {
+                            if (p.IsLive && !p.Running) liveEnded = true;   // even one whose exit isn't final yet
+                            int code = p.TakeLiveEnd();
+                            if (code == -1) continue;
+                            liveEnded = true;
+                            if (code == 4) liveLostWindow = true;
+                        }
+                        bool broken = Players.Count == 0 || liveLostWindow || Players.Exists(p => p.Surface.Broken) ||
                                       (tick % 3 == 0 && Players.Exists(p => p.Running && p.HostProblem()));
                         bool allRunning = Players.Count > 0 && Players.TrueForAll(p => p.Running);
                         if (broken || !allRunning)
                         {
-                            if (hadMpv && !allRunning && !broken && ++failures > 5)
+                            if (hadMpv && !allRunning && !broken && !liveEnded && ++failures > 5)
                             {
                                 // don't quit for good (the wallpaper would never come back until the next sign-in): wait, then retry
                                 Log("mpv keeps exiting; retrying in 60 s");
@@ -205,7 +217,8 @@ static partial class Loopscape
                             if (Players.Count == 0) CreatePlayers();
                             if (Players.Count > 0)
                             {
-                                bool fade = fadeMs > 0 && !covered && PrepareStatic();
+                                // replacing a failed live renderer: show the video at once, not a fade from the desktop picture
+                                bool fade = fadeMs > 0 && !covered && !liveEnded && PrepareStatic();
                                 string video = CurrentVideo();
                                 var starting = Players.FindAll(p => !p.Running);
                                 foreach (var p in starting) p.Start(video, fade);

@@ -53,6 +53,19 @@ static partial class Loopscape
             return s;
         }
 
+        // Swaps the window for a fresh one in the same place (the old one is closed). For a window a live renderer was
+        // killed in: Windows refuses every later renderer on it (LiveLaunch.Stop). Nothing may be playing in it.
+        // False if no new window could be made (the old one stays).
+        public bool Renew()
+        {
+            var fresh = Create(Parent, Bounds);
+            if (fresh == null) return false;
+            Destroy();
+            Host = fresh.Host;
+            thread = fresh.thread;
+            return true;
+        }
+
         // Moves and resizes the window (its mpv follows, see HostProc)
         public void Move(RECT bounds)
         {

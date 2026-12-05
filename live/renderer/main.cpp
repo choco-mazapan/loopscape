@@ -12,12 +12,17 @@
 //            --speed X (0.05-8, default 1)   --speed-change-at S X (switch speed S seconds in; tests smoothness)
 //            --require-level 11_0|11_1|12_0|12_1|12_2 (refuse devices below it; tests the fallback path)
 //            --snapshot-at S FILE.bmp (save the frame shown S seconds in, exactly as sent to the window)
+//            --pipe NAME (take commands from the tray app, see Control)   --parent PID (exit when that process ends)
+//            --hang-after S (test only: freeze S seconds in, to test the tray app's fallback)
 //   loopscape-live.exe --style DIR --capture OUT --frames 0,1,960
 //            draws those loop frames off-screen at the style's own size and saves them as raw RGB
 //            (OUT\frame-NNN.rgb), for comparing with the answer key; no window
 //
 // Exit codes: 0 done, 2 bad arguments, 3 no suitable graphics device (the tray then keeps the video),
-//             4 the window is gone or could not be used, 5 the device was lost, 6 the style data is missing or bad.
+//             4 the window is gone or could not be used, 5 the device was lost, 6 the style data is missing or bad,
+//             7 the control pipe could not be made (or its name is taken), 8 the tray app is gone,
+//             9 the window exists but refused the swap chain (usually: an earlier renderer was killed in it; Windows
+//               then refuses every later swap chain on that window, so the tray app retries in a fresh window).
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -34,7 +39,11 @@
 #include <cwchar>
 #include <string>
 #include <vector>
+#include <deque>
+#include <mutex>
+#include <thread>
 #include <algorithm>
+#include <sddl.h>
 
 #include "out/test_vs.h"
 #include "out/test_ps.h"
@@ -42,6 +51,7 @@
 
 #pragma comment(lib, "d3d11.lib")
 #pragma comment(lib, "dxgi.lib")
+#pragma comment(lib, "advapi32.lib")
 
 template <class T> static void Release(T*& p) { if (p) { p->Release(); p = nullptr; } }
 
@@ -60,6 +70,9 @@ struct Options {
     double speed = 1, changeAt = -1, changeTo = 1;
     double snapshotAt = -1;
     std::wstring snapshot;
+    std::wstring pipe;          // control pipe name (see Control)
+    DWORD parent = 0;           // process id of the tray app: exit when it is gone
+    double hangAfter = -1;      // test only: stop drawing and answering S seconds in, as a frozen renderer would
 };
 
 static bool ParseLevel(const wchar_t* s, D3D_FEATURE_LEVEL& out)
@@ -105,6 +118,9 @@ static bool ParseArgs(Options& o)
         else if (!wcscmp(a, L"--speed") && v) { o.speed = _wtof(v); i++; }
         else if (!wcscmp(a, L"--speed-change-at") && v && v2) { o.changeAt = _wtof(v); o.changeTo = _wtof(v2); i += 2; }
         else if (!wcscmp(a, L"--snapshot-at") && v && v2) { o.snapshotAt = _wtof(v); o.snapshot = v2; i += 2; }
+        else if (!wcscmp(a, L"--pipe") && v) { o.pipe = v; i++; }
+        else if (!wcscmp(a, L"--parent") && v) { o.parent = DWORD(wcstoul(v, nullptr, 10)); ok = o.parent != 0; i++; }
+        else if (!wcscmp(a, L"--hang-after") && v) { o.hangAfter = _wtof(v); i++; }
         else ok = false;
     }
     LocalFree(argv);
@@ -116,7 +132,7 @@ static bool ParseArgs(Options& o)
 
 // ---- style data -------------------------------------------------------------------------------------------------
 
-static bool ReadFile(const std::wstring& path, std::vector<char>& out)
+static bool ReadWhole(const std::wstring& path, std::vector<char>& out)
 {
     FILE* f = nullptr;
     if (_wfopen_s(&f, path.c_str(), L"rb") || !f) return false;
@@ -172,7 +188,7 @@ struct Style {
     std::string Load(const std::wstring& dir)
     {
         std::vector<char> m;
-        if (!ReadFile(dir + L"\\meta.json", m)) return "no meta.json";
+        if (!ReadWhole(dir + L"\\meta.json", m)) return "no meta.json";
         std::string j(m.begin(), m.end());
         std::vector<double> v;
         auto one = [&](const char* k, double& out) { if (!JsonNums(j, k, v) || v.size() != 1) return false; out = v[0]; return true; };
@@ -200,21 +216,21 @@ struct Style {
             return "meta.json values don't fit together";
 
         size_t cells = size_t(grid[0]) * grid[1];
-        if (!ReadFile(dir + L"\\brightness.f32", brightness) || brightness.size() != cells * 4) return "bad brightness.f32";
-        if (!ReadFile(dir + L"\\photo_letter.u8", photo) || photo.size() != cells) return "bad photo_letter.u8";
-        if (!ReadFile(dir + L"\\code_letter.u8", code) || code.size() != cells) return "bad code_letter.u8";
+        if (!ReadWhole(dir + L"\\brightness.f32", brightness) || brightness.size() != cells * 4) return "bad brightness.f32";
+        if (!ReadWhole(dir + L"\\photo_letter.u8", photo) || photo.size() != cells) return "bad photo_letter.u8";
+        if (!ReadWhole(dir + L"\\code_letter.u8", code) || code.size() != cells) return "bad code_letter.u8";
         size_t glyph = size_t(cell[0]) * cell[1] * 4;
-        if (!ReadFile(dir + L"\\atlas.f32", atlas) || atlas.empty() || atlas.size() % glyph) return "bad atlas.f32";
+        if (!ReadWhole(dir + L"\\atlas.f32", atlas) || atlas.empty() || atlas.size() % glyph) return "bad atlas.f32";
         letters = int(atlas.size() / glyph);
         if (letters > 256) return "too many letters in atlas.f32";
         for (size_t i = 0; i < cells; i++)
             if ((uint8_t)photo[i] >= letters || (uint8_t)code[i] >= letters) return "a letter index is outside the atlas";
         std::vector<char> raw;
-        if (!ReadFile(dir + L"\\palette.f32", raw) || raw.size() != 256 * 3 * sizeof(float)) return "bad palette.f32";
+        if (!ReadWhole(dir + L"\\palette.f32", raw) || raw.size() != 256 * 3 * sizeof(float)) return "bad palette.f32";
         palette.resize(256 * 3);
         memcpy(palette.data(), raw.data(), raw.size());
         for (float x : palette) if (!std::isfinite(x)) return "bad palette.f32";
-        if (!ReadFile(dir + L"\\streams.f64", raw) || raw.size() % (5 * sizeof(double))) return "bad streams.f64";
+        if (!ReadWhole(dir + L"\\streams.f64", raw) || raw.size() % (5 * sizeof(double))) return "bad streams.f64";
         streams.resize(raw.size() / sizeof(double));
         if (!raw.empty()) memcpy(streams.data(), raw.data(), raw.size());
         std::vector<int> perColumn(grid[0], 0);
@@ -385,7 +401,7 @@ struct Renderer {
         return true;
     }
 
-    // 0 ok, 4 the window can't take a swap chain
+    // 0 ok, 9 the window can't take a swap chain (4 if it is gone by now)
     int CreateChain(HWND target, UINT cw, UINT chh)
     {
         IDXGIDevice* dxgiDev = nullptr; IDXGIAdapter* adapter = nullptr; IDXGIFactory2* factory = nullptr;
@@ -408,11 +424,11 @@ struct Renderer {
             Release(c1);
         }
         Release(factory); Release(adapter); Release(dxgiDev);
-        if (FAILED(hr)) { fprintf(stderr, "could not attach to the window (0x%08lx)\n", hr); return 4; }
+        if (FAILED(hr)) { fprintf(stderr, "could not attach to the window (0x%08lx)\n", hr); return IsWindow(target) ? 9 : 4; }
         chain->SetMaximumFrameLatency(1);
         waitable = chain->GetFrameLatencyWaitableObject();
         w = cw; h = chh;
-        return MakeTarget() ? 0 : 4;
+        return MakeTarget() ? 0 : IsWindow(target) ? 9 : 4;
     }
 
     bool MakeTarget()
@@ -556,6 +572,153 @@ struct Renderer {
     }
 };
 
+// ---- control pipe -----------------------------------------------------------------------------------------------
+// With --pipe NAME the renderer takes commands from the tray app on \\.\pipe\NAME: one JSON object per line, one
+// reply line per command, in order. The pipe has its own thread, but every command is carried out by the render loop
+// between frames and only then answered, so an answered "ping" proves the drawing itself is alive, not just the pipe.
+// Only the user running the renderer can open the pipe, only from this PC, and the name must be new (a pipe of that
+// name already open elsewhere makes the renderer exit with code 7). The tray app makes a fresh name for each launch.
+//
+//   {"id":1,"cmd":"ping"}    -> {"id":1,"ok":true,"presented":96,"paused":false,"frame":123.4,"speed":1}
+//                               presented = frames shown so far; 0 means nothing is on screen yet
+//   {"id":2,"cmd":"pause"}   -> {"id":2,"ok":true}   paused: no frames, no GPU work (after the first frame is shown)
+//   {"id":3,"cmd":"resume"}  -> {"id":3,"ok":true}
+//   {"id":4,"cmd":"set","name":"speed","value":2} -> {"id":4,"ok":true}   (speed 0.05-8)
+//   {"id":5,"cmd":"quit"}    -> {"id":5,"ok":true}, then the renderer exits with code 0
+// Anything else gets {"id":n,"ok":false,"error":"..."}, so a newer tray app can tell what an older renderer can do.
+
+struct Command {
+    std::string line, reply;
+    HANDLE done = nullptr;
+};
+
+struct Control {
+    std::wstring name;
+    HANDLE event = nullptr;          // set when commands are waiting
+    std::mutex lock;
+    std::deque<Command*> queue;
+
+    HANDLE pipe = INVALID_HANDLE_VALUE;
+
+    // false: the pipe could not be made (or the name is taken)
+    bool Start(const std::wstring& pipeName)
+    {
+        name = L"\\\\.\\pipe\\" + pipeName;
+        event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+        if (!event) return false;
+        // only this user (and the system) may open it
+        std::wstring sddl = L"D:P(A;;GA;;;SY)";
+        bool user = false;
+        HANDLE token = nullptr;
+        if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
+            DWORD n = 0;
+            GetTokenInformation(token, TokenUser, nullptr, 0, &n);
+            std::vector<char> buf(n);
+            LPWSTR sid = nullptr;
+            if (n && GetTokenInformation(token, TokenUser, buf.data(), n, &n) &&
+                ConvertSidToStringSidW(((TOKEN_USER*)buf.data())->User.Sid, &sid)) {
+                sddl += L"(A;;GA;;;" + std::wstring(sid) + L")";
+                LocalFree(sid);
+                user = true;
+            }
+            CloseHandle(token);
+        }
+        if (!user) return false;   // a pipe only the system could open would be no use
+        SECURITY_ATTRIBUTES sa = { sizeof sa, nullptr, FALSE };
+        if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(), SDDL_REVISION_1,
+                                                                  &sa.lpSecurityDescriptor, nullptr)) return false;
+        pipe = CreateNamedPipeW(name.c_str(), PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
+                                PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+                                1, 4096, 4096, 0, &sa);
+        LocalFree(sa.lpSecurityDescriptor);
+        if (pipe == INVALID_HANDLE_VALUE) return false;
+        std::thread([this] { Serve(); }).detach();
+        return true;
+    }
+
+    Command* Take()
+    {
+        std::lock_guard<std::mutex> g(lock);
+        if (queue.empty()) return nullptr;
+        Command* c = queue.front();
+        queue.pop_front();
+        return c;
+    }
+
+    static void Answer(Command* c, const std::string& reply) { c->reply = reply; SetEvent(c->done); }
+
+private:
+    // One client at a time on the same pipe instance (kept, so nobody else can take the name in between)
+    void Serve()
+    {
+        for (;;) {
+            bool ok = ConnectNamedPipe(pipe, nullptr) || GetLastError() == ERROR_PIPE_CONNECTED;
+            std::string buf;
+            while (ok) {
+                char tmp[1024];
+                DWORD n = 0;
+                if (!::ReadFile(pipe, tmp, sizeof tmp, &n, nullptr) || n == 0) break;
+                buf.append(tmp, n);
+                size_t nl;
+                while (ok && (nl = buf.find('\n')) != std::string::npos) {
+                    std::string line = buf.substr(0, nl);
+                    buf.erase(0, nl + 1);
+                    if (!line.empty() && line.back() == '\r') line.pop_back();
+                    if (line.empty()) continue;
+                    Command c;
+                    c.line = line;
+                    c.done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+                    if (!c.done) { ok = false; break; }
+                    { std::lock_guard<std::mutex> g(lock); queue.push_back(&c); }
+                    SetEvent(event);
+                    WaitForSingleObject(c.done, INFINITE);   // the render loop answers (or the process ends)
+                    CloseHandle(c.done);
+                    c.reply += "\n";
+                    DWORD wrote = 0;
+                    ok = WriteFile(pipe, c.reply.data(), DWORD(c.reply.size()), &wrote, nullptr) && wrote == c.reply.size();
+                }
+                if (buf.size() > 4096) break;              // an unfinished line that long is no command: a confused client
+            }
+            DisconnectNamedPipe(pipe);
+        }
+    }
+};
+
+// A plain JSON string value under "key" (command and setting names: no escapes), or "" when there is none
+static std::string JsonWord(const std::string& j, const char* key)
+{
+    std::string k = std::string("\"") + key + "\"";
+    size_t p = j.find(k);
+    if (p == std::string::npos) return "";
+    p = j.find(':', p + k.size());
+    if (p == std::string::npos) return "";
+    p = j.find_first_not_of(" \t", p + 1);
+    if (p == std::string::npos || j[p] != '"') return "";
+    size_t e = j.find('"', p + 1);
+    if (e == std::string::npos) return "";
+    std::string w = j.substr(p + 1, e - p - 1);
+    return w.find('\\') == std::string::npos ? w : "";
+}
+
+static bool JsonNumber(const std::string& j, const char* key, double& out)
+{
+    std::vector<double> v;
+    if (!JsonNums(j, key, v) || v.size() != 1 || !std::isfinite(v[0])) return false;
+    out = v[0];
+    return true;
+}
+
+static std::string Quote(const std::string& s)
+{
+    std::string q = "\"";
+    for (char c : s) {
+        if (c == '"' || c == '\\') { q += '\\'; q += c; }
+        else if ((unsigned char)c < 0x20) { char b[8]; sprintf_s(b, "\\u%04x", c); q += b; }
+        else q += c;
+    }
+    return q + "\"";
+}
+
 static bool ClientSize(HWND h, UINT& w, UINT& hh)
 {
     RECT r;
@@ -579,11 +742,22 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
     if (!ParseArgs(o)) {
         fprintf(stderr, "usage: loopscape-live.exe (--hwnd N | --window) [--style DIR] [--fps 1-60] [--seconds S] "
                         "[--stats] [--speed X] [--speed-change-at S X] [--snapshot-at S FILE.bmp]\n"
-                        "       [--require-level 11_0|11_1|12_0|12_1|12_2]\n"
+                        "       [--require-level 11_0|11_1|12_0|12_1|12_2] [--pipe NAME] [--parent PID] [--hang-after S]\n"
                         "       loopscape-live.exe --style DIR --capture OUT --frames 0,1,960\n");
         return 2;
     }
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);   // sizes in physical pixels
+
+    // the tray app's process, held open so a reused process id can't keep us alive
+    HANDLE parent = nullptr;
+    if (o.parent) {
+        parent = OpenProcess(SYNCHRONIZE, FALSE, o.parent);
+        if (!parent || WaitForSingleObject(parent, 0) == WAIT_OBJECT_0) { fprintf(stderr, "the tray app is gone\n"); return 8; }
+    }
+    // the pipe first, so the tray app can already tell "starting" from "not there"
+    // never freed: its pipe thread may still be blocked in pipe I/O when we return; it ends with the process
+    Control& control = *new Control;
+    if (!o.pipe.empty() && !control.Start(o.pipe)) { fprintf(stderr, "could not make the control pipe\n"); return 7; }
 
     Style style;
     if (!o.style.empty()) {
@@ -617,7 +791,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
     // The loop clock, in the style's own frames. It moves by speed x elapsed time, so changing speed changes how fast
     // it moves from here on and never where it is: nothing jumps. Wraps at the loop length, where frame N = frame 0.
     double speed = o.speed, clock = 0, prevNow = -1, prevHead = 0, worstJump = 0;
-    bool changed = false;
+    bool changed = false, paused = false;
 
     for (;;) {
         // the test window's messages; an external window's belong to its own process
@@ -629,11 +803,53 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
         }
         if (quit) break;
         if (!IsWindow(target)) { exitCode = 4; break; }
+        if (parent && WaitForSingleObject(parent, 0) == WAIT_OBJECT_0) { exitCode = 8; break; }
         if (o.seconds > 0 && Now() - start >= o.seconds) break;
+        if (o.hangAfter >= 0 && Now() - start >= o.hangAfter) Sleep(INFINITE);   // test: a frozen renderer
+
+        // the tray app's commands, carried out here between frames, then answered
+        bool quitCommand = false;
+        while (Command* c = control.Take()) {
+            double id = 0;
+            bool hasId = JsonNumber(c->line, "id", id);
+            std::string head = std::string("{") + (hasId ? "\"id\":" + std::to_string((long long)id) + "," : "");
+            std::string cmd = JsonWord(c->line, "cmd");
+            char extra[160];
+            if (cmd == "ping") {
+                snprintf(extra, sizeof extra, ",\"presented\":%lld,\"paused\":%s,\"frame\":%.2f,\"speed\":%.3f",
+                         frames, paused ? "true" : "false", clock, speed);
+                Control::Answer(c, head + "\"ok\":true" + extra + "}");
+            } else if (cmd == "pause") {
+                paused = true;
+                Control::Answer(c, head + "\"ok\":true}");
+            } else if (cmd == "resume") {
+                if (paused) { paused = false; prevNow = -1; next = Now(); }   // carry on from where it stood
+                Control::Answer(c, head + "\"ok\":true}");
+            } else if (cmd == "set") {
+                double v = 0;
+                if (JsonWord(c->line, "name") == "speed" && JsonNumber(c->line, "value", v) && v >= 0.05 && v <= 8) {
+                    speed = v;
+                    Control::Answer(c, head + "\"ok\":true}");
+                } else Control::Answer(c, head + "\"ok\":false,\"error\":\"unknown setting or value out of range\"}");
+            } else if (cmd == "quit") {
+                Control::Answer(c, head + "\"ok\":true}");
+                quitCommand = true;
+            } else Control::Answer(c, head + "\"ok\":false,\"error\":" + Quote("unknown command " + cmd) + "}");
+        }
+        if (quitCommand) break;
+
+        // paused (once something is on screen): sleep until a command, the tray app ending, or a periodic check
+        if (paused && frames > 0) {
+            HANDLE waits[2]; DWORD n = 0;
+            if (control.event) waits[n++] = control.event;
+            if (parent) waits[n++] = parent;
+            MsgWaitForMultipleObjects(n, waits, FALSE, 250, QS_ALLINPUT);
+            continue;
+        }
 
         UINT cw, chh;
         if (ClientSize(target, cw, chh) && (cw != r.w || chh != r.h)) {
-            if (!r.Resize(cw, chh)) { exitCode = 4; break; }
+            if (!r.Resize(cw, chh)) { exitCode = IsWindow(target) ? 9 : 4; break; }
             resizes++;
         }
 
@@ -704,5 +920,6 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
                    speed, changed ? " (changed during the run)" : "", worstJump);
     }
     if (timer) CloseHandle(timer);
+    if (parent) CloseHandle(parent);
     return exitCode;
 }

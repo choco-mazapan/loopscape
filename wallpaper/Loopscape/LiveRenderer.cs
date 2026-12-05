@@ -1,0 +1,264 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.IO.Pipes;
+using System.Threading;
+
+static partial class Loopscape
+{
+    // ---------------- live styles ----------------
+    // Some styles can be drawn live by loopscape-live.exe (live\renderer) instead of played from their MP4: sharp at
+    // any size, and a loop that never shows a seam. The MP4 stays the fallback, and the renderer is only tried when
+    // everything it needs is there:
+    //   - liveStyles=true in Loopscape.ini (off by default while this is new)
+    //   - the style's exported data in styles\live\<name>\ (meta.json and the files make_style.py writes beside it)
+    //   - the renderer at live\loopscape-live.exe beside Loopscape.exe (liveRenderer=<path> in Loopscape.ini overrides)
+    //   - no colour option picked for the style: those are mpv colour tables, which the renderer doesn't have yet
+    //   - the style hasn't failed live in this session, and no live start found the graphics chip unsuitable
+    // liveArgs=... in Loopscape.ini is added to the renderer's command line (for testing).
+    //
+    // Each renderer is watched over its control pipe (the protocol is described in live\renderer\main.cpp). A
+    // renderer that never shows a frame, stops answering or exits by itself is replaced by the style's MP4, within
+    // about 5 seconds, and that style stays on its MP4 until Loopscape restarts.
+
+    static readonly HashSet<string> LiveFailed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    static volatile bool liveDeviceUnavailable;
+
+    static string LiveRendererExe
+    {
+        get { string c = Get("liveRenderer", ""); return c.Length > 0 ? c : Path.Combine(ExeDir, "live", "loopscape-live.exe"); }
+    }
+
+    // The folder of a style's live data when it should be drawn live now, or null for its MP4
+    static string LiveDataFor(string video)
+    {
+        if (string.IsNullOrEmpty(video) || liveDeviceUnavailable || !GetBool("liveStyles", false)) return null;
+        try
+        {
+            string styles = Path.GetFullPath(Path.Combine(Dir, "styles"));
+            if (!string.Equals(Path.GetDirectoryName(Path.GetFullPath(video)), styles, StringComparison.OrdinalIgnoreCase)) return null;
+            string name = StyleName(video);
+            lock (LiveFailed) if (LiveFailed.Contains(name)) return null;
+            if (ColorOption(video) != null) return null;
+            string data = Path.Combine(styles, "live", name);
+            if (!File.Exists(Path.Combine(data, "meta.json")) || !File.Exists(LiveRendererExe)) return null;
+            return data;
+        }
+        catch { return null; }
+    }
+
+    // What a renderer's exit code means (main.cpp's list)
+    static string LiveExitMeaning(int code)
+    {
+        switch (code)
+        {
+            case 0: return "it quit";
+            case 2: return "bad command line";
+            case 3: return "no suitable graphics device";
+            case 4: return "its window is gone";
+            case 5: return "the graphics device was lost";
+            case 6: return "the style's live data is bad";
+            case 7: return "its control pipe could not be made";
+            case 8: return "it thought Loopscape had ended";
+            case 9: return "it couldn't attach to its window";
+            default: return "it crashed (exit code " + code + ")";
+        }
+    }
+
+    // One run of the renderer in one surface's window. A new run gets a new object: nothing carries over from a
+    // renderer that ended.
+    class LiveLaunch
+    {
+        public readonly Process Proc;
+        public readonly string Style;
+        readonly string pipeName;
+        public volatile bool Intentional;      // stopped by us: its ending is no failure
+        public volatile string FailReason;     // set when the watcher gave up on it (and killed it)
+        volatile bool wantPaused;
+        readonly AutoResetEvent kick = new AutoResetEvent(false);
+
+        // first frame due within this long after the start; a reply within ReplyMs of each command; a ping every
+        // PingMs. Worst case from a freeze to the MP4 on screen: PingMs + ReplyMs + mpv's start, well inside 5 s.
+        const int StartupMs = 3000, ReplyMs = 2000, PingMs = 1000;
+
+        LiveLaunch(Process proc, string style, string pipe) { Proc = proc; Style = style; pipeName = pipe; }
+
+        public static LiveLaunch Start(string data, string style, IntPtr hwnd)
+        {
+            int me = Process.GetCurrentProcess().Id;
+            // a fresh name per run: a renderer left over from another run can never answer for this one
+            string pipe = "loopscape-live-" + me + "-" + Guid.NewGuid().ToString("N").Substring(0, 12);
+            string args = "--hwnd " + hwnd.ToInt64().ToString(CultureInfo.InvariantCulture) + " --style \"" + data + "\"" +
+                          " --pipe " + pipe + " --parent " + me + " " + Get("liveArgs", "");
+            var psi = new ProcessStartInfo(LiveRendererExe, args);
+            psi.UseShellExecute = false;
+            psi.CreateNoWindow = true;
+            psi.WorkingDirectory = Path.GetDirectoryName(LiveRendererExe);
+            Process p;
+            lock (MpvGate)
+            {
+                if (quitting) return null;
+                p = Process.Start(psi);
+            }
+            var l = new LiveLaunch(p, style, pipe);
+            try { p.EnableRaisingEvents = true; p.Exited += delegate { l.kick.Set(); Wake.Set(); }; } catch { }
+            var t = new Thread(l.Watch);
+            t.IsBackground = true;
+            t.Name = "live watch " + p.Id;
+            t.Start();
+            return l;
+        }
+
+        public bool Exited { get { try { return Proc.HasExited; } catch { return true; } } }
+
+        public void SetPaused(bool paused)
+        {
+            if (wantPaused == paused) return;
+            wantPaused = paused;
+            kick.Set();
+        }
+
+        // Stops it on purpose, and says whether it left its window usable. It is asked to quit over its pipe first: a
+        // renderer that is killed instead leaves the window tied to its dead swap chain, and Windows then refuses
+        // every later renderer on that window ("access denied"; waiting doesn't help), so the window must be made
+        // again. mpv doesn't mind: it draws into a child window of its own.
+        public bool Stop()
+        {
+            quitWanted = true;     // first: the watcher must never see a stop without the quit
+            Intentional = true;
+            kick.Set();
+            try
+            {
+                if (Proc.HasExited) return true;
+                if (Proc.WaitForExit(1500) && Proc.ExitCode == 0) return true;
+                if (!Proc.HasExited) { Proc.Kill(); Proc.WaitForExit(2000); }
+                return false;
+            }
+            catch { return false; }
+        }
+        volatile bool quitWanted;
+
+        void Fail(string why)
+        {
+            if (Intentional || Exited) return;
+            FailReason = why;
+            Log("live: " + Style + " " + why + "; stopping it");
+            // wait until it is gone before waking the main loop, so the loop sees an ended live run (and replaces it
+            // at once, without a fade) rather than one still on its way out
+            try { Proc.Kill(); Proc.WaitForExit(1000); } catch { }
+            Wake.Set();
+        }
+
+        // The watcher: connects to the renderer's pipe, passes on pause and resume, and pings it. It never touches
+        // the surface or the players; the main loop sees the process end and starts the MP4.
+        void Watch()
+        {
+            var since = Stopwatch.StartNew();
+            try
+            {
+                using (var pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous))
+                {
+                    while (true)
+                    {
+                        // a stop while it is starting still waits for the pipe, so the quit can go out
+                        if (Exited || (Intentional && !quitWanted)) return;
+                        try { pipe.Connect(100); break; }
+                        catch (TimeoutException) { }
+                        catch (IOException) { Thread.Sleep(50); }
+                        if (since.ElapsedMilliseconds > StartupMs) { Fail("never opened its control pipe"); return; }
+                    }
+                    var w = new StreamWriter(pipe); w.AutoFlush = true;
+                    var r = new StreamReader(pipe);
+                    bool? sentPaused = null;
+                    bool drawing = false;
+                    long id = 0;
+                    while (!Exited)
+                    {
+                        if (quitWanted) { w.Write("{\"id\":" + (++id) + ",\"cmd\":\"quit\"}\n"); return; }   // Stop() waits for the exit
+                        if (Intentional) return;
+                        bool paused = wantPaused;
+                        string cmd = sentPaused != paused ? (paused ? "pause" : "resume") : "ping";
+                        w.Write("{\"id\":" + (++id) + ",\"cmd\":\"" + cmd + "\"}\n");
+                        var read = r.ReadLineAsync();
+                        // it answers only once its style is loaded and its window attached: until the first frame,
+                        // allow the whole start-up time for that, not just one reply's
+                        long wait = drawing ? ReplyMs : Math.Max(200, StartupMs + ReplyMs - since.ElapsedMilliseconds);
+                        if (!read.Wait((int)wait))
+                        {
+                            Fail(drawing ? "stopped answering (frozen?)" : "didn't start drawing");
+                            return;
+                        }
+                        string reply = read.Result;
+                        if (reply == null)
+                        {
+                            // the pipe closed: it should be ending (the main loop then takes over). If it carries on
+                            // without its pipe, nothing would watch it any more: stop it.
+                            if (!Proc.WaitForExit(ReplyMs) && !Intentional) Fail("closed its control pipe");
+                            return;
+                        }
+                        if (!reply.Contains("\"ok\":true")) { Fail("refused " + cmd + ": " + reply); return; }
+                        if (cmd != "ping") { sentPaused = paused; continue; }
+                        if (!drawing && LongAfter(reply, "\"presented\":") > 0)
+                        {
+                            drawing = true;
+                            Log("live: " + Style + " drawing after " + since.ElapsedMilliseconds + " ms");
+                        }
+                        if (!drawing && since.ElapsedMilliseconds > StartupMs) { Fail("showed nothing within " + StartupMs / 1000 + " s"); return; }
+                        kick.WaitOne(drawing ? PingMs : 100);
+                    }
+                }
+            }
+            catch (Exception e)
+            {
+                if (!Intentional && !Exited) Fail("control pipe failed: " + e.Message);
+            }
+        }
+
+        static long LongAfter(string s, string key)
+        {
+            int i = s.IndexOf(key, StringComparison.Ordinal);
+            if (i < 0) return -1;
+            i += key.Length;
+            int e = i;
+            while (e < s.Length && char.IsDigit(s[e])) e++;
+            long v;
+            return long.TryParse(s.Substring(i, e - i), NumberStyles.None, CultureInfo.InvariantCulture, out v) ? v : -1;
+        }
+    }
+
+    // A live run that ended by itself: note what it means for the next start. Returns the exit code, or -1.
+    static int NoteLiveEnd(LiveLaunch l)
+    {
+        int code;
+        try { code = l.Proc.ExitCode; } catch { code = -1; }
+        string why = l.FailReason ?? LiveExitMeaning(code);
+        if (l.FailReason == null && code == 3)
+        {
+            liveDeviceUnavailable = true;
+            Log("live: " + why + "; all styles play their videos until Loopscape restarts");
+        }
+        else if (l.FailReason == null && (code == 4 || code == 8))
+            Log("live: " + l.Style + " ended (" + why + ")");   // the surface's problem, not the style's: try again
+        else if (l.FailReason == null && code == 9 && ++liveAttachFailures <= 1)
+            // usually a window an earlier renderer was killed in: once, try again in a fresh window (MpvPlayer.Start)
+            Log("live: " + l.Style + " couldn't attach to its window; trying again in a fresh window");
+        else
+        {
+            lock (LiveFailed) LiveFailed.Add(l.Style);
+            Log("live: " + l.Style + " failed (" + why + "); playing its video until Loopscape restarts");
+        }
+        return code;
+    }
+    // attach failures (exit 9) this session: one gets a retry in a fresh window, after that the style plays its video
+    static int liveAttachFailures;   // (main loop thread only)
+
+    // Whether a renderer that ended by itself may have left its window unable to take another one: anything but an
+    // exit before it attached (bad command line, no graphics chip, bad style data, no pipe) or a clean quit
+    static bool LiveEndTaintsWindow(LiveLaunch l, int code)
+    {
+        if (l.FailReason != null) return true;   // the watcher killed it
+        return !(code == 0 || code == 2 || code == 3 || code == 6 || code == 7);
+    }
+}
