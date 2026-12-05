@@ -1720,6 +1720,23 @@ function NextWallpaper()
   if f then f:write(os.time(), ' ', os.clock(), '\n'); f:close() end
 end
 
+-- Context menu: "Settings..." (OpenSettings in Snap.inc): the settings window. Loopscape writes where it is to
+-- settingswindow.txt (Tray.cs StartTray), so it opens even while Loopscape isn't running; only one window ever opens.
+-- Before Loopscape has written that file, ask Loopscape to open it.
+function OpenSettings()
+  local p = io.open(STATE .. 'settingswindow.txt', 'r')
+  local exe = p and p:read('*l')
+  if p then p:close() end
+  local e = exe and exe:match('^%a:\\[^"]-%.exe$') and io.open(exe, 'rb')
+  if e then
+    e:close()
+    SKIN:Bang('["' .. exe .. '"]')
+    return
+  end
+  local f = io.open(STATE .. 'wallcmd.txt', 'a')
+  if f then f:write('window\n'); f:close() end
+end
+
 -- Context menu: "Toggle snapping"
 function Toggle()
   enabled = not enabled

@@ -113,7 +113,7 @@ static partial class Loopscape
             bool pauseWhenCovered = GetBool("pauseWhenCovered", true);
             // alwaysAnimate: ignore the battery and covering-window rules (the tray's Pause still works)
             bool alwaysAnimate = GetBool("alwaysAnimate", false);
-            int fadeMs = Math.Max(0, GetInt("fadeMs", 1500));
+            int fadeMs = Math.Min(60000, Math.Max(0, GetInt("fadeMs", 1500)));
             int interval = Math.Max(250, GetInt("pollMs", 1500));
 
             int failures = 0;
@@ -124,6 +124,8 @@ static partial class Loopscape
             StartHotkey();
             StartSettingsKeys();
             StartTray();
+            StartSettingsPipe();
+            CloseOldSettingsPanel();
             StartWakeSources();
             long iniStamp = ConfigStamp();
             DateTime nextStamp = NextFileStamp();
@@ -143,10 +145,11 @@ static partial class Loopscape
                         manualUntil = DateTime.Now.AddSeconds(10);
                         Thread.Sleep(40);    // let the writer finish (the files are tiny)
                         LoadConfig();
+                        lock (LiveSpeedTried) LiveSpeedTried.Clear();   // saved now, or given up
                         onBattery = Get("onBattery", "static").ToLowerInvariant();
                         pauseWhenCovered = GetBool("pauseWhenCovered", true);
                         alwaysAnimate = GetBool("alwaysAnimate", false);
-                        fadeMs = Math.Max(0, GetInt("fadeMs", 1500));
+                        fadeMs = Math.Min(60000, Math.Max(0, GetInt("fadeMs", 1500)));
                         Log("settings reloaded");
                         // spanMonitors changed: lay the surfaces out again (FitSurfaces)
                         if (Players.Count > 0 && SurfaceLayout(Displays()).Count != Players.Count) NoteDisplayChange();
@@ -245,6 +248,7 @@ static partial class Loopscape
                                 if (behind.Contains(p)) continue;
                                 if (tick % Math.Max(1, 30000 / interval) == 0) p.RemoveStrayFilter();
                                 p.SyncColors();   // other colours picked in the Settings panel: show them right away
+                                p.SyncSpeed();    // a live speed moved in the settings window
                             }
                         }
 

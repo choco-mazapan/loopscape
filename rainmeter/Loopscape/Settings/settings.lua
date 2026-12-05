@@ -800,7 +800,7 @@ function ToggleExclude(i)
   if hovered == tonumber(i) then Hover(i) end
 end
 
--- ---------- Colors tab: other colours for Halftone, Riso waves and Halftone moon ----------
+-- ---------- Colors tab: other colours for Halftone, Riso waves, Halftone moon and Code rain ----------
 -- Loopscape (ColorVariants.cs) lists the options in %USERPROFILE%\Loopscape\colors\colors.txt, one per line
 -- (style|option|name|#swatch,#swatch,#swatch|#all,#its,#colours, "original" first), and makes a preview of each,
 -- <style>-<option>.png. The choice is WallColors in Settings.inc ("halftone:ember,riso:original,moon:blood"):
@@ -812,9 +812,9 @@ end
 -- preset doesn't lose them. Under the chips, Gradients fills every chip from a ready-made gradient, and Saved colours
 -- keeps named sets of custom colours (@Resources\ColorSets.txt) to load later.
 local COLORS_DIR = (os.getenv('USERPROFILE') or '') .. '\\Loopscape\\colors\\'
-local COLOR_STYLES = { 'halftone', 'riso', 'moon' }   -- MeterCSTile1..3
-local COLOR_TILES = 6                                  -- MeterCTile1..6: the presets
-local CUSTOM_TILE = 7                                  -- MeterCTile7: Custom
+local COLOR_STYLES = { 'halftone', 'riso', 'moon', 'code-rain' }   -- MeterCSTile1..4
+local COLOR_TILES = 7                                  -- MeterCTile1..7: the presets
+local CUSTOM_TILE = COLOR_TILES + 1                    -- MeterCTile8: Custom
 local CHIPS = 6                                        -- MeterCChip1..6: the custom colours
 -- Each style's colours, in ColorVariants.cs's order: the chips' names, which three the Custom tile's swatches show
 -- (as its Style.Swatch), and the note under the chips
@@ -825,6 +825,8 @@ local CUSTOM = {
                note = 'The paper and the two inks printed on it' },
   moon     = { names = { 'Sky', 'Dark', 'Light' }, swatch = { 1, 2, 3 },
                note = 'The sky, then the moon\'s dots from dark to light' },
+  ['code-rain'] = { names = { 'Back', '1', '2', '3', '4', '5' }, swatch = { 3, 4, 6 },
+               note = 'The background, then the letters from dim (1) to bright (5)' },
 }
 local colorOpts = {}      -- style -> list of { id, label, sw = swatch colours, all = every colour }
 local colorStyle = nil    -- the style whose options are shown
@@ -846,7 +848,7 @@ local function loadColorList()
   local f = io.open(COLORS_DIR .. 'colors.txt', 'r')
   if not f then return end
   for line in f:lines() do
-    local s, id, name, sw, all = line:match('^(%w+)|(%w+)|([^|]*)|([^|]*)|?(.*)$')
+    local s, id, name, sw, all = line:match('^([%w%-]+)|(%w+)|([^|]*)|([^|]*)|?(.*)$')
     if s then
       colorOpts[s] = colorOpts[s] or {}
       local swatches, colors = {}, {}
@@ -888,7 +890,7 @@ local function customId(colors) return 'custom-' .. table.concat(colors, '-') en
 local function readChoice(text)
   local t = {}
   for part in (text .. ','):gmatch('([^,]*),') do
-    local s, id = part:match('^%s*(%w+)%s*:%s*([%w%-]+)%s*$')
+    local s, id = part:match('^%s*([%w%-]+)%s*:%s*([%w%-]+)%s*$')
     if s then
       s, id = s:lower(), id:lower()
       if id:sub(1, 7) ~= 'custom-' or customColors(s, id) then t[s] = id end
@@ -1359,19 +1361,28 @@ end
 
 -- ---------- Colors tab: ready-made gradients and saved colour sets ----------
 -- Each gradient as every style's custom colours, in ColorVariants.cs's order (see CUSTOM): Halftone's background and
--- dots from dark to light, Riso waves' paper and two inks, Halftone moon's sky and dots from dark to light.
+-- dots from dark to light, Riso waves' paper and two inks, Halftone moon's sky and dots from dark to light, Code rain's
+-- background and letters from dim to bright (Halftone's colours).
 -- Halftone's darkest areas are dots of colour 1, so as in its presets (ColorVariants.cs) colour 1 is the background
 -- a quarter of the way to the gradient's darkest colour, and dots 2-5 are the gradient's four brightest colours.
 -- A colour 1 far from the background showed up as a field of visible dots where the original is black.
 local GRADIENTS = {
-  { name = 'Sunset',    halftone = '1a0b2e 260d39 9c2a5b e0503a f59b42 ffe08a', riso = 'fff1e0 e0503a 5a1a6b', moon = '1a0b2e 9c2a5b ffd38a' },
-  { name = 'Ocean',     halftone = '031a2b 042438 0a7c8c 2eb5a8 8de0c8 e6fff5', riso = 'eef7f6 0a6c8c 053050', moon = '031a2b 0a6c8c bff3ec' },
-  { name = 'Viridis',   halftone = '0d0716 1b0626 3b528b 21918c 5ec962 fde725', riso = 'f7f7e8 21918c 440154', moon = '0d0716 3b528b fde725' },
-  { name = 'Magma',     halftone = '050310 120628 8c2981 de4968 fe9f6d fcfdbf', riso = 'fcf6e6 de4968 3b0f70', moon = '050310 8c2981 fcfdbf' },
-  { name = 'Synthwave', halftone = '120024 190332 7a1fa2 ff2e97 ff9e3d fff36b', riso = '1a0533 ff2e97 22e3ff', moon = '120024 ff2e97 22e3ff' },
-  { name = 'Pastel',    halftone = 'fffaf5 e6dfe9 c3a5d9 f4b6c2 ffd6a5 fdffb6', riso = 'fffaf5 f4a6b8 9fc8e8', moon = '3c3f66 b8a4e3 fde2f3' },
-  { name = 'Mono',      halftone = '0a0a0a 141414 666666 999999 cccccc ffffff', riso = 'f2f0ea 1a1a1a 8a8a8a', moon = '000000 555555 f0f0f0' },
-  { name = 'Vaporwave', halftone = '1b1035 2f174c b967ff ff71ce 01cdfe 05ffa1', riso = 'fff0f8 ff71ce 01cdfe', moon = '1b1035 b967ff 01cdfe' },
+  { name = 'Sunset',    halftone = '1a0b2e 260d39 9c2a5b e0503a f59b42 ffe08a', riso = 'fff1e0 e0503a 5a1a6b', moon = '1a0b2e 9c2a5b ffd38a',
+                  ['code-rain'] = '1a0b2e 260d39 9c2a5b e0503a f59b42 ffe08a' },
+  { name = 'Ocean',     halftone = '031a2b 042438 0a7c8c 2eb5a8 8de0c8 e6fff5', riso = 'eef7f6 0a6c8c 053050', moon = '031a2b 0a6c8c bff3ec',
+                  ['code-rain'] = '031a2b 042438 0a7c8c 2eb5a8 8de0c8 e6fff5' },
+  { name = 'Viridis',   halftone = '0d0716 1b0626 3b528b 21918c 5ec962 fde725', riso = 'f7f7e8 21918c 440154', moon = '0d0716 3b528b fde725',
+                  ['code-rain'] = '0d0716 1b0626 3b528b 21918c 5ec962 fde725' },
+  { name = 'Magma',     halftone = '050310 120628 8c2981 de4968 fe9f6d fcfdbf', riso = 'fcf6e6 de4968 3b0f70', moon = '050310 8c2981 fcfdbf',
+                  ['code-rain'] = '050310 120628 8c2981 de4968 fe9f6d fcfdbf' },
+  { name = 'Synthwave', halftone = '120024 190332 7a1fa2 ff2e97 ff9e3d fff36b', riso = '1a0533 ff2e97 22e3ff', moon = '120024 ff2e97 22e3ff',
+                  ['code-rain'] = '120024 190332 7a1fa2 ff2e97 ff9e3d fff36b' },
+  { name = 'Pastel',    halftone = 'fffaf5 e6dfe9 c3a5d9 f4b6c2 ffd6a5 fdffb6', riso = 'fffaf5 f4a6b8 9fc8e8', moon = '3c3f66 b8a4e3 fde2f3',
+                  ['code-rain'] = 'fffaf5 e6dfe9 c3a5d9 f4b6c2 ffd6a5 fdffb6' },
+  { name = 'Mono',      halftone = '0a0a0a 141414 666666 999999 cccccc ffffff', riso = 'f2f0ea 1a1a1a 8a8a8a', moon = '000000 555555 f0f0f0',
+                  ['code-rain'] = '0a0a0a 141414 666666 999999 cccccc ffffff' },
+  { name = 'Vaporwave', halftone = '1b1035 2f174c b967ff ff71ce 01cdfe 05ffa1', riso = 'fff0f8 ff71ce 01cdfe', moon = '1b1035 b967ff 01cdfe',
+                  ['code-rain'] = '1b1035 2f174c b967ff ff71ce 01cdfe 05ffa1' },
 }
 local function gradientColors(g, style)
   local list = {}
@@ -1406,7 +1417,7 @@ local function readSets()
   local f = io.open(setsPath(), 'r')
   if not f then return sets end
   for line in f:lines() do
-    local st, id, name = line:match('^%s*(%w+)|(custom%-[%x%-]+)|(.-)%s*$')
+    local st, id, name = line:match('^%s*([%w%-]+)|(custom%-[%x%-]+)|(.-)%s*$')
     if st then
       st, id = st:lower(), id:lower()
       if customColors(st, id) and not seen[st .. '|' .. id] then
@@ -1972,8 +1983,8 @@ local function focusable()
   for n = 1, 40 do take('MeterVal' .. n, true) end
   for i = 1, #TILES do take('MeterTile' .. i) end
   for i = 1, #WIDGET_TILES do take('MeterWTile' .. i) end
-  for i = 1, 3 do take('MeterCSTile' .. i) end
-  for i = 1, 7 do take('MeterCTile' .. i) end
+  for i = 1, #COLOR_STYLES do take('MeterCSTile' .. i) end
+  for i = 1, CUSTOM_TILE do take('MeterCTile' .. i) end
   for i = 1, 6 do take('MeterCChip' .. i) end
   take('MeterColorGradients'); take('MeterColorSaved')
   table.sort(list, function(a, b)

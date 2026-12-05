@@ -1,0 +1,1581 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Windows.Forms;
+
+// LoopscapeSettings.exe: Loopscape's settings window. The tray icon, its menu and each widget's "Settings..." open it
+// (Loopscape.exe starts it: SettingsPipe.cs OpenSettingsWindow). It replaces the old Rainmeter Settings panel and holds
+// every setting: the wallpaper (any style on this PC, including your own, like the postcards), its colours, the
+// rotation, the live styles, the widgets and how they look, profiles, and updates.
+// It reads the settings files itself and sends each change to Loopscape (LoopscapeLink, Link.cs), which saves it and
+// passes it to the wallpaper and the widgets. Only while Loopscape isn't running does it write the files itself.
+static class LoopscapeSettings
+{
+    [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+
+    [STAThread]
+    static void Main(string[] args)
+    {
+        bool first;
+        using (var one = new Mutex(true, "Local\\LoopscapeSettingsWindow", out first))
+        {
+            if (!first) { BringBackOther(); return; }
+            try { SetProcessDPIAware(); } catch { }
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            using (var g = Graphics.FromHwnd(IntPtr.Zero)) Theme.Scale = g.DpiX / 96f;
+            Theme.MakeFonts();
+            // --page <name>: open on that page (e.g. --page Colors)
+            string start = args.Length == 2 && args[0] == "--page" ? args[1] : null;
+            Application.Run(new SettingsForm(start));
+            GC.KeepAlive(one);
+        }
+    }
+
+    // Already open (started twice): bring that window forward instead
+    static void BringBackOther()
+    {
+        try
+        {
+            var me = Process.GetCurrentProcess();
+            foreach (var p in Process.GetProcessesByName(me.ProcessName))
+                if (p.Id != me.Id && p.MainWindowHandle != IntPtr.Zero)
+                {
+                    if (IsIconic(p.MainWindowHandle)) ShowWindow(p.MainWindowHandle, 9);
+                    SetForegroundWindow(p.MainWindowHandle);
+                }
+        }
+        catch { }
+    }
+}
+
+// What the window knows about the styles on this PC
+static class StyleInfo
+{
+    // Loopscape's own styles, in the order the tiles show them (Loopscape.exe Tray.cs Names and DarkStyles)
+    public static readonly string[] Day = { "spectrum", "halftone", "bluesky", "pixelclouds", "sunset", "riso", "dunes", "lake", "pastel", "crt", "shore" };
+    public static readonly string[] Night = { "nightclouds", "aurora", "nebula", "moon", "embers", "deepsea", "rain", "bounce" };
+    static readonly Dictionary<string, string> names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) {
+        { "rotate", "Rotate day/night" }, { "gradient", "Gradient" },
+        { "spectrum", "Spectrum" }, { "halftone", "Halftone" }, { "bluesky", "Blue sky" }, { "pixelclouds", "Pixel clouds" },
+        { "sunset", "Sunset strata" }, { "riso", "Riso waves" }, { "dunes", "Dunes" }, { "lake", "Lake" }, { "pastel", "Pastel aurora" },
+        { "crt", "CRT test card" }, { "shore", "Shore" }, { "nightclouds", "Night clouds" }, { "aurora", "Aurora" }, { "nebula", "Nebula" },
+        { "moon", "Halftone moon" }, { "embers", "Embers" }, { "deepsea", "Deep sea" }, { "rain", "Rainy window" }, { "bounce", "Bouncing logo" },
+        { "code-rain", "Code rain" } };
+
+    public static bool Builtin(string s) { return Array.IndexOf(Day, s) >= 0 || Array.IndexOf(Night, s) >= 0; }
+
+    public static string Pretty(string s)
+    {
+        string n;
+        if (names.TryGetValue(s, out n)) return n;
+        s = s.Replace('-', ' ').Replace('_', ' ');
+        return s.Length == 0 ? s : char.ToUpperInvariant(s[0]) + s.Substring(1);
+    }
+
+    public static bool OnDisk(string s)
+    {
+        if (s == "gradient") return File.Exists(Path.Combine(Files.Dir, "loop.mp4"));
+        return File.Exists(Path.Combine(Files.Styles, s + ".mp4"));
+    }
+
+    // Styles styles.json (beside Loopscape.exe) can download
+    static HashSet<string> catalogue;
+    public static HashSet<string> Catalogue()
+    {
+        if (catalogue != null) return catalogue;
+        catalogue = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            string json = File.ReadAllText(Path.Combine(Files.ExeDir, "styles.json"));
+            foreach (Match m in Regex.Matches(json, "\"name\"\\s*:\\s*\"([a-z0-9][a-z0-9-]{0,40})\""))
+                catalogue.Add(m.Groups[1].Value);
+        }
+        catch { }
+        return catalogue;
+    }
+
+    // Styles on this PC that aren't Loopscape's own: the postcards, ones made with the style maker, ...
+    public static List<string> Yours()
+    {
+        var list = new List<string>();
+        try
+        {
+            foreach (string f in Directory.GetFiles(Files.Styles, "*.mp4"))
+            {
+                string n = Path.GetFileNameWithoutExtension(f).ToLowerInvariant();
+                if (Regex.IsMatch(n, "^[a-z0-9][a-z0-9-]{0,40}$") && !Builtin(n)) list.Add(n);
+            }
+        }
+        catch { }
+        foreach (string n in Catalogue()) if (!Builtin(n) && !list.Contains(n)) list.Add(n);
+        list.Sort(StringComparer.OrdinalIgnoreCase);
+        return list;
+    }
+}
+
+// One colour option of a style (colors.txt: style|option|Name|#swatch,...|#all,...)
+class ColorOption
+{
+    public string Id, Name;
+    public string[] Swatch = new string[0], All = new string[0];
+}
+
+class SettingsForm : Form
+{
+    readonly LoopscapeLink link = new LoopscapeLink();
+    Dictionary<string, string> inc, ini;
+    readonly Panel side = new Panel();
+    readonly ScrollBox content = new ScrollBox();
+    readonly Label status = new Label();
+    readonly Dictionary<string, Control> navs = new Dictionary<string, Control>();
+    readonly System.Windows.Forms.Timer poll = new System.Windows.Forms.Timer();
+    readonly Dictionary<string, long> stamps = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+    string page = "Wallpaper";
+    int modal;          // a dialog or menu is open: don't rebuild the page under it
+    bool loopscapeAway; // the last command found Loopscape not running
+
+    static readonly string[] Pages = { "Wallpaper", "Colors", "Rotation", "Live styles", "Widgets", "Options", "Look", "Profiles", "About" };
+
+    // A panel that scrolls without flicker
+    class ScrollBox : Panel
+    {
+        public ScrollBox() { DoubleBuffered = true; AutoScroll = true; }
+        protected override Point ScrollToControl(Control c) { return DisplayRectangle.Location; }   // no jump when a control takes focus
+    }
+
+    public SettingsForm(string startPage)
+    {
+        if (startPage != null && Array.IndexOf(Pages, startPage) >= 0) page = startPage;
+        Text = "Loopscape settings";
+        AutoScaleMode = AutoScaleMode.None;
+        Font = Theme.Body;
+        BackColor = Theme.Back;
+        ForeColor = Theme.Text;
+        FormBorderStyle = FormBorderStyle.Sizable;
+        MaximizeBox = true;
+        StartPosition = FormStartPosition.CenterScreen;
+        ClientSize = new Size(Theme.Px(980), Theme.Px(700));
+        MinimumSize = new Size(Theme.Px(760), Theme.Px(480));
+        KeyPreview = true;
+        try { Icon = Icon.ExtractAssociatedIcon(Path.Combine(Files.ExeDir, "Loopscape.exe")); } catch { }
+        try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
+        Thumbs.Owner = this;
+        Thumbs.Max = new Size(Theme.Px(360), Theme.Px(203));
+
+        side.Dock = DockStyle.Left;
+        side.Width = Theme.Px(200);
+        side.BackColor = Theme.Side;
+        content.Dock = DockStyle.Fill;
+        content.BackColor = Theme.Back;
+        status.Dock = DockStyle.Bottom;
+        status.Height = Theme.Px(34);
+        status.Padding = new Padding(Theme.Px(24), 0, Theme.Px(12), 0);
+        status.TextAlign = ContentAlignment.MiddleLeft;
+        status.BackColor = Theme.Side;
+        status.ForeColor = Theme.Sub;
+        status.AutoEllipsis = true;
+        Controls.Add(content);
+        Controls.Add(status);
+        Controls.Add(side);
+        BuildSide();
+        Reload();
+        RememberStamps();
+
+        // Loopscape running? (it answers hello)
+        var hi = link.Send("hello", true);
+        if (hi.Outcome == Outcome.Absent) { loopscapeAway = true; Say("Loopscape isn't running: changes are saved and show when it starts.", false); }
+        else if (hi.Outcome == Outcome.Error) Say(hi.Text, true);
+
+        ShowPage(page);
+        poll.Interval = 1000;
+        poll.Tick += delegate { Poll(); };
+        poll.Start();
+        Resize += delegate { if (WindowState != FormWindowState.Minimized) RebuildSoon(); };
+        FormClosing += delegate { SaveSpeeds(); poll.Stop(); link.Dispose(); };
+        KeyDown += (s, e) =>
+        {
+            // Ctrl+Tab / Ctrl+Shift+Tab: next / previous page
+            if (e.Control && e.KeyCode == Keys.Tab)
+            {
+                int i = Array.IndexOf(Pages, page) + (e.Shift ? -1 : 1);
+                ShowPage(Pages[(i + Pages.Length) % Pages.Length]);
+                e.Handled = true;
+            }
+        };
+    }
+
+    // ================= reading and saving =================
+
+    void Reload()
+    {
+        inc = Files.ReadPairs(Files.Inc);
+        ini = Files.ReadPairs(Files.Ini);
+    }
+
+    string[] Watched()
+    {
+        return new[] {
+            Files.Inc, Files.Ini, Path.Combine(Files.State, "wallstatus.txt"), Path.Combine(Files.State, "updatestatus.txt"),
+            Path.Combine(Files.Res, "Profile1.ini"), Path.Combine(Files.Res, "Profile2.ini"), Path.Combine(Files.Res, "Profile3.ini"),
+            Path.Combine(Files.Res, "ColorSets.txt"), Path.Combine(Files.Colors, "colors.txt"), Files.Styles };
+    }
+    bool RememberStamps()
+    {
+        bool changed = false;
+        foreach (string p in Watched())
+        {
+            long s = Directory.Exists(p) ? Directory.GetLastWriteTimeUtc(p).Ticks : Files.Stamp(p);
+            long old;
+            if (!stamps.TryGetValue(p, out old) || old != s) changed = true;
+            stamps[p] = s;
+        }
+        return changed;
+    }
+
+    // Something changed the files (the tray menu, Loopscape, a widget): show it
+    void Poll()
+    {
+        if (modal > 0 || dragging || !Visible || WindowState == FormWindowState.Minimized) return;
+        var f = ActiveControl as ComboBox;
+        if (f != null && f.DroppedDown) return;
+        if (ActiveControl is TextBox) return;
+        if (!RememberStamps()) return;
+        Reload();
+        Rebuild();
+    }
+
+    void Say(string text, bool warn)
+    {
+        status.Text = text;
+        status.ForeColor = warn ? Theme.Warn : Theme.Sub;
+    }
+
+    string Inc(string key, string def)
+    {
+        string v;
+        return inc.TryGetValue(key, out v) && v.Length > 0 ? v : def;
+    }
+    // The wallpaper picked: Settings.inc's WallpaperMode, or on a PC without the widgets (no Settings.inc), what
+    // Loopscape.ini plays (Updates.cs SaveWallpaperModeInIni): a rotation, or one video
+    string WallMode()
+    {
+        if (File.Exists(Files.Inc)) return Inc("WallpaperMode", "rotate");
+        if (IniValue("rotate", "").Length > 0) return "rotate";
+        string name = Path.GetFileNameWithoutExtension(IniValue("video", ""));
+        return name.Length == 0 ? "rotate" : name.Equals("loop", StringComparison.OrdinalIgnoreCase) ? "gradient" : name.ToLowerInvariant();
+    }
+
+    string IniValue(string key, string def)
+    {
+        string v;
+        return ini.TryGetValue(key, out v) && v.Length > 0 ? v : def;
+    }
+
+    // Saves a setting: through Loopscape, or into the file itself when Loopscape isn't running. False if it wasn't
+    // saved (the page is then shown again with what the files hold).
+    bool Set(string where, string key, string value)
+    {
+        var r = link.Send("set " + where + " " + key + " " + value, true);
+        return Settle(r, where, key, value);
+    }
+
+    bool Settle(Reply r, string where, string key, string value)
+    {
+        string path = where == "panel" ? Files.Inc : Files.Ini;
+        switch (r.Outcome)
+        {
+            case Outcome.Ok:
+                loopscapeAway = false;
+                Say("", false);
+                Remember(where, key, value);
+                return true;
+            case Outcome.Error:
+                Say("Not saved: " + r.Text + ".", true);
+                break;
+            case Outcome.Absent:
+                if (key == null) break;
+                string err = Files.SetLine(path, key, value, where != "panel");
+                if (err == null)
+                {
+                    // a widget shown or hidden: Loopscape would tell Rainmeter, so do it here
+                    if (where == "panel" && key.StartsWith("Show")) Files.ShowWidget(key.Substring(4), value == "1");
+                    loopscapeAway = true;
+                    Remember(where, key, value);
+                    Say("Saved. Loopscape isn't running, so you'll see this when it starts.", false);
+                    return true;
+                }
+                Say("Couldn't save: " + err, true);
+                break;
+            default:
+                Say("Loopscape didn't answer, so this may not have been saved. If it doesn't show, try again in a moment.", true);
+                Reload();
+                break;
+        }
+        RebuildSoon();
+        return false;
+    }
+
+    void Remember(string where, string key, string value)
+    {
+        if (key == null) return;
+        if (where == "panel") inc[key] = value; else ini[key] = value;
+        RememberStamps();
+    }
+
+    // A command that does something (next wallpaper, update, a profile): never written to a file, never sent twice
+    Reply Command(string command, bool repeatable, string whenAway)
+    {
+        var r = link.Send(command, repeatable);
+        if (r.Outcome == Outcome.Absent) { loopscapeAway = true; Say(whenAway, true); }
+        else if (r.Outcome == Outcome.Error) Say("Didn't work: " + r.Text + ".", true);
+        else if (r.Outcome == Outcome.Unknown) Say("Loopscape didn't answer, so it may or may not have happened.", true);
+        else { loopscapeAway = false; Say("", false); }
+        return r;
+    }
+
+    // ================= sidebar and pages =================
+
+    void BuildSide()
+    {
+        var logo = new Label
+        {
+            Text = "Loopscape", Font = new Font("Segoe UI Semibold", 15f), ForeColor = Theme.Text, AutoSize = true,
+            Location = new Point(Theme.Px(22), Theme.Px(22))
+        };
+        side.Controls.Add(logo);
+        int y = Theme.Px(78);
+        foreach (string p in Pages)
+        {
+            string name = p;
+            var b = new NavButton(name) { Location = new Point(Theme.Px(10), y), Size = new Size(side.Width - Theme.Px(20), Theme.Px(36)) };
+            b.Click += delegate { ShowPage(name); };
+            side.Controls.Add(b);
+            navs[name] = b;
+            y += Theme.Px(38);
+        }
+    }
+
+    class NavButton : Drawn
+    {
+        public bool Current;
+        public NavButton(string text) { Text = text; Font = Theme.Body; TabStop = true; }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            Theme.Smooth(g);
+            var r = new Rectangle(0, 0, Width - 1, Height - 1);
+            if (Current || hot)
+                using (var p = Theme.Round(r, Theme.Px(6)))
+                using (var b = new SolidBrush(Current ? Theme.Card : Color.FromArgb(30, 33, 39))) g.FillPath(b, p);
+            if (Current)
+                using (var b = new SolidBrush(Theme.Accent)) g.FillRectangle(b, 0, Theme.Px(9), Theme.Px(3), Height - Theme.Px(18));
+            if (Focused && ShowFocusCues)
+                using (var p = Theme.Round(r, Theme.Px(6)))
+                using (var pen = new Pen(Theme.Accent, Theme.Px(1.5f))) g.DrawPath(pen, p);
+            TextRenderer.DrawText(g, Text, Current ? Theme.Bold : Font, new Rectangle(Theme.Px(16), 0, Width - Theme.Px(16), Height),
+                                  Current ? Theme.Text : Theme.Sub, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+        }
+        protected override bool IsInputKey(Keys k) { return k == Keys.Enter || k == Keys.Space || base.IsInputKey(k); }
+        protected override void OnKeyUp(KeyEventArgs e) { if (e.KeyCode == Keys.Enter || e.KeyCode == Keys.Space) OnClick(EventArgs.Empty); base.OnKeyUp(e); }
+        protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+        protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
+    }
+
+    void ShowPage(string name)
+    {
+        if (page != name) SaveSpeeds();
+        bool other = page != name;
+        page = name;
+        foreach (var kv in navs) { ((NavButton)kv.Value).Current = kv.Key == name; kv.Value.Invalidate(); }
+        Rebuild(other);
+    }
+
+    bool rebuildQueued;
+    void RebuildSoon()
+    {
+        if (rebuildQueued || !IsHandleCreated) return;
+        rebuildQueued = true;
+        BeginInvoke((MethodInvoker)delegate { rebuildQueued = false; Rebuild(); });
+    }
+
+    // Lays the page out again from the files: after each change (values, greyed-out rows, the lit tile all follow)
+    void Rebuild() { Rebuild(false); }
+    void Rebuild(bool top)
+    {
+        Point scroll = content.AutoScrollPosition;
+        string focus = ActiveControl != null && content.ContainsFocus ? ActiveControl.Name : null;
+        content.SuspendLayout();
+        var old = new List<Control>();
+        foreach (Control c in content.Controls) old.Add(c);
+        content.Controls.Clear();
+        foreach (Control c in old) c.Dispose();
+        content.AutoScrollPosition = Point.Empty;
+        x0 = Theme.Px(32);
+        // (from the panel's whole width, so the layout doesn't shift when the scroll bar comes or goes)
+        width = Math.Max(Theme.Px(480), content.Width - 2 * x0 - SystemInformation.VerticalScrollBarWidth);
+        y = Theme.Px(26);
+        groupStarted = false;
+        try
+        {
+            switch (page)
+            {
+                case "Wallpaper": BuildWallpaper(); break;
+                case "Colors": BuildColors(); break;
+                case "Rotation": BuildRotation(); break;
+                case "Live styles": BuildLive(); break;
+                case "Widgets": BuildWidgets(); break;
+                case "Options": BuildOptions(); break;
+                case "Look": BuildLook(); break;
+                case "Profiles": BuildProfiles(); break;
+                case "About": BuildAbout(); break;
+            }
+        }
+        catch (Exception e) { AddText("Something went wrong drawing this page: " + e.Message, Theme.Warn); }
+        // room at the bottom
+        var end = new Panel { Location = new Point(0, y), Size = new Size(1, Theme.Px(24)), BackColor = Theme.Back };
+        content.Controls.Add(end);
+        NoMnemonics(content);   // names may hold "&" (Sun & moon, a profile's name): shown as it is
+        content.ResumeLayout(true);
+        if (!top) content.AutoScrollPosition = new Point(-scroll.X, -scroll.Y);
+        if (focus != null)
+        {
+            var found = content.Controls.Find(focus, true);
+            if (found.Length > 0) found[0].Focus();
+        }
+    }
+
+    static void NoMnemonics(Control parent)
+    {
+        foreach (Control c in parent.Controls)
+        {
+            var l = c as Label;
+            if (l != null) l.UseMnemonic = false;
+            // names for screen readers (and UI tests): a tile by its title, a chip by its colour's name
+            var t = c as Tile;
+            if (t != null && t.AccessibleName == null) { t.AccessibleName = t.Text = t.Title; t.AccessibleRole = AccessibleRole.PushButton; }
+            var ch = c as Chip;
+            if (ch != null && ch.AccessibleName == null) { ch.AccessibleName = ch.Text = "Colour " + ch.Caption; ch.AccessibleRole = AccessibleRole.PushButton; }
+            if (c is Switch) c.AccessibleRole = AccessibleRole.CheckButton;
+            if (c.HasChildren) NoMnemonics(c);
+        }
+    }
+
+    // ---- laying out a page: a cursor down the page ----
+    int x0, y, width;
+    bool groupStarted;
+
+    void PageTitle(string title, string sub)
+    {
+        var t = new Label { Text = title, Font = Theme.Title, ForeColor = Theme.Text, AutoSize = true, Location = new Point(x0 - Theme.Px(2), y) };
+        content.Controls.Add(t);
+        y = t.Bottom + Theme.Px(2);
+        if (sub != null)
+        {
+            var s = new Label { Text = sub, ForeColor = Theme.Sub, AutoSize = true, MaximumSize = new Size(width, 0), Location = new Point(x0, y) };
+            content.Controls.Add(s);
+            y = s.Bottom;
+        }
+        y += Theme.Px(14);
+    }
+
+    // A group's heading, with a thin line above every group but the first
+    void Heading(string text)
+    {
+        if (groupStarted)
+        {
+            y += Theme.Px(10);
+            content.Controls.Add(new Panel { Location = new Point(x0, y), Size = new Size(width, 1), BackColor = Theme.Line });
+            y += Theme.Px(16);
+        }
+        groupStarted = true;
+        var h = new Label { Text = text.ToUpperInvariant(), Font = Theme.Head, ForeColor = Theme.Sub, AutoSize = true, Location = new Point(x0, y) };
+        content.Controls.Add(h);
+        y = h.Bottom + Theme.Px(8);
+    }
+
+    Label AddText(string text, Color color)
+    {
+        var l = new Label { Text = text, ForeColor = color, AutoSize = true, MaximumSize = new Size(width, 0), Location = new Point(x0, y) };
+        content.Controls.Add(l);
+        y = l.Bottom + Theme.Px(8);
+        return l;
+    }
+
+    // A row: label and hint on the left, the control on the right. dimWhy: the row does nothing now, and why.
+    void Row(string label, string hint, Control control, string dimWhy)
+    {
+        int h = Theme.Px(54);
+        bool dim = dimWhy != null;
+        var l = new Label { Text = label, ForeColor = dim ? Theme.Faint : Theme.Text, AutoSize = true, Location = new Point(x0, y + Theme.Px(8)) };
+        var s = new Label { Text = dim ? dimWhy : hint, ForeColor = Theme.Sub, Font = Theme.Small, AutoSize = true, Location = new Point(x0, y + Theme.Px(28)) };
+        content.Controls.Add(l);
+        content.Controls.Add(s);
+        if (control != null)
+        {
+            if (control.AccessibleName == null && !(control is FlatButton)) control.AccessibleName = label;
+            if (control is Switch) control.Text = label;   // (UI Automation names a hand-drawn control by its text)
+            control.Location = new Point(x0 + width - control.Width, y + (h - control.Height) / 2);
+            control.Enabled = !dim;
+            content.Controls.Add(control);
+        }
+        y += h;
+    }
+
+    // A setting with a few choices: an on/off switch, or a list. opts: value, label, value, label, ...
+    // read: the value to show; write: saves a value picked (null: Set(panel, key, value)).
+    void Setting(string key, string label, string hint, string[] opts, Func<string> read, Func<string, bool> write, string dimWhy)
+    {
+        string cur = read();
+        if (write == null) write = v => Set("panel", key, v);
+        if (opts.Length == 4 && opts[1] == "On" && opts[3] == "Off")
+        {
+            var sw = new Switch { Name = "set:" + key, On = cur == opts[0] };
+            sw.Toggled += delegate { if (!write(sw.On ? opts[0] : opts[2])) sw.On = !sw.On; else RebuildSoon(); };
+            Row(label, hint, sw, dimWhy);
+            return;
+        }
+        var c = new Choice { Name = "set:" + key, Width = Theme.Px(230) };
+        var values = new List<string>();
+        int sel = -1;
+        for (int i = 0; i + 1 < opts.Length; i += 2)
+        {
+            if (opts[i] == cur) sel = values.Count;
+            values.Add(opts[i]);
+            c.Items.Add(opts[i + 1]);
+        }
+        if (sel < 0 && cur.Length > 0)
+        {
+            // a value of the user's own (a typed number): shown as it is
+            sel = values.Count;
+            values.Add(cur);
+            c.Items.Add(CustomLabel(key, cur));
+        }
+        c.SelectedIndex = sel;
+        bool ready = true;
+        c.SelectedIndexChanged += delegate
+        {
+            if (!ready || c.SelectedIndex < 0) return;
+            string v = values[c.SelectedIndex];
+            if (v == cur) return;
+            if (v == "#custom")
+            {
+                ready = false;
+                modal++;
+                string typed = Ask.Text(this, label, "Height above the bottom of the screen, in pixels (0 to 400):", cur, 3);
+                modal--;
+                int n;
+                if (typed != null && int.TryParse(typed, NumberStyles.None, CultureInfo.InvariantCulture, out n) && n >= 0 && n <= 400) v = n.ToString(CultureInfo.InvariantCulture);
+                else { if (typed != null) Say("That isn't a number from 0 to 400.", true); RebuildSoon(); return; }
+            }
+            if (write(v)) cur = v;
+            RebuildSoon();
+        };
+        Row(label, hint, c, dimWhy);
+    }
+
+    static string CustomLabel(string key, string v)
+    {
+        if (key == "SnapEnabled") return "Within " + v + " px";
+        return v + " px";
+    }
+
+    static readonly string[] OnOff = { "1", "On", "0", "Off" };
+
+    // a two-value setting stored as 1/0
+    void Toggle(string key, string label, string hint, string def, string dimWhy)
+    {
+        Setting(key, label, hint, OnOff, () => Inc(key, def) == "1" ? "1" : "0", null, dimWhy);
+    }
+    void Pick(string key, string label, string hint, string[] opts, string def, string dimWhy)
+    {
+        Setting(key, label, hint, opts, () => Inc(key, def), null, dimWhy);
+    }
+
+    FlatButton Button(string text, EventHandler click)
+    {
+        var b = new FlatButton(text) { Name = "btn:" + page + ":" + text };
+        b.Click += click;
+        return b;
+    }
+
+    // Tiles in a grid, as many across as fit
+    void Grid(List<Tile> tiles)
+    {
+        if (tiles.Count == 0) return;
+        int gap = Theme.Px(12), w = tiles[0].Width, h = tiles[0].Height;
+        int across = Math.Max(1, (width + gap) / (w + gap));
+        for (int i = 0; i < tiles.Count; i++)
+        {
+            tiles[i].Location = new Point(x0 + (i % across) * (w + gap), y + (i / across) * (h + gap));
+            content.Controls.Add(tiles[i]);
+        }
+        y += ((tiles.Count + across - 1) / across) * (h + gap);
+    }
+
+    // tile size for a grid of `across` per row: a 16:9 picture plus the name
+    Size TileSize(int across, bool note)
+    {
+        int gap = Theme.Px(12);
+        int w = Math.Max(Theme.Px(130), (width - (across - 1) * gap) / across);
+        int pic = w * 9 / 16;
+        return new Size(w, pic + Theme.Px(12) + Theme.Px(note ? 40 : 26));
+    }
+
+    // ================= Wallpaper =================
+
+    // The picture of a style as it plays now: in its chosen colours, else its own still
+    string StillOf(string style)
+    {
+        if (style == "gradient") return Path.Combine(Files.Res, "gradient.png");
+        string c;
+        if (ColorChoice().TryGetValue(style, out c) && c != "original")
+            foreach (string p in new[] { Path.Combine(Files.Colors, style + "-" + c + "-full.png"), Path.Combine(Files.Colors, style + "-" + c + ".png") })
+                if (File.Exists(p)) return p;
+        return Path.Combine(Files.Styles, style + ".png");
+    }
+
+    HashSet<string> Excluded()
+    {
+        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string s in Inc("WallExclude", "").Split(new[] { ',', ' ' }, StringSplitOptions.RemoveEmptyEntries)) set.Add(s.Trim().ToLowerInvariant());
+        return set;
+    }
+
+    void BuildWallpaper()
+    {
+        PageTitle("Wallpaper", "Pick a style to play it, or let Loopscape rotate through them. Right-click a style to leave it out of the rotation.");
+        var st = Files.ReadPairs(Path.Combine(Files.State, "wallstatus.txt"));
+        string mode = WallMode();
+        string playing = st.ContainsKey("style") ? st["style"] : (mode == "rotate" ? "" : mode);
+
+        // ---- playing now ----
+        int picW = Theme.Px(256), picH = picW * 9 / 16;
+        var card = new CardPanel { Size = new Size(width, picH + Theme.Px(12)), Location = new Point(x0, y) };
+        var pic = new PictureFrame { ImagePath = playing.Length > 0 ? StillOf(playing) : null, Location = new Point(Theme.Px(6), Theme.Px(6)), Size = new Size(picW, picH) };
+        card.Controls.Add(pic);
+        int tx = pic.Right + Theme.Px(18);
+        var head = new Label { Text = "PLAYING NOW", Font = Theme.Head, ForeColor = Theme.Sub, AutoSize = true, Location = new Point(tx, Theme.Px(14)), BackColor = Color.Transparent };
+        string name = st.ContainsKey("name") && st["name"].Length > 0 ? st["name"] : (playing.Length > 0 ? StyleInfo.Pretty(playing) : "Nothing yet");
+        var nm = new Label { Text = name, Font = BigName, ForeColor = Theme.Text, AutoSize = true, Location = new Point(tx, Theme.Px(32)), BackColor = Color.Transparent };
+        var lines = new List<string>();
+        if (st.ContainsKey("reason") && st["reason"].Length > 0) lines.Add(st["reason"]);
+        if (st.ContainsKey("next") && st["next"].Length > 0) lines.Add(st["next"]);
+        if (st.ContainsKey("state") && st["state"].Length > 0) lines.Add(st["state"]);
+        if (loopscapeAway) lines.Add("Loopscape isn't running");
+        var why = new Label { Text = string.Join("\n", lines.ToArray()), ForeColor = Theme.Sub, AutoSize = true, MaximumSize = new Size(card.Width - tx - Theme.Px(16), 0), Location = new Point(tx, Theme.Px(66)), BackColor = Color.Transparent };
+        var next = Button("Next wallpaper", delegate
+        {
+            var r = Command("next", false, "Loopscape isn't running, so there's no wallpaper to change.");
+            if (r.Ok) Say("Changing the wallpaper...", false);
+        });
+        next.Primary = true;
+        next.Location = new Point(tx, card.Height - next.Height - Theme.Px(12));
+        card.Controls.Add(head); card.Controls.Add(nm); card.Controls.Add(why); card.Controls.Add(next);
+        content.Controls.Add(card);
+        y = card.Bottom + Theme.Px(6);
+        Toggle("AutoPlace", "Move widgets with the wallpaper", "Each style picks its calmest spot for them", "0", null);
+
+        var ex = Excluded();
+        var cat = StyleInfo.Catalogue();
+        Size ts = TileSize(width >= Theme.Px(760) ? 5 : 4, true);
+
+        Heading("Rotation");
+        var rot = StyleTile("rotate", mode, ex, ts, playing.Length > 0 ? StillOf(playing) : null);
+        rot.Note = "Day styles by day, night ones after dark";
+        Grid(new List<Tile> { rot });
+
+        foreach (var group in new[] { new { Head = "Day styles", List = StyleInfo.Day, Extra = "gradient" }, new { Head = "Night styles", List = StyleInfo.Night, Extra = (string)null } })
+        {
+            var tiles = new List<Tile>();
+            foreach (string s in group.List)
+                if (StyleInfo.OnDisk(s) || cat.Contains(s)) tiles.Add(StyleTile(s, mode, ex, ts, null));
+            if (group.Extra != null && StyleInfo.OnDisk(group.Extra)) tiles.Add(StyleTile(group.Extra, mode, ex, ts, null));
+            if (tiles.Count == 0) continue;
+            Heading(group.Head);
+            Grid(tiles);
+        }
+
+        var yours = StyleInfo.Yours();
+        if (yours.Count > 0)
+        {
+            Heading("More styles");
+            AddText("Styles that aren't part of the rotation: your own, and photo styles like the postcards. Pick one to play it.", Theme.Sub);
+            var tiles = new List<Tile>();
+            foreach (string s in yours) tiles.Add(StyleTile(s, mode, ex, ts, null));
+            Grid(tiles);
+        }
+    }
+
+    static readonly Font BigName = new Font("Segoe UI Semibold", 14f);
+
+    // A rounded card behind a group of controls
+    class CardPanel : Panel
+    {
+        public CardPanel() { DoubleBuffered = true; BackColor = Theme.Back; }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Theme.Smooth(e.Graphics);
+            using (var p = Theme.Round(new Rectangle(0, 0, Width - 1, Height - 1), Theme.Px(8)))
+            using (var b = new SolidBrush(Theme.Card)) e.Graphics.FillPath(b, p);
+        }
+    }
+
+    Tile StyleTile(string id, string mode, HashSet<string> ex, Size ts, string image)
+    {
+        bool inRotation = StyleInfo.Builtin(id);
+        bool here = id == "rotate" || StyleInfo.OnDisk(id);
+        var t = new Tile(ts.Width, ts.Height)
+        {
+            Name = "style:" + id,
+            Title = StyleInfo.Pretty(id),
+            ImagePath = image ?? StillOf(id),
+            Selected = id == mode,
+            Faded = ex.Contains(id),
+            Struck = ex.Contains(id),
+            Badge = here ? null : "Download",
+        };
+        if (id != "rotate")
+            t.Note = !here ? "Downloads when picked" : !inRotation ? "Not in the rotation"
+                   : ex.Contains(id) ? "Left out of the rotation" : "In the rotation";
+        EventHandler pick = delegate
+        {
+            if (id == WallMode()) return;
+            if (Set("panel", "WallpaperMode", id))
+            {
+                if (!here && !loopscapeAway) Say("Downloading " + StyleInfo.Pretty(id) + ": it plays when it's ready.", false);
+                RebuildSoon();
+            }
+        };
+        t.Click += pick;
+        if (inRotation)
+        {
+            var menu = new DarkMenu();
+            menu.Add("Play " + StyleInfo.Pretty(id), pick);
+            menu.Add(ex.Contains(id) ? "Put back in the rotation" : "Leave out of the rotation", delegate
+            {
+                var set = Excluded();
+                if (!set.Remove(id)) set.Add(id);
+                var list = new List<string>();
+                foreach (string s in StyleInfo.Day.Concat(StyleInfo.Night).Concat(new[] { "gradient" })) if (set.Contains(s)) list.Add(s);
+                Set("panel", "WallExclude", string.Join(",", list.ToArray()));
+                RebuildSoon();
+            });
+            menu.Opening += delegate { modal++; };
+            menu.Closed += delegate { modal--; };
+            t.ContextMenuStrip = menu;
+        }
+        return t;
+    }
+
+    // A rounded picture
+    class PictureFrame : Control
+    {
+        public string ImagePath;
+        public PictureFrame() { SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.SupportsTransparentBackColor, true); BackColor = Color.Transparent; }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Theme.Smooth(e.Graphics);
+            Thumbs.DrawCover(e.Graphics, Thumbs.Get(ImagePath), new Rectangle(0, 0, Width - 1, Height - 1), Theme.Px(6), 255);
+        }
+    }
+
+    // ================= Colors =================
+    // Loopscape (ColorVariants.cs) lists each style's colour options in colors\colors.txt and makes a preview of each
+    // (<style>-<option>.png). The choice is WallColors ("halftone:ember,riso:original,..."): every style is written, so
+    // it always wins over colors= in Loopscape.ini. Custom colours are in the option's name, as hex codes in
+    // ColorVariants.cs's order ("moon:custom-070402-6b3f1a-ffe3a8"); WallCustomColors keeps each style's last custom
+    // colours, so picking a preset doesn't lose them. Saved colour sets are in @Resources\ColorSets.txt.
+
+    static readonly string[] ColorStyles = { "halftone", "riso", "moon", "code-rain" };
+    class CustomInfo { public string[] Names; public int[] Swatch; public string Note; }
+    static readonly Dictionary<string, CustomInfo> Custom = new Dictionary<string, CustomInfo> {
+        { "halftone", new CustomInfo { Names = new[] { "Back", "1", "2", "3", "4", "5" }, Swatch = new[] { 3, 4, 6 }, Note = "The background, then the dots from dark (1) to light (5)" } },
+        { "riso", new CustomInfo { Names = new[] { "Paper", "Ink 1", "Ink 2" }, Swatch = new[] { 1, 2, 3 }, Note = "The paper and the two inks printed on it" } },
+        { "moon", new CustomInfo { Names = new[] { "Sky", "Dark", "Light" }, Swatch = new[] { 1, 2, 3 }, Note = "The sky, then the moon's dots from dark to light" } },
+        { "code-rain", new CustomInfo { Names = new[] { "Back", "1", "2", "3", "4", "5" }, Swatch = new[] { 3, 4, 6 }, Note = "The background, then the letters from dim (1) to bright (5)" } },
+    };
+    // Ready-made gradients for the custom colours: name, then each style's colours
+    static readonly string[][] Gradients = {
+        new[] { "Sunset", "1a0b2e 260d39 9c2a5b e0503a f59b42 ffe08a", "fff1e0 e0503a 5a1a6b", "1a0b2e 9c2a5b ffd38a" },
+        new[] { "Ocean", "031a2b 042438 0a7c8c 2eb5a8 8de0c8 e6fff5", "eef7f6 0a6c8c 053050", "031a2b 0a6c8c bff3ec" },
+        new[] { "Viridis", "0d0716 1b0626 3b528b 21918c 5ec962 fde725", "f7f7e8 21918c 440154", "0d0716 3b528b fde725" },
+        new[] { "Magma", "050310 120628 8c2981 de4968 fe9f6d fcfdbf", "fcf6e6 de4968 3b0f70", "050310 8c2981 fcfdbf" },
+        new[] { "Synthwave", "120024 190332 7a1fa2 ff2e97 ff9e3d fff36b", "1a0533 ff2e97 22e3ff", "120024 ff2e97 22e3ff" },
+        new[] { "Pastel", "fffaf5 e6dfe9 c3a5d9 f4b6c2 ffd6a5 fdffb6", "fffaf5 f4a6b8 9fc8e8", "3c3f66 b8a4e3 fde2f3" },
+        new[] { "Mono", "0a0a0a 141414 666666 999999 cccccc ffffff", "f2f0ea 1a1a1a 8a8a8a", "000000 555555 f0f0f0" },
+        new[] { "Vaporwave", "1b1035 2f174c b967ff ff71ce 01cdfe 05ffa1", "fff0f8 ff71ce 01cdfe", "1b1035 b967ff 01cdfe" },
+    };
+    static string[] GradientFor(string[] g, string style)
+    {
+        string s = style == "riso" ? g[2] : style == "moon" ? g[3] : g[1];   // halftone and code rain share theirs
+        return s.Split(' ');
+    }
+
+    string colorStyle = "halftone";
+    const int SetsMax = 7;
+
+    Dictionary<string, List<ColorOption>> ColorOptions()
+    {
+        var d = new Dictionary<string, List<ColorOption>>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            foreach (string raw in File.ReadAllLines(Path.Combine(Files.Colors, "colors.txt")))
+            {
+                string l = raw.Trim();
+                if (l.Length == 0 || l.StartsWith(";")) continue;
+                var p = l.Split('|');
+                if (p.Length < 5) continue;
+                var o = new ColorOption
+                {
+                    Id = p[1].Trim().ToLowerInvariant(), Name = p[2].Trim(),
+                    Swatch = p[3].Split(',').Select(s => s.Trim().TrimStart('#').ToLowerInvariant()).ToArray(),
+                    All = p[4].Split(',').Select(s => s.Trim().TrimStart('#').ToLowerInvariant()).ToArray()
+                };
+                string st = p[0].Trim().ToLowerInvariant();
+                if (!d.ContainsKey(st)) d[st] = new List<ColorOption>();
+                d[st].Add(o);
+            }
+        }
+        catch { }
+        return d;
+    }
+
+    // The colours of custom option id of style ("custom-rrggbb-..."), or null if it isn't one, or has the wrong count
+    static string[] CustomColors(string style, string id)
+    {
+        CustomInfo c;
+        if (!Custom.TryGetValue(style, out c) || id == null || !id.StartsWith("custom-")) return null;
+        var list = id.Substring(7).Split('-');
+        foreach (string h in list) if (!Regex.IsMatch(h, "^[0-9a-fA-F]{6}$")) return null;
+        return list.Length == c.Names.Length ? list.Select(h => h.ToLowerInvariant()).ToArray() : null;
+    }
+    static string CustomId(string[] colors) { return "custom-" + string.Join("-", colors); }
+
+    // "halftone:ember,riso:custom-..." as style -> option; broken entries are left out, as Loopscape leaves them out
+    static Dictionary<string, string> ReadChoice(string text)
+    {
+        var t = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string part in (text ?? "").Split(','))
+        {
+            var m = Regex.Match(part, @"^\s*([A-Za-z0-9-]+)\s*:\s*([A-Za-z0-9-]+)\s*$");
+            if (!m.Success) continue;
+            string s = m.Groups[1].Value.ToLowerInvariant(), id = m.Groups[2].Value.ToLowerInvariant();
+            if (!id.StartsWith("custom-") || CustomColors(s, id) != null) t[s] = id;
+        }
+        return t;
+    }
+    Dictionary<string, string> ColorChoice()
+    {
+        string text = Inc("WallColors", "");
+        if (text.Length == 0) text = IniValue("colors", "");
+        return ReadChoice(text);
+    }
+
+    // A style's custom colours: the chosen ones, else its last ones (WallCustomColors), else the option it uses now
+    string[] CustomFor(string style, List<ColorOption> opts)
+    {
+        var c = Custom[style];
+        string chosen;
+        ColorChoice().TryGetValue(style, out chosen);
+        string kept;
+        ReadChoice(Inc("WallCustomColors", "")).TryGetValue(style, out kept);
+        var list = CustomColors(style, chosen) ?? CustomColors(style, kept);
+        if (list != null) return list;
+        foreach (string want in new[] { chosen ?? "original", "original" })
+            foreach (var o in opts ?? new List<ColorOption>())
+                if (o.Id == want && o.All.Length == c.Names.Length) return o.All;
+        var grey = new string[c.Names.Length];
+        for (int k = 0; k < grey.Length; k++) { int v = k * 255 / (grey.Length - 1); grey[k] = v.ToString("x2") + v.ToString("x2") + v.ToString("x2"); }
+        return grey;
+    }
+
+    bool ChooseColor(string style, string id)
+    {
+        var choice = ColorChoice();
+        choice[style] = id;
+        var parts = new List<string>();
+        foreach (string s in ColorStyles) parts.Add(s + ":" + (choice.ContainsKey(s) ? choice[s] : "original"));
+        return Set("panel", "WallColors", string.Join(",", parts.ToArray()));
+    }
+
+    bool ChooseCustom(string style, string[] colors)
+    {
+        string id = CustomId(colors);
+        var keep = ReadChoice(Inc("WallCustomColors", ""));
+        keep[style] = id;
+        var parts = new List<string>();
+        foreach (string s in ColorStyles) if (keep.ContainsKey(s)) parts.Add(s + ":" + keep[s]);
+        if (!Set("panel", "WallCustomColors", string.Join(",", parts.ToArray()))) return false;
+        return ChooseColor(style, id);
+    }
+
+    void BuildColors()
+    {
+        PageTitle("Colors", "Other colours for the styles that have them. The wallpaper changes as soon as you pick.");
+        var all = ColorOptions();
+        var styles = ColorStyles.Where(s => all.ContainsKey(s) || StyleInfo.OnDisk(s)).ToList();
+        if (styles.Count == 0)
+        {
+            AddText("No colour options yet. Loopscape lists them the first time it runs with a style that has them (Halftone, Riso waves, Halftone moon, Code rain).", Theme.Sub);
+            return;
+        }
+        if (!styles.Contains(colorStyle)) colorStyle = styles[0];
+
+        // the styles, as small tiles showing each one in its chosen colours
+        Heading("Style");
+        var styleTiles = new List<Tile>();
+        Size small = TileSize(Math.Max(4, styles.Count), false);
+        foreach (string s in styles)
+        {
+            string st = s;
+            var t = new Tile(small.Width, small.Height) { Name = "cstyle:" + s, Title = StyleInfo.Pretty(s), ImagePath = StillOf(s), Selected = s == colorStyle };
+            t.Click += delegate { colorStyle = st; RebuildSoon(); };
+            styleTiles.Add(t);
+        }
+        Grid(styleTiles);
+
+        List<ColorOption> opts;
+        if (!all.TryGetValue(colorStyle, out opts)) opts = new List<ColorOption>();
+        string chosen;
+        if (!ColorChoice().TryGetValue(colorStyle, out chosen)) chosen = "original";
+        bool isCustom = chosen.StartsWith("custom-");
+
+        Heading(StyleInfo.Pretty(colorStyle) + " colours");
+        if (opts.Count == 0) AddText("Loopscape hasn't listed this style's colours yet: play it once and they appear here.", Theme.Sub);
+        var tiles = new List<Tile>();
+        Size ts = TileSize(width >= Theme.Px(760) ? 4 : 3, false);
+        foreach (var o in opts)
+        {
+            var opt = o;
+            var t = new Tile(ts.Width, ts.Height)
+            {
+                Name = "color:" + o.Id, Title = o.Name, Swatches = o.Swatch, Selected = !isCustom && o.Id == chosen,
+                ImagePath = Path.Combine(Files.Colors, colorStyle + "-" + o.Id + ".png")
+            };
+            t.Click += delegate { if (ChooseColor(colorStyle, opt.Id)) RebuildSoon(); };
+            tiles.Add(t);
+        }
+        if (Custom.ContainsKey(colorStyle))
+        {
+            var cols = CustomFor(colorStyle, opts);
+            var sw = Custom[colorStyle].Swatch.Select(n => cols[n - 1]).ToArray();
+            string full = Path.Combine(Files.Colors, colorStyle + "-" + CustomId(cols) + ".png");
+            var t = new Tile(ts.Width, ts.Height)
+            {
+                Name = "color:custom", Title = "Custom", Swatches = sw, Selected = isCustom,
+                ImagePath = File.Exists(full) ? full : null
+            };
+            var c2 = cols;
+            t.Click += delegate { if (ChooseCustom(colorStyle, c2)) RebuildSoon(); };
+            tiles.Add(t);
+        }
+        Grid(tiles);
+
+        if (!isCustom || !Custom.ContainsKey(colorStyle)) return;
+
+        // ---- the custom colours ----
+        Heading("Your colours");
+        var info = Custom[colorStyle];
+        var colors = CustomFor(colorStyle, opts);
+        AddText(info.Note + ". Click a colour to change it.", Theme.Sub);
+        int cx = x0;
+        for (int i = 0; i < colors.Length; i++)
+        {
+            int k = i;
+            var chip = new Chip { Name = "chip:" + i, Color = Theme.Parse(colors[i]), Caption = info.Names[i], Location = new Point(cx, y) };
+            chip.Click += delegate { EditChip(colors, k); };
+            var menu = new DarkMenu();
+            menu.Add("Pick a colour...", delegate { EditChip(colors, k); });
+            menu.Add("Type a code...", delegate { TypeChip(colors, k); });
+            menu.Opening += delegate { modal++; };
+            menu.Closed += delegate { modal--; };
+            chip.ContextMenuStrip = menu;
+            content.Controls.Add(chip);
+            cx += chip.Width + Theme.Px(6);
+        }
+        y += Theme.Px(70);
+
+        int bx = x0;
+        var type = Button("Type a code...", delegate { TypeChip(colors, -1); });
+        var grad = Button("Gradients  ▾", null);
+        var sets = Button("Saved colours  ▾", null);
+        grad.Click += delegate { ShowMenu(GradientMenu(), grad); };
+        sets.Click += delegate { ShowMenu(SetsMenu(colors), sets); };
+        foreach (var b in new[] { type, grad, sets }) { b.Location = new Point(bx, y); content.Controls.Add(b); bx += b.Width + Theme.Px(8); }
+        y += type.Height + Theme.Px(8);
+    }
+
+    void ShowMenu(DarkMenu m, Control under)
+    {
+        modal++;
+        m.Closed += delegate { modal--; };
+        m.Show(under, new Point(0, under.Height));
+    }
+
+    void EditChip(string[] colors, int k)
+    {
+        using (var d = new ColorDialog { FullOpen = true, Color = Theme.Parse(colors[k]), AnyColor = true })
+        {
+            modal++;
+            var r = d.ShowDialog(this);
+            modal--;
+            if (r != DialogResult.OK) return;
+            var list = (string[])colors.Clone();
+            list[k] = (d.Color.R.ToString("x2") + d.Color.G.ToString("x2") + d.Color.B.ToString("x2"));
+            if (ChooseCustom(colorStyle, list)) RebuildSoon();
+        }
+    }
+
+    // A typed colour (k = which chip, -1: ask which)
+    void TypeChip(string[] colors, int k)
+    {
+        var info = Custom[colorStyle];
+        modal++;
+        string text = Ask.Text(this, "Type a colour",
+            k >= 0 ? "A colour code for " + (info.Names[k].Length <= 1 ? "colour " + info.Names[k] : info.Names[k]) + ", like #FF8800, #f80 or 255, 136, 0:"
+                   : "Colour codes for all " + colors.Length + " colours, in order, like #1a0b2e #9c2a5b #ffd38a:",
+            k >= 0 ? "#" + colors[k] : string.Join(" ", colors.Select(c => "#" + c).ToArray()), 120);
+        modal--;
+        if (text == null) return;
+        var list = (string[])colors.Clone();
+        if (k >= 0)
+        {
+            string h = ParseColor(text);
+            if (h == null) { Say("That isn't a colour code Loopscape understands, like #FF8800.", true); return; }
+            list[k] = h;
+        }
+        else
+        {
+            var parts = Regex.Matches(text, @"#?[0-9a-fA-F]{6}\b").Cast<Match>().Select(m => m.Value.TrimStart('#').ToLowerInvariant()).ToArray();
+            if (parts.Length != colors.Length) { Say("That needs " + colors.Length + " colour codes, like #1a0b2e.", true); return; }
+            list = parts;
+        }
+        if (ChooseCustom(colorStyle, list)) RebuildSoon();
+    }
+
+    // "#FF8800", "ff8800", "#f80" or "255, 136, 0" as 6 hex digits, or null
+    static string ParseColor(string s)
+    {
+        s = s.Trim();
+        var m = Regex.Match(s, "^#?([0-9a-fA-F]{6})$");
+        if (m.Success) return m.Groups[1].Value.ToLowerInvariant();
+        m = Regex.Match(s, "^#?([0-9a-fA-F])([0-9a-fA-F])([0-9a-fA-F])$");
+        if (m.Success) return (new string(m.Groups[1].Value[0], 2) + new string(m.Groups[2].Value[0], 2) + new string(m.Groups[3].Value[0], 2)).ToLowerInvariant();
+        m = Regex.Match(s, @"^([0-9]{1,3})\s*[, ]\s*([0-9]{1,3})\s*[, ]\s*([0-9]{1,3})$");
+        if (m.Success)
+        {
+            int r = int.Parse(m.Groups[1].Value), g = int.Parse(m.Groups[2].Value), b = int.Parse(m.Groups[3].Value);
+            if (r <= 255 && g <= 255 && b <= 255) return r.ToString("x2") + g.ToString("x2") + b.ToString("x2");
+        }
+        return null;
+    }
+
+    DarkMenu GradientMenu()
+    {
+        var m = new DarkMenu();
+        foreach (var g in Gradients)
+        {
+            var cols = GradientFor(g, colorStyle);
+            var item = m.Add(g[0], delegate { if (ChooseCustom(colorStyle, cols)) RebuildSoon(); });
+            item.Image = DarkMenu.Dots(cols);
+        }
+        return m;
+    }
+
+    // ---- saved colour sets: @Resources\ColorSets.txt, style|custom-...|name ----
+    // (not Settings.inc, so loading a profile keeps them; the window is the only one that writes this file)
+    string SetsPath { get { return Path.Combine(Files.Res, "ColorSets.txt"); } }
+
+    List<string[]> ReadSets()
+    {
+        var list = new List<string[]>();
+        var seen = new HashSet<string>();
+        try
+        {
+            foreach (string raw in File.ReadAllLines(SetsPath))
+            {
+                var m = Regex.Match(raw, @"^\s*([A-Za-z0-9-]+)\|(custom-[0-9A-Fa-f-]+)\|(.*?)\s*$");
+                if (!m.Success) continue;
+                string st = m.Groups[1].Value.ToLowerInvariant(), id = m.Groups[2].Value.ToLowerInvariant();
+                if (CustomColors(st, id) == null || !seen.Add(st + "|" + id)) continue;
+                list.Add(new[] { st, id, m.Groups[3].Value.Length > 0 ? m.Groups[3].Value : "Saved" });
+            }
+        }
+        catch { }
+        return list;
+    }
+    bool WriteSets(List<string[]> sets)
+    {
+        try
+        {
+            var sb = new StringBuilder();
+            foreach (var s in sets) sb.Append(s[0] + "|" + s[1] + "|" + s[2] + "\r\n");
+            Files.WriteWhole(SetsPath, sb.ToString(), new UTF8Encoding(false));
+            RememberStamps();
+            return true;
+        }
+        catch (Exception e) { Say("Couldn't save the colours: " + e.Message, true); return false; }
+    }
+
+    DarkMenu SetsMenu(string[] colors)
+    {
+        var m = new DarkMenu();
+        var sets = ReadSets().Where(s => s[0] == colorStyle).ToList();
+        foreach (var s in sets)
+        {
+            var cols = CustomColors(s[0], s[1]);
+            var item = m.Add(s[2], delegate { if (ChooseCustom(colorStyle, cols)) RebuildSoon(); });
+            item.Image = DarkMenu.Dots(cols);
+        }
+        if (sets.Count == 0) { var none = m.Add("No saved colours yet", null); none.Enabled = false; }
+        m.Items.Add(new ToolStripSeparator());
+        var save = m.Add("Save these colours...", delegate
+        {
+            modal++;
+            string name = Ask.Text(this, "Save colours", "A name for these colours:", "", 32);
+            modal--;
+            if (name == null) return;
+            name = Regex.Replace(name, @"[,:;|\x00-\x1f]", " ").Trim();
+            if (name.Length == 0) return;
+            string id = CustomId(colors);
+            var allSets = ReadSets();
+            var same = allSets.FirstOrDefault(s => s[0] == colorStyle && s[1] == id);
+            if (same != null) same[2] = name;
+            else if (allSets.Count(s => s[0] == colorStyle) >= SetsMax) { Say("You can keep " + SetsMax + " saved colours per style: delete one first.", true); return; }
+            else allSets.Add(new[] { colorStyle, id, name });
+            if (WriteSets(allSets)) Say("Saved as " + name + ".", false);
+        });
+        if (sets.Count > 0)
+        {
+            var del = new ToolStripMenuItem("Delete") { ForeColor = Theme.Text };
+            foreach (var s in sets)
+            {
+                var gone = s;
+                var d = new ToolStripMenuItem(s[2]) { ForeColor = Theme.Text, Image = DarkMenu.Dots(CustomColors(s[0], s[1])) };
+                d.Click += delegate
+                {
+                    var allSets = ReadSets();
+                    allSets.RemoveAll(x => x[0] == gone[0] && x[1] == gone[1]);
+                    WriteSets(allSets);
+                };
+                del.DropDownItems.Add(d);
+            }
+            ((ToolStripDropDownMenu)del.DropDown).Renderer = m.Renderer;
+            del.DropDown.BackColor = Theme.Card;
+            m.Items.Add(del);
+        }
+        return m;
+    }
+
+    // ================= Rotation =================
+
+    void BuildRotation()
+    {
+        PageTitle("Rotation", "How Loopscape moves between styles while the Wallpaper page is set to Rotate day/night.");
+        bool always = AlwaysAnimate() == "1";
+        Heading("Choosing styles");
+        Pick("WallRotateMinutes", "Change every", "How long each style stays",
+             new[] { "15", "15 minutes", "30", "30 minutes", "60", "1 hour", "120", "2 hours", "240", "4 hours" }, "60", null);
+        Pick("WallNight", "Night styles", "At a set time, or after sunset", new[] { "fixed", "19:00 – 07:00", "sun", "Sunset to sunrise" }, "fixed", null);
+        Toggle("WallWeather", "Match the weather", "Rain, clear nights, grey skies", "0", null);
+        Heading("Battery and pausing");
+        Pick("WallOnBattery", "On battery", "What it does when unplugged", new[] { "pause", "Pause", "play", "Keep playing", "static", "Still image" }, "pause",
+             always ? "Always animate overrides it" : null);
+        Toggle("WallPauseCovered", "Pause when covered", "While a window fills the screen", "1", always ? "Always animate overrides it" : null);
+        Setting("WallAlwaysAnimate", "Always animate", "Never pause for battery or windows", OnOff, AlwaysAnimate, null, null);
+        Heading("Skip");
+        Row("Next wallpaper", "Also Win+Alt+N, or a widget's menu", Button("Skip  ›", delegate
+        {
+            var r = Command("next", false, "Loopscape isn't running, so there's no wallpaper to change.");
+            if (r.Ok) Say("Changing the wallpaper...", false);
+        }), null);
+    }
+
+    // Settings.inc's WallAlwaysAnimate, or while it's empty, alwaysAnimate= in Loopscape.ini (the tray used to set it)
+    string AlwaysAnimate()
+    {
+        string v = Inc("WallAlwaysAnimate", "");
+        if (v.Length > 0) return v == "1" ? "1" : "0";
+        v = IniValue("alwaysAnimate", "").ToLowerInvariant();
+        return v == "true" || v == "1" || v == "yes" ? "1" : "0";
+    }
+
+    // ================= Live styles =================
+    const int MinSpeed = 25, MaxSpeed = 300;   // slider range, in hundredths
+    readonly Dictionary<string, TrackBar> unsavedSpeeds = new Dictionary<string, TrackBar>();
+    bool dragging;
+
+    // Styles with live data (in styles\live, being tried, or beside Loopscape.exe) that can play here: their video is
+    // on this PC or can be downloaded
+    static List<string> LiveStyles()
+    {
+        var names = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string root in new[] { Path.Combine(Files.Styles, "live"), Path.Combine(Files.ExeDir, "live", "styles") })
+        {
+            try
+            {
+                foreach (string d in Directory.GetDirectories(root))
+                {
+                    string n = Path.GetFileName(d).ToLowerInvariant();
+                    if (File.Exists(Path.Combine(d, "meta.json")) && (StyleInfo.OnDisk(n) || StyleInfo.Catalogue().Contains(n))) names.Add(n);
+                }
+            }
+            catch { }
+        }
+        return new List<string>(names);
+    }
+
+    void BuildLive()
+    {
+        PageTitle("Live styles", "Some styles can be drawn live instead of played from their video: sharp at any size, and the loop never shows a seam. They use a little more of the graphics chip.");
+        string on = IniValue("liveStyles", "false").ToLowerInvariant();
+        Setting("liveStyles", "Draw styles live when they can", "Otherwise every style plays its video",
+                new[] { "true", "On", "false", "Off" }, () => on == "true" || on == "1" || on == "yes" ? "true" : "false",
+                v => Settle(link.Send("save live " + v, true), "ini", "liveStyles", v), null);
+        var styles = LiveStyles();
+        Heading("Speed");
+        if (styles.Count == 0) { AddText("No style on this PC can be drawn live yet.", Theme.Sub); return; }
+        foreach (string name in styles)
+        {
+            string n = name;
+            var bar = new TrackBar
+            {
+                Name = "speed:" + n, Minimum = MinSpeed, Maximum = MaxSpeed, TickFrequency = 25, SmallChange = 5, LargeChange = 25,
+                Width = Theme.Px(260), TickStyle = TickStyle.None, BackColor = Theme.Back, AutoSize = false, Height = Theme.Px(30)
+            };
+            bar.Value = Math.Max(MinSpeed, Math.Min(MaxSpeed, (int)Math.Round(Speed(n) * 100)));
+            var shown = new Label { Text = SpeedLabel(bar.Value), AutoSize = false, Width = Theme.Px(56), ForeColor = Theme.Text, TextAlign = ContentAlignment.MiddleRight };
+            var reset = Button("Reset", null);
+            var holder = new Panel { Size = new Size(bar.Width + shown.Width + reset.Width + Theme.Px(16), Math.Max(bar.Height, reset.Height)), BackColor = Theme.Back };
+            bar.Location = new Point(0, (holder.Height - bar.Height) / 2);
+            shown.Location = new Point(bar.Right, 0); shown.Height = holder.Height;
+            reset.Location = new Point(shown.Right + Theme.Px(16), (holder.Height - reset.Height) / 2);
+            holder.Controls.Add(bar); holder.Controls.Add(shown); holder.Controls.Add(reset);
+            bar.Scroll += delegate
+            {
+                dragging = true;
+                shown.Text = SpeedLabel(bar.Value);
+                unsavedSpeeds[n] = bar;
+                if (!loopscapeAway) link.Send("speed " + n + " " + SpeedValue(bar.Value), true);
+                // the mouse wheel and keys move it with no button to let go of: save once it has been still a moment
+                SpeedSaveSoon();
+            };
+            bar.Leave += delegate { SaveSpeed(n); dragging = unsavedSpeeds.Count > 0; };
+            bar.MouseUp += delegate { dragging = false; SaveSpeed(n); };
+            bar.KeyUp += delegate { dragging = false; SaveSpeed(n); };
+            reset.Click += delegate { bar.Value = 100; shown.Text = SpeedLabel(100); unsavedSpeeds[n] = bar; SaveSpeed(n); };
+            Row(StyleInfo.Pretty(n), "How fast it moves (1.00× as made)", holder, null);
+        }
+    }
+
+    double Speed(string style)
+    {
+        double v;
+        return double.TryParse(IniValue("liveSpeed." + style, ""), NumberStyles.Float, CultureInfo.InvariantCulture, out v) && v >= 0.05 && v <= 8 ? v : 1;
+    }
+    static string SpeedValue(int hundredths) { return (hundredths / 100.0).ToString("0.##", CultureInfo.InvariantCulture); }
+    static string SpeedLabel(int hundredths) { return (hundredths / 100.0).ToString("0.00", CultureInfo.CurrentCulture) + "×"; }
+
+    void SaveSpeed(string name)
+    {
+        TrackBar bar;
+        if (!unsavedSpeeds.TryGetValue(name, out bar)) return;
+        unsavedSpeeds.Remove(name);
+        string v = SpeedValue(bar.Value);
+        Settle(link.Send("save speed " + name + " " + v, true), "ini", "liveSpeed." + name, v);
+    }
+    void SaveSpeeds() { foreach (string n in new List<string>(unsavedSpeeds.Keys)) SaveSpeed(n); dragging = false; }
+
+    System.Windows.Forms.Timer speedTimer;
+    void SpeedSaveSoon()
+    {
+        if (speedTimer == null)
+        {
+            speedTimer = new System.Windows.Forms.Timer { Interval = 700 };
+            // still held with the mouse: wait for the button to come up (MouseUp saves too)
+            speedTimer.Tick += delegate { if (Control.MouseButtons != MouseButtons.None) return; speedTimer.Stop(); SaveSpeeds(); };
+        }
+        speedTimer.Stop();
+        speedTimer.Start();
+    }
+
+    // ================= Widgets =================
+    static readonly string[][] WidgetList = {
+        new[] { "Clock", "Clock", "Time, date and the weather", "1" },
+        new[] { "WiFi", "Wi-Fi", "Network name and signal", "1" },
+        new[] { "NowShowing", "Now showing", "The wallpaper, with back, pause and next", "1" },
+        new[] { "SunMoon", "Sun & moon", "The sun's arc and the moon's phase", "0" },
+        new[] { "Rain", "Rain", "Rain or snow in the next 3 hours", "0" },
+        new[] { "System", "System", "Processor, memory and free space", "0" },
+        new[] { "Calendar", "Calendar", "This month, today ringed", "0" },
+    };
+
+    void BuildWidgets()
+    {
+        PageTitle("Widgets", "Click a widget to show or hide it. Drag widgets on the desktop to move them; right-click one for its own options.");
+        var tiles = new List<Tile>();
+        Size ts = TileSize(width >= Theme.Px(760) ? 4 : 3, true);
+        foreach (var w in WidgetList)
+        {
+            string key = "Show" + w[0];
+            bool on = Inc(key, w[3]) != "0";
+            string img = Path.Combine(Files.Res, "WidgetPreviews", w[0] + ".png");
+            var t = new Tile(ts.Width, ts.Height) { Name = "widget:" + w[0], Title = w[1], Note = w[2], ImagePath = img, Selected = on, Faded = !on, Badge = on ? "On" : "Off" };
+            t.Click += delegate { if (Set("panel", key, on ? "0" : "1")) RebuildSoon(); };
+            tiles.Add(t);
+        }
+        Grid(tiles);
+    }
+
+    // ================= Options (clock, weather, placement) =================
+
+    void BuildOptions()
+    {
+        PageTitle("Options", "The clock, the weather and where widgets go.");
+        Heading("Clock");
+        Pick("ClockFormat", "Clock format", "14:30 or 2:30 PM", new[] { "24", "24-hour", "12", "12-hour" }, "24", null);
+        Pick("DateFormat", "Date format", "How the clock writes the date", new[] {
+            "%a, %#d %B", "Wed, 25 November", "%a, %m/%d/%y", "MM/DD/YY", "%a, %d/%m/%y", "DD/MM/YY",
+            "%a, %m/%d/%Y", "MM/DD/YYYY", "%a, %d/%m/%Y", "DD/MM/YYYY" }, "%a, %#d %B", null);
+
+        Heading("Weather");
+        Pick("WeatherUnit", "Temperature", "Unit for weather and forecast", new[] { "fahrenheit", "°F", "celsius", "°C" }, "fahrenheit", null);
+        Pick("WeatherLocation", "Weather location", "A typed city or Windows location", new[] { "city", "City", "windows", "Windows location" }, "city", null);
+        bool windows = Inc("WeatherLocation", "city") == "windows";
+        var city = new TextBox
+        {
+            Name = "set:WeatherCity", Text = Inc("WeatherCity", ""), Width = Theme.Px(230), MaxLength = 80,
+            BorderStyle = BorderStyle.FixedSingle, BackColor = Theme.Card, ForeColor = Theme.Text, Font = Theme.Body
+        };
+        string before = city.Text;
+        Action saveCity = () =>
+        {
+            string v = city.Text.Trim();
+            if (v == before) return;
+            if (!Regex.IsMatch(v, @"^[\p{L}\p{N} ,.'\-]{0,80}$")) { Say("A city can have letters, numbers, spaces and , . ' - only.", true); return; }
+            if (Set("panel", "WeatherCity", v))
+            {
+                before = v;
+                if (v.Length > 0 && Inc("WeatherLocation", "city") != "city") Set("panel", "WeatherLocation", "city");
+                Say(v.Length > 0 ? "Weather for " + v + "." : "", false);
+            }
+        };
+        city.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; saveCity(); RebuildSoon(); } };
+        city.Leave += delegate { saveCity(); };
+        Row("City", "Type it, then press Enter (e.g. Paris, France)", city, windows ? "Not used with Windows location" : null);
+
+        Heading("Placement");
+        Setting("SnapEnabled", "Snap after dragging", "How near a spot a drop has to land",
+                new[] { "0", "Off", "24", "Within 24 px", "48", "Within 48 px", "96", "Within 96 px" },
+                () => Inc("SnapEnabled", "1") == "0" ? "0" : Inc("SnapRadius", "48"),
+                v => v == "0" ? Set("panel", "SnapEnabled", "0") : Set("panel", "SnapRadius", v) && Set("panel", "SnapEnabled", "1"), null);
+        Setting("SnapGrid", "Grid for other drops", "Elsewhere, line up to a grid",
+                new[] { "0", "Off", "12", "12 px", "24", "24 px", "48", "48 px" },
+                () => Inc("SnapGrid", "1") == "0" ? "0" : Inc("SnapGridSize", "24"),
+                v => v == "0" ? Set("panel", "SnapGrid", "0") : Set("panel", "SnapGridSize", v) && Set("panel", "SnapGrid", "1"),
+                Inc("SnapEnabled", "1") == "0" ? "Snapping is off" : null);
+        Toggle("MatchWidths", "Match stacked widths", "Stacked widgets share one width", "1", null);
+        Pick("SnapBottomMargin", "Bottom snap spots", "Height above the bottom edge",
+             new[] { "76", "Above taskbar (76 px)", "28", "Over taskbar (28 px)", "8", "Screen edge (8 px)", "#custom", "Custom height..." }, "76", null);
+        Toggle("TopBarBuffer", "Room for a top bar", "Keep widgets below a top bar", "0", null);
+    }
+
+    // ================= Look =================
+
+    void BuildLook()
+    {
+        PageTitle("Look", "How the widgets' text stays readable over the wallpaper.");
+        bool panel = Inc("PanelAlpha", "0") != "0";
+        bool boost = Inc("TextBoost", "0") != "0";
+        Heading("Readability");
+        Pick("PanelAlpha", "Panel darkness", "A dark box behind each widget", new[] { "0", "Off", "110", "Light", "150", "Medium", "200", "Dark" }, "0", null);
+        Toggle("TextPills", "Text pills", "A dark pill behind each line of text", "0", panel ? "Off while Panel darkness is on" : null);
+        Setting("TextColorMode", "Adaptive text colour", "Light or dark, to suit the wallpaper", new[] { "smooth", "On", "off", "Off" },
+                () => Inc("TextColorMode", "off") == "off" ? "off" : "smooth", null, panel ? "Off while Panel darkness is on" : null);
+        Pick("TextBoost", "Text boost", "Readable text with no backdrop", new[] {
+            "0", "Off", "1", "1  Soft shadow", "2", "2  Drop shadow", "3", "3  Halo", "4", "4  Outline + halo", "5", "5  Bold + outline", "6", "6  Maximum" }, "0", null);
+        Pick("TextEffect", "Text effect", "Used while Text boost is off", new[] { "Shadow", "Shadow", "Border", "Outline", "None", "None" }, "Shadow",
+             boost ? "Not used while Text boost is on" : null);
+        Heading("Size and motion");
+        Pick("WidgetScale", "Widget size", "Auto: bigger on large screens", new[] {
+            "0", "Auto (" + (AutoWidgetScale() * 100).ToString("0", CultureInfo.InvariantCulture) + "%)", "1", "100%", "1.25", "125%", "1.5", "150%",
+            "1.75", "175%", "2", "200%", "2.5", "250%" }, "0", null);
+        Toggle("AnimateWeather", "Animate weather icon", "Rain falls, stars twinkle", "0", null);
+    }
+
+    // The size Auto picks here, as Scale.inc works it out: the screen height over 1080, in steps of 0.25 from 1 to 3
+    static double AutoWidgetScale()
+    {
+        double h = Screen.PrimaryScreen.Bounds.Height / 1080.0;
+        return Math.Max(1, Math.Min(3, Math.Floor(h * 4 + 0.0001) / 4));
+    }
+
+    // ================= Profiles =================
+
+    void BuildProfiles()
+    {
+        PageTitle("Profiles", "A profile keeps the widget and wallpaper settings and each widget's view (not the live style settings or Loopscape.ini). Loading one applies it to the widgets and the wallpaper.");
+        for (int i = 1; i <= 3; i++)
+        {
+            int n = i;
+            string path = Path.Combine(Files.Res, "Profile" + n + ".ini");
+            var p = File.Exists(path) ? Files.ReadPairs(path) : null;
+            string name = p != null && p.ContainsKey("Name") && p["Name"].Length > 0 ? p["Name"] : "Profile " + n;
+            string hint = p == null ? "Empty" : p.ContainsKey("Saved") && p["Saved"].Length > 0 ? "Saved " + p["Saved"] : "Saved";
+            var box = new Panel { BackColor = Theme.Back, Height = Theme.Px(32) };
+            int bx = 0;
+            var buttons = new List<FlatButton>();
+            if (p != null)
+            {
+                var load = Button("Load", delegate
+                {
+                    var r = Command("profile load " + n, false, "Loopscape needs to be running to load a profile.");
+                    if (r.Ok) { Say("Loaded " + name + ".", false); Reload(); RebuildSoon(); }
+                });
+                load.Primary = true;
+                load.Name = "profile:" + n + ":load";
+                buttons.Add(load);
+            }
+            var save = Button(p == null ? "Save here" : "Save", delegate
+            {
+                if (p != null && !Confirm("Save over " + name + "?", "Replace " + name + " with the settings you have now?")) return;
+                string nm = name;
+                if (p == null)
+                {
+                    modal++;
+                    nm = Ask.Text(this, "Save profile", "A name for this profile:", "Profile " + n, 32);
+                    modal--;
+                    if (nm == null) return;
+                    if (nm.Length == 0) nm = "Profile " + n;
+                }
+                var r = Command("profile save " + n + " " + nm, true, "Loopscape needs to be running to save a profile.");
+                if (r.Ok) { Say("Saved " + nm + ".", false); RebuildSoon(); }
+            });
+            save.Name = "profile:" + n + ":save";
+            buttons.Add(save);
+            if (p != null)
+            {
+                var rename = Button("Rename", delegate
+                {
+                    modal++;
+                    string nm = Ask.Text(this, "Rename profile", "A new name:", name, 32);
+                    modal--;
+                    if (string.IsNullOrEmpty(nm)) return;
+                    if (Command("profile rename " + n + " " + nm, true, "Loopscape needs to be running to rename a profile.").Ok) RebuildSoon();
+                });
+                rename.Name = "profile:" + n + ":rename";
+                var del = Button("Delete", delegate
+                {
+                    if (!Confirm("Delete " + name + "?", "Delete " + name + "? This can't be undone.")) return;
+                    if (Command("profile delete " + n, true, "Loopscape needs to be running to delete a profile.").Ok) RebuildSoon();
+                });
+                del.Name = "profile:" + n + ":delete";
+                buttons.Add(rename);
+                buttons.Add(del);
+            }
+            foreach (var b in buttons) { b.Location = new Point(bx, 0); box.Controls.Add(b); bx += b.Width + Theme.Px(8); }
+            box.Width = bx - Theme.Px(8);
+            Row(name, hint, box, null);
+        }
+    }
+
+    bool Confirm(string title, string question)
+    {
+        modal++;
+        bool yes = Ask.Yes(this, title, question);
+        modal--;
+        return yes;
+    }
+
+    // ================= About =================
+
+    void BuildAbout()
+    {
+        string version = "";
+        try { version = FileVersionInfo.GetVersionInfo(Path.Combine(Files.ExeDir, "Loopscape.exe")).ProductVersion ?? ""; } catch { }
+        if (version.StartsWith("0.0.0")) version = "";
+        PageTitle("About", "Loopscape" + (version.Length > 0 ? " " + version : "") + ": moving wallpapers and desktop widgets.");
+
+        Heading("Updates");
+        var st = Files.ReadPairs(Path.Combine(Files.State, "updatestatus.txt"));
+        string label = "Update Loopscape", hint = "Get the latest version from GitHub", button = "Update  ›";
+        string day = CheckedDay(st.ContainsKey("checked") ? st["checked"] : "");
+        string state = st.ContainsKey("state") ? st["state"] : "";
+        if (state == "uptodate" && st.ContainsKey("version") && st["version"].Length > 0)
+        {
+            label = "Loopscape is up to date";
+            hint = "Version " + st["version"] + (day != null ? ", checked " + day : "");
+            button = "Check again  ›";
+        }
+        else if (state == "available" && st.ContainsKey("latest") && st["latest"].Length > 0)
+            hint = "Version " + st["latest"] + " is available" + (day != null ? ", checked " + day : "");
+        Row(label, hint, Button(button, delegate
+        {
+            if (Command("update", false, "Loopscape needs to be running to update itself.").Ok)
+                Say("Checking for an update: Loopscape shows what it finds.", false);
+        }), null);
+
+        Heading("Software");
+        Row("Third-party notices", "mpv, Rainmeter, fonts, weather data", Button("Open  ›", delegate { OpenNotices(); }), null);
+        AddText("Loopscape's own styles were made by the project and are MIT licensed, like the rest of it.", Theme.Sub);
+
+        var credits = new List<string[]>();
+        try
+        {
+            foreach (string raw in File.ReadAllLines(Path.Combine(Files.Styles, "credits.txt")))
+            {
+                int tab = raw.IndexOf('\t');
+                if (tab <= 0) continue;
+                string n = raw.Substring(0, tab).Trim(), c = raw.Substring(tab + 1).Trim();
+                if (c.StartsWith("Photo:", StringComparison.OrdinalIgnoreCase)) c = c.Substring(6).Trim();
+                if (StyleInfo.OnDisk(n) && c.Length > 0) credits.Add(new[] { StyleInfo.Pretty(n), c });
+            }
+        }
+        catch { }
+        if (credits.Count > 0)
+        {
+            Heading("Photos used");
+            foreach (var c in credits)
+            {
+                var l = new Label { Text = c[0], ForeColor = Theme.Text, AutoSize = true, Location = new Point(x0, y) };
+                var r = new Label { Text = c[1], ForeColor = Theme.Sub, AutoSize = true, MaximumSize = new Size(width - Theme.Px(200), 0), Location = new Point(x0 + Theme.Px(200), y) };
+                content.Controls.Add(l); content.Controls.Add(r);
+                y = Math.Max(l.Bottom, r.Bottom) + Theme.Px(8);
+            }
+        }
+    }
+
+    // "today", "yesterday" or "26 Nov" for a checked= time ("2026-11-26 17:20")
+    static string CheckedDay(string stamp)
+    {
+        var m = Regex.Match(stamp ?? "", @"^(\d+)-(\d+)-(\d+)");
+        if (!m.Success) return null;
+        DateTime d;
+        try { d = new DateTime(int.Parse(m.Groups[1].Value), int.Parse(m.Groups[2].Value), int.Parse(m.Groups[3].Value)); } catch { return null; }
+        int days = (int)Math.Round((DateTime.Today - d).TotalDays);
+        if (days == 0) return "today";
+        if (days == 1) return "yesterday";
+        return d.Day + " " + d.ToString("MMM", CultureInfo.CurrentCulture);
+    }
+
+    static void OpenNotices()
+    {
+        string la = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        foreach (string p in new[] { Path.Combine(Files.ExeDir, "THIRD-PARTY-NOTICES.txt"), Path.Combine(la, @"Programs\Loopscape\THIRD-PARTY-NOTICES.txt"),
+                                     Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"Loopscape\THIRD-PARTY-NOTICES.txt") })
+            if (File.Exists(p)) { try { Process.Start(p); } catch { } return; }
+        try { Process.Start("https://github.com/choco-mazapan/loopscape/blob/main/THIRD-PARTY-NOTICES.txt"); } catch { }
+    }
+}

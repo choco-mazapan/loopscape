@@ -1,0 +1,256 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.IO.Pipes;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading.Tasks;
+
+// How the settings window reaches Loopscape: the pipe \\.\pipe\loopscape-settings-<session>
+// (wallpaper\Loopscape\SettingsPipe.cs), one command line out and one reply line back.
+// Every reply is one of four outcomes, and each is handled differently:
+//   Ok       Loopscape did it
+//   Error    Loopscape refused it, and said why: nothing was changed
+//   Absent   Loopscape isn't running (nothing answered): only then does the window write the file itself
+//   Unknown  the command went out but no reply came: it may or may not have happened, so it is never written again
+//            here, and a command that does something each time (next wallpaper, load a profile) is never sent again
+enum Outcome { Ok, Error, Absent, Unknown }
+
+class Reply
+{
+    public Outcome Outcome;
+    public string Text = "";
+    public Reply(Outcome o, string t) { Outcome = o; Text = t ?? ""; }
+    public bool Ok { get { return Outcome == Outcome.Ok; } }
+}
+
+class LoopscapeLink : IDisposable
+{
+    const int ConnectMs = 500, ReplyMs = 2500;
+    readonly string pipeName = "loopscape-settings-" + Process.GetCurrentProcess().SessionId;
+    NamedPipeClientStream pipe;
+    StreamReader reader;
+    StreamWriter writer;
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool GetNamedPipeServerProcessId(Microsoft.Win32.SafeHandles.SafePipeHandle pipe, out uint pid);
+
+    // repeatable: the command does the same thing however often it is sent (setting a value), so it may be sent again
+    // once over a fresh connection when the first one turns out to be stale (Loopscape restarted since)
+    public Reply Send(string command, bool repeatable)
+    {
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            bool fresh = pipe == null;
+            if (fresh)
+            {
+                Reply c = Connect();
+                if (c != null) return c;
+            }
+            bool sent = false;
+            try
+            {
+                writer.WriteLine(command);
+                sent = true;
+                string line = ReadLine();
+                if (line == null) throw new IOException("Loopscape closed the connection");
+                return Parse(line);
+            }
+            catch (Exception)
+            {
+                Close();
+                // written but unanswered: it may have happened
+                if (sent && (!repeatable || fresh || attempt == 1)) return new Reply(Outcome.Unknown, "Loopscape didn't answer");
+                // not even written: the connection was stale; try once more over a new one
+                // (a connection made just now that breaks at once: Loopscape is there but stopping; don't guess)
+                if (!sent && fresh) return new Reply(Outcome.Unknown, "Loopscape didn't answer");
+            }
+        }
+        return new Reply(Outcome.Unknown, "Loopscape didn't answer");
+    }
+
+    static Reply Parse(string line)
+    {
+        if (line == "ok") return new Reply(Outcome.Ok, "");
+        if (line.StartsWith("ok ")) return new Reply(Outcome.Ok, line.Substring(3));
+        if (line.StartsWith("error ")) return new Reply(Outcome.Error, line.Substring(6));
+        return new Reply(Outcome.Error, line);
+    }
+
+    string ReadLine()
+    {
+        Task<string> t = reader.ReadLineAsync();
+        if (!t.Wait(ReplyMs)) throw new TimeoutException();
+        return t.Result;
+    }
+
+    // Null when connected to Loopscape; otherwise Absent (nothing there) or Error (something else holds the pipe)
+    Reply Connect()
+    {
+        try
+        {
+            pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+            pipe.Connect(ConnectMs);
+        }
+        catch (Exception)
+        {
+            Close();
+            // no pipe: Absent only if Loopscape really isn't running in this Windows session. Starting up (before its
+            // pipe opens), or too busy to answer, it may write the same files, so the window mustn't.
+            return LoopscapeRunning() ? new Reply(Outcome.Unknown, "Loopscape is starting or busy; try again in a moment")
+                                      : new Reply(Outcome.Absent, "");
+        }
+        bool isLoopscape = false;
+        try
+        {
+            var enc = new UTF8Encoding(false);
+            reader = new StreamReader(pipe, enc);
+            writer = new StreamWriter(pipe, enc);
+            writer.AutoFlush = true;
+            // the program at the other end must be Loopscape: its process, and it says hello with its own id
+            uint pid;
+            if (!GetNamedPipeServerProcessId(pipe.SafePipeHandle, out pid)) throw new IOException("can't tell who holds the pipe");
+            string name;
+            using (var p = Process.GetProcessById((int)pid)) name = p.ProcessName;
+            if (!string.Equals(name, "Loopscape", StringComparison.OrdinalIgnoreCase))
+            {
+                Close();
+                return new Reply(Outcome.Error, "another program (" + name + ") is answering for Loopscape");
+            }
+            isLoopscape = true;
+            writer.WriteLine("hello");
+            string hi = ReadLine();
+            if (hi != "ok " + pid) { Close(); return new Reply(Outcome.Error, "Loopscape gave an unexpected answer"); }
+            return null;
+        }
+        catch (Exception)
+        {
+            Close();
+            // Loopscape is there but didn't greet us (busy, or stopping): don't write behind its back
+            return isLoopscape || LoopscapeRunning() ? new Reply(Outcome.Unknown, "Loopscape didn't answer") : new Reply(Outcome.Absent, "");
+        }
+    }
+
+    static bool LoopscapeRunning()
+    {
+        int session = Process.GetCurrentProcess().SessionId;
+        Process[] all = Process.GetProcessesByName("Loopscape");
+        bool found = false;
+        foreach (var p in all)
+        {
+            try { if (p.SessionId == session) found = true; } catch { }
+            p.Dispose();
+        }
+        return found;
+    }
+
+    public void Close()
+    {
+        try { if (pipe != null) pipe.Dispose(); } catch { }
+        pipe = null; reader = null; writer = null;
+    }
+    public void Dispose() { Close(); }
+}
+
+// The files the window reads (and writes only while Loopscape isn't running)
+static class Files
+{
+    public static readonly string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Loopscape");
+    public static readonly string Ini = Path.Combine(Dir, "Loopscape.ini");
+    public static readonly string Styles = Path.Combine(Dir, "styles");
+    public static readonly string Colors = Path.Combine(Dir, "colors");
+    public static readonly string State = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Loopscape");
+    public static readonly string Res = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), @"Rainmeter\Skins\Loopscape\@Resources");
+    public static readonly string Inc = Path.Combine(Res, "Settings.inc");
+    public static readonly string ExeDir = AppDomain.CurrentDomain.BaseDirectory;
+
+    // key=value lines (an .ini or .inc, or wallstatus.txt), last one wins; sections and comments are skipped
+    public static Dictionary<string, string> ReadPairs(string path)
+    {
+        var d = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            foreach (string raw in File.ReadAllLines(path))
+            {
+                string l = raw.TrimStart('\uFEFF').Trim();
+                int eq = l.IndexOf('=');
+                if (eq <= 0 || l.StartsWith(";") || l.StartsWith("#") || l.StartsWith("[")) continue;
+                d[l.Substring(0, eq).Trim()] = l.Substring(eq + 1).Trim();
+            }
+        }
+        catch { }
+        return d;
+    }
+
+    public static long Stamp(string path)
+    {
+        try { return File.Exists(path) ? File.GetLastWriteTimeUtc(path).Ticks : 0; } catch { return 0; }
+    }
+
+    // key=value in a settings file, as Loopscape writes it (Rotation.cs SetLineChecked): CRLF, written whole to a
+    // temporary file and swapped in. Only used while Loopscape isn't running. Null when done, else why not.
+    public static string SetLine(string path, string key, string value, bool bom)
+    {
+        try
+        {
+            if (!File.Exists(path)) return "the file isn't there";
+            var lines = new List<string>(File.ReadAllLines(path));
+            bool done = false;
+            for (int i = 0; i < lines.Count; i++)
+                if (lines[i].TrimStart('\uFEFF').StartsWith(key + "=", StringComparison.OrdinalIgnoreCase)) { lines[i] = key + "=" + value; done = true; }
+            if (!done) lines.Add(key + "=" + value);
+            WriteWhole(path, string.Join("\r\n", lines.ToArray()) + "\r\n", new UTF8Encoding(bom));
+            return null;
+        }
+        catch (Exception e) { return e.Message; }
+    }
+
+    [DllImport("user32.dll")] static extern IntPtr FindWindow(string cls, string title);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool WritePrivateProfileString(string section, string key, string value, string path);
+
+    // Shows or hides a widget while Loopscape isn't running (it does this itself otherwise: WidgetSettings.cs
+    // ApplyWidgetSetting). Rainmeter running: send it the bangs. Not running: mark the widget in Rainmeter.ini, which
+    // decides what Rainmeter opens when it starts.
+    public static void ShowWidget(string widget, bool show)
+    {
+        try
+        {
+            if (!System.Text.RegularExpressions.Regex.IsMatch(widget, "^[A-Za-z]+$") || !Directory.Exists(Path.Combine(Path.GetDirectoryName(Res), widget))) return;
+            string config = "\"Loopscape\\" + widget + "\"";
+            if (FindWindow("DummyRainWClass", null) != IntPtr.Zero)
+            {
+                string rm = null;
+                // the running Rainmeter's own exe first: it may be installed anywhere
+                foreach (var r in Process.GetProcessesByName("Rainmeter"))
+                {
+                    try { if (rm == null && File.Exists(r.MainModule.FileName)) rm = r.MainModule.FileName; } catch { }
+                    r.Dispose();
+                }
+                if (rm == null) foreach (string p in new[] {
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"Rainmeter\Rainmeter.exe"),
+                    @"C:\Program Files\Rainmeter\Rainmeter.exe", @"C:\Program Files (x86)\Rainmeter\Rainmeter.exe" })
+                    if (File.Exists(p)) { rm = p; break; }
+                if (rm == null) return;
+                // hiding: tell the other widgets first, so the ones stacked on it let go (as Loopscape does)
+                string bang = show ? "[!ActivateConfig " + config + " \"" + widget + ".ini\"]"
+                                   : "[!CommandMeasure MeasureSnap \"Closing()\" " + config + "][!DeactivateConfig " + config + "]";
+                using (Process.Start(new ProcessStartInfo(rm, bang) { UseShellExecute = false })) { }
+            }
+            else
+            {
+                string ini = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), @"Rainmeter\Rainmeter.ini");
+                if (File.Exists(ini)) WritePrivateProfileString("Loopscape\\" + widget, "Active", show ? "1" : "0", ini);
+            }
+        }
+        catch { }
+    }
+
+    public static void WriteWhole(string path, string text, Encoding enc)
+    {
+        string tmp = path + ".new";
+        File.WriteAllText(tmp, text, enc);
+        if (File.Exists(path)) File.Replace(tmp, path, null, true);
+        else File.Move(tmp, path);
+    }
+}

@@ -13,11 +13,15 @@ static partial class Loopscape
     // any size, and a loop that never shows a seam. The MP4 stays the fallback, and the renderer is only tried when
     // everything it needs is there:
     //   - liveStyles=true in Loopscape.ini (off by default while this is new)
-    //   - the style's exported data in styles\live\<name>\ (meta.json and the files make_style.py writes beside it)
+    //   - the style's exported data (meta.json and the files export_reference.py writes beside it): in
+    //     styles\live\<name>\ in our folder if it's there (to try new data), else in live\styles\<name>\ beside
+    //     Loopscape.exe, where the installer puts the data from the repository's live\styles
     //   - the renderer at live\loopscape-live.exe beside Loopscape.exe (liveRenderer=<path> in Loopscape.ini overrides)
-    //   - no colour option picked for the style: those are mpv colour tables, which the renderer doesn't have yet
     //   - the style hasn't failed live in this session, and no live start found the graphics chip unsuitable
     // liveArgs=... in Loopscape.ini is added to the renderer's command line (for testing).
+    // Colour options work as for the video: the renderer applies the same colour table (--lut, "set lut").
+    // Switches to and from a live style fade like the videos' (MpvPlayer.FadeToLive, FadeFromLive): the incoming side
+    // starts by showing a still of what the window showed and fades it away.
     //
     // Each renderer is watched over its control pipe (the protocol is described in live\renderer\main.cpp). A
     // renderer that never shows a frame, stops answering or exits by itself is replaced by the style's MP4, within
@@ -64,10 +68,10 @@ static partial class Loopscape
             if (!string.Equals(Path.GetDirectoryName(Path.GetFullPath(video)), styles, StringComparison.OrdinalIgnoreCase)) return null;
             string name = StyleName(video);
             lock (LiveFailed) if (LiveFailed.Contains(name)) return null;
-            if (ColorOption(video) != null) return null;
-            string data = Path.Combine(styles, "live", name);
-            if (!File.Exists(Path.Combine(data, "meta.json")) || !File.Exists(LiveRendererExe)) return null;
-            return data;
+            if (!File.Exists(LiveRendererExe)) return null;
+            foreach (string data in new[] { Path.Combine(styles, "live", name), Path.Combine(ExeDir, "live", "styles", name) })
+                if (File.Exists(Path.Combine(data, "meta.json"))) return data;
+            return null;
         }
         catch { return null; }
     }
@@ -111,13 +115,18 @@ static partial class Loopscape
 
         LiveLaunch(Process proc, string style, string pipe, int epoch) { Proc = proc; Style = style; pipeName = pipe; Epoch = epoch; }
 
-        public static LiveLaunch Start(string data, string style, IntPtr hwnd)
+        // lut: colour table ("" for the style's own colours); fadeFrom: a picture to show until a fade (null for none);
+        // speed: how fast it moves (LiveSpeedFor)
+        public static LiveLaunch Start(string data, string style, IntPtr hwnd, string lut, string fadeFrom, double speed)
         {
             int me = Process.GetCurrentProcess().Id;
             // a fresh name per run: a renderer left over from another run can never answer for this one
             string pipe = "loopscape-live-" + me + "-" + Guid.NewGuid().ToString("N").Substring(0, 12);
             string args = "--hwnd " + hwnd.ToInt64().ToString(CultureInfo.InvariantCulture) + " --style \"" + data + "\"" +
-                          " --pipe " + pipe + " --parent " + me + " " + Get("liveArgs", "");
+                          " --pipe " + pipe + " --parent " + me + " --speed " + SpeedText(speed);
+            if (!string.IsNullOrEmpty(lut)) args += " --lut \"" + lut + "\"";
+            if (!string.IsNullOrEmpty(fadeFrom)) args += " --fade-from \"" + fadeFrom + "\"";
+            args += " " + Get("liveArgs", "");
             var psi = new ProcessStartInfo(LiveRendererExe, args);
             psi.UseShellExecute = false;
             psi.CreateNoWindow = true;
@@ -130,7 +139,7 @@ static partial class Loopscape
                 p = Process.Start(psi);
             }
             var l = new LiveLaunch(p, style, pipe, epoch);
-            try { p.EnableRaisingEvents = true; p.Exited += delegate { l.kick.Set(); Wake.Set(); }; } catch { }
+            try { p.EnableRaisingEvents = true; p.Exited += delegate { try { l.kick.Set(); } catch { } Wake.Set(); }; } catch { }
             var t = new Thread(l.Watch);
             t.IsBackground = true;
             t.Name = "live watch " + p.Id;
@@ -167,6 +176,65 @@ static partial class Loopscape
         }
         volatile bool quitWanted;
 
+        // ---- one-off commands (colour table, fade, freeze), sent by the watcher between its pings ----
+        class Request { public string Body, Reply; public bool Done; }
+        readonly Queue<Request> requests = new Queue<Request>();
+        bool requestsClosed;   // the watcher has ended: nothing more will be sent (under requests)
+
+        // Sends {"id":n,<body>} and returns the reply line, or null if there was none within timeoutMs (or the watcher
+        // has ended). Waits on a plain monitor, not an event, so an answer that comes after the wait leaves nothing
+        // to clean up.
+        public string Ask(string body, int timeoutMs)
+        {
+            var q = new Request { Body = body };
+            lock (requests)
+            {
+                if (requestsClosed) return null;
+                requests.Enqueue(q);
+            }
+            try { kick.Set(); } catch { }
+            var sw = Stopwatch.StartNew();
+            lock (q)
+            {
+                while (!q.Done)
+                {
+                    long left = timeoutMs - sw.ElapsedMilliseconds;
+                    if (left <= 0) return null;
+                    Monitor.Wait(q, (int)left);
+                }
+                return q.Reply;
+            }
+        }
+        public bool AskOk(string body, int timeoutMs)
+        {
+            string r = Ask(body, timeoutMs);
+            return r != null && r.Contains("\"ok\":true");
+        }
+        static void Answer(Request q, string reply) { lock (q) { q.Reply = reply; q.Done = true; Monitor.PulseAll(q); } }
+        void CloseRequests()
+        {
+            lock (requests)
+            {
+                requestsClosed = true;
+                while (requests.Count > 0) Answer(requests.Dequeue(), null);
+            }
+        }
+
+        // A path as a JSON string for the renderer: forward slashes (it reads no escapes, and refuses a backslash)
+        public static string PathJson(string path) { return "\"" + path.Replace('\\', '/') + "\""; }
+
+        // Waits until it shows frames; false if it ended or failed first, or not within timeoutMs
+        public bool WaitUntilDrawing(int timeoutMs)
+        {
+            var sw = Stopwatch.StartNew();
+            while (DrewAt == null)
+            {
+                if (Exited || FailReason != null || sw.ElapsedMilliseconds > timeoutMs) return false;
+                Thread.Sleep(30);
+            }
+            return true;
+        }
+
         void Fail(string why)
         {
             if (Intentional || Exited) return;
@@ -180,7 +248,23 @@ static partial class Loopscape
 
         // The watcher: connects to the renderer's pipe, passes on pause and resume, and pings it. It never touches
         // the surface or the players; the main loop sees the process end and starts the MP4.
+        // Its process and event handles are released once both the player is done with it (Release) and the watcher
+        // has ended, whichever comes last: each run would otherwise keep them until the garbage collector got to them.
+        int holders = 2;
+        public void Release() { if (Interlocked.Decrement(ref holders) == 0) Dispose(); }
+        void Dispose()
+        {
+            try { Proc.Dispose(); } catch { }
+            try { kick.Dispose(); } catch { }
+        }
+
         void Watch()
+        {
+            try { WatchPipe(); }
+            finally { CloseRequests(); Release(); }
+        }
+
+        void WatchPipe()
         {
             var since = Stopwatch.StartNew();
             try
@@ -205,6 +289,22 @@ static partial class Loopscape
                     {
                         if (quitWanted) { w.Write("{\"id\":" + (++id) + ",\"cmd\":\"quit\"}\n"); return; }   // Stop() waits for the exit
                         if (Intentional) return;
+                        Request q;
+                        lock (requests) q = requests.Count > 0 ? requests.Dequeue() : null;
+                        if (q != null)
+                        {
+                            w.Write("{\"id\":" + (++id) + "," + q.Body + "}\n");
+                            var answer = r.ReadLineAsync();
+                            // a freeze is answered after one more frame and a save: allow a little longer than a ping
+                            long allow = drawing ? ReplyMs + 1000 : Math.Max(200, StartupMs + ReplyMs - since.ElapsedMilliseconds);
+                            if (!answer.Wait((int)allow)) { Answer(q, null); Fail("stopped answering (frozen?)"); return; }
+                            // a freeze leaves it paused: noted before the answer goes back, so a resume asked for right
+                            // after it isn't lost
+                            if (answer.Result != null && q.Body.Contains("\"freeze\"") && answer.Result.Contains("\"ok\":true"))
+                            { sentPaused = true; wantPaused = true; }
+                            Answer(q, answer.Result);
+                            continue;   // a closed pipe (null) is found by the next read too
+                        }
                         bool paused = wantPaused;
                         string cmd = sentPaused != paused ? (paused ? "pause" : "resume") : "ping";
                         w.Write("{\"id\":" + (++id) + ",\"cmd\":\"" + cmd + "\"}\n");

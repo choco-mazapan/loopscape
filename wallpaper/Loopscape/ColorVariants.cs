@@ -188,6 +188,20 @@ static class ColorVariants
         moon.Options.Add(new Option("silver", "Silver", Hexes("#040404", "#4A4A4F", "#F5F5F5")));
         list.Add(moon);
 
+        // make_style.py RAIN_PALETTE (as loopscape-live draws it too): letters on (0.020, 0.035, 0.039), from dim to
+        // bright, its colours at 0, 1/4, 1/2, 3/4 and all the way. Each letter's edge (and its fading trail, drawn as
+        // less coverage) mixes its colour with the background, as Dots expects.
+        var rain = new Style { Name = "code-rain", Swatch = new[] { 2, 3, 5 } };
+        rain.Original = Hexes("#05090A", "#05090A", "#254D40", "#44846B", "#78BB97", "#CBE8CC");
+        rain.Model = new Dots(rain.Original);
+        rain.Options.Add(new Option("phosphor", "Phosphor", Hexes("#020802", "#020802", "#0A3A10", "#17761F", "#3FCB47", "#D2FFD0")));
+        rain.Options.Add(new Option("amber", "Amber", Hexes("#0A0703", "#0A0703", "#3D2A0E", "#7A5418", "#C08A2E", "#F5DDA8")));
+        rain.Options.Add(new Option("ice", "Ice", Hexes("#04070C", "#04070C", "#16304D", "#2D5E8C", "#64A3D0", "#D6ECFA")));
+        rain.Options.Add(new Option("crimson", "Crimson", Hexes("#0A0405", "#0A0405", "#4A1418", "#8C2A2E", "#D0605A", "#F8D6CF")));
+        rain.Options.Add(new Option("violet", "Violet", Hexes("#07050C", "#07050C", "#2E1A4D", "#5A3A8C", "#9A78D0", "#E6DAFA")));
+        rain.Options.Add(new Option("mono", "Mono", Hexes("#070707", "#070707", "#2E2E2E", "#5C5C5C", "#9C9C9C", "#EDEDED")));
+        list.Add(rain);
+
         return list;
     }
 

@@ -13,7 +13,10 @@ cbuffer Rain : register(b0)
     int2   crop;       // the visible picture's corner inside the padded cell grid, in pixels
     int2   cell;       // cell size in pixels (w, h)
     int2   view;       // the visible picture's size in pixels (w, h)
-    int2   unused;
+    int    useLut;     // 1: recolour through the colour table (a colour option, ColorVariants.cs)
+    float  cover;      // how much of the cover picture shows over the rain, 1..0 (fading in from a still)
+    float2 target;     // the target's size in pixels
+    float2 unused;
 };
 
 struct Stream          // one falling stream, two slots per column (amp 0 = empty slot)
@@ -32,6 +35,9 @@ Texture2D<uint>        codeLetter : register(t2);   // per cell, letter index wh
 Texture2DArray<float>  atlas : register(t3);        // letters: cell-sized ink masks, 0..1
 Texture1D<float4>      palette : register(t4);      // 256 colours, 0 = background
 StructuredBuffer<Stream> streams : register(t5);    // column * 2 + slot
+Texture3D<float4>      lut : register(t6);          // colour table: N x N x N, red along x (a .cube's order)
+Texture2D<float4>      coverImage : register(t7);   // the still faded from, at the target's size
+SamplerState           smooth : register(s0);       // linear, clamped
 
 float Tail(int d, float len)
 {
@@ -75,5 +81,22 @@ float4 PS(float4 pos : SV_Position) : SV_Target
     float a0 = atlas.Load(int4(inCell, photoLetter.Load(int3(c, 0)), 0));
     float a1 = atlas.Load(int4(inCell, codeLetter.Load(int3(c, 0)), 0));
     float alpha = a0 + (a1 - a0) * w;
-    return float4(bg + (colour - bg) * alpha, 1.0);
+    float3 rgb = bg + (colour - bg) * alpha;
+    if (useLut) {
+        // as mpv's --image-lut-type=normalized: the table's corners are 0 and 1, sampled between its texel centres
+        uint n, n2, n3;
+        lut.GetDimensions(n, n2, n3);
+        rgb = lut.SampleLevel(smooth, saturate(rgb) * ((n - 1.0) / n) + 0.5 / n, 0).rgb;
+    }
+    // the cover is what was on screen before (already in its own colours): not through the table
+    // filling the target and cropping the longer side, as mpv shows a picture (a still of the window fits exactly)
+    if (cover > 0.0) {
+        uint iw, ih;
+        coverImage.GetDimensions(iw, ih);
+        float2 img = float2(iw, ih);
+        float fit = max(target.x / img.x, target.y / img.y);
+        float2 uv = ((pos.xy - target * 0.5) / fit + img * 0.5) / img;
+        rgb = lerp(rgb, coverImage.SampleLevel(smooth, uv, 0).rgb, cover);
+    }
+    return float4(rgb, 1.0);
 }

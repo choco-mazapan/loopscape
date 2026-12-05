@@ -14,7 +14,7 @@ using System.Collections.Generic;
 static partial class Loopscape
 {
     // ---------------- Tray icon (trayIcon=0 hides it) ----------------
-    // Left-click: widget Settings panel. Right-click menu: Settings, Next wallpaper, Change wallpaper
+    // Left-click: the settings window (LoopscapeSettings.exe). Right-click menu: Settings, Next wallpaper, Change wallpaper
     // (every style, with its still as a thumbnail), Quit. Picking a style does what the panel's tiles do.
     static readonly string[] DarkStyles = { "nightclouds", "aurora", "nebula", "moon", "embers", "deepsea", "rain", "bounce" };
     static readonly Dictionary<string, string> Names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) {
@@ -32,6 +32,10 @@ static partial class Loopscape
     static System.Windows.Forms.NotifyIcon tray;
     static void StartTray()
     {
+        // where the settings window is, for the widgets' "Settings..." (snap.lua OpenSettings): they start it
+        // themselves, so it opens even after Loopscape has quit
+        // In the ANSI code page: Rainmeter's Lua opens files by ANSI names, so a path like C:\Users\José only works that way
+        try { File.WriteAllText(Path.Combine(State, "settingswindow.txt"), Path.Combine(ExeDir, "LoopscapeSettings.exe"), System.Text.Encoding.Default); } catch { }
         if (!GetBool("trayIcon", true)) return;
         var t = new Thread(delegate ()
         {
@@ -48,7 +52,7 @@ static partial class Loopscape
                 tray.ContextMenuStrip = menu;
                 tray.MouseClick += delegate (object o, System.Windows.Forms.MouseEventArgs e)
                 {
-                    if (e.Button == System.Windows.Forms.MouseButtons.Left) OpenWidgetSettings();
+                    if (e.Button == System.Windows.Forms.MouseButtons.Left) OpenSettingsWindow();
                 };
                 tray.MouseMove += delegate { UpdateTrayTip(); };
                 tray.Visible = true;
@@ -131,9 +135,10 @@ static partial class Loopscape
                       : ini.TryGetValue("video", out v) ? StyleName(Environment.ExpandEnvironmentVariables(v)) : "";
         string playing = string.IsNullOrEmpty(Playing) ? "" : StyleName(Playing);
 
-        var settings = new System.Windows.Forms.ToolStripMenuItem("Widget settings...");
+        var settings = new System.Windows.Forms.ToolStripMenuItem("Settings...");
         settings.Font = new System.Drawing.Font(settings.Font, System.Drawing.FontStyle.Bold);
-        settings.Click += delegate { OpenWidgetSettings(); };
+        settings.ToolTipText = "Wallpaper, colours, rotation, widgets and profiles";
+        settings.Click += delegate { OpenSettingsWindow(); };
         menu.Items.Add(settings);
         var next = new System.Windows.Forms.ToolStripMenuItem("Next wallpaper");
         string hk = ini.TryGetValue("nextHotkey", out v) ? v.Trim() : "win+alt+n";

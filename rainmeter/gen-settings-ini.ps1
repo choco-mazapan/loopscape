@@ -60,6 +60,9 @@ A 'LabelW=250'
 A 'TileW=134'
 A 'TileH=30'
 A 'TileGap=7'
+A '; the Colors tab''s four style tiles share the width of three tiles: (3*TileW + 2*TileGap - 3*8) / 4'
+A 'CSTileW=98'
+A 'CSTileGap=8'
 A '; Widgets tab: a card per widget with its picture, two columns of (416 - WCardGap) / 2'
 A 'WCardW=204'
 A 'WCardH=138'
@@ -88,8 +91,10 @@ foreach ($i in 1..8)  { A "TabBase$i=255,255,255,28"; A "TabFont$i=255,255,255,1
 foreach ($i in 1..21) { A "TileBase$i=255,255,255,28"; A "TileFont$i=255,255,255,255" }
 foreach ($i in 1..7)  { A "WTileBase$i=255,255,255,28"; A "WTileFont$i=255,255,255,150"; A "WPicAlpha$i=255" }
 A '; Colors tab: the style tiles, the colour tiles and each colour tile''s three swatches'
-foreach ($i in 1..3)  { A "CSTileBase$i=255,255,255,28"; A "CSTileFont$i=255,255,255,150" }
-foreach ($i in 1..7)  { A "CTileBase$i=255,255,255,28"; A "CSw${i}a=0,0,0,0"; A "CSw${i}b=0,0,0,0"; A "CSw${i}c=0,0,0,0" }
+$colorStyles = 'Halftone', 'Riso waves', 'Moon', 'Code rain'
+foreach ($i in 1..$colorStyles.Count) { A "CSTileBase$i=255,255,255,28"; A "CSTileFont$i=255,255,255,150" }
+$customTile = 8
+foreach ($i in 1..$customTile) { A "CTileBase$i=255,255,255,28"; A "CSw${i}a=0,0,0,0"; A "CSw${i}b=0,0,0,0"; A "CSw${i}c=0,0,0,0" }
 A '; Colors tab: the custom colours'' chips, and their outline (lighter under the mouse)'
 foreach ($i in 1..6)  { A "CChip$i=0,0,0,0"; A "CChipLine$i=255,255,255,70" }
 A '; Dropdown list (settings with more than two options)'
@@ -423,10 +428,9 @@ A 'Text='; A "Y=(#Y0#+$CH+29)"; A "W=$CW"; A ''
 $CY = "(#Y0#+$CH+60)"   # top of the style tiles' heading
 A '[MeterColorStyleHead]'; A 'Meter=String'; A 'MeterStyle=StyleText | StyleHint'; A 'Group=TabColors'; A 'Hidden=1'
 A 'Text=STYLE'; A "Y=$CY"; A 'FontWeight=600'; A ''
-$colorStyles = 'Halftone', 'Riso waves', 'Halftone moon'
-for ($i = 1; $i -le 3; $i++) {
+for ($i = 1; $i -le $colorStyles.Count; $i++) {
   A "[MeterCSTile$i]"; A 'Meter=String'; A 'MeterStyle=StyleText | StyleTile'; A 'Group=TabColors'; A 'Hidden=1'
-  A "Text=$($colorStyles[$i-1])"; A "X=(#Left#+#TileW#/2+$($i-1)*(#TileW#+#TileGap#))"; A "Y=($CY+22+#TileH#/2)"
+  A "Text=$($colorStyles[$i-1])"; A 'W=#CSTileW#'; A "X=(#Left#+#CSTileW#/2+$($i-1)*(#CSTileW#+#CSTileGap#))"; A "Y=($CY+22+#TileH#/2)"
   A "SolidColor=[#CSTileBase$i]"; A "FontColor=[#CSTileFont$i]"
   A "MouseOverAction=[!CommandMeasure MeasureSettings `"StyleHover($i)`"]"
   A "MouseLeaveAction=[!SetOption MeterCSTile$i SolidColor `"[#*CSTileBase$i*]`"][!UpdateMeter MeterCSTile$i][!Redraw]"
@@ -438,9 +442,10 @@ A 'Text=COLOURS'; A "Y=($CY+66)"; A 'FontWeight=600'; A ''
 A '[MeterColorOptHint]'; A 'Meter=String'; A 'MeterStyle=StyleText | StyleHint'; A 'Group=TabColors'; A 'Hidden=1'
 A 'Text=Hover to preview, click to use'; A 'X=(#PanelWidth#-#Pad#)'; A 'W=260'; A 'StringAlign=Right'; A "Y=($CY+66)"; A ''
 # a colour tile: a rounded box with three overlapping swatches, and its name. The box has the mouse actions (settings.lua
-# lights it); the name has none, so clicks on it reach the box. Tiles 1-6 are the presets, 7 is Custom.
-for ($i = 1; $i -le 7; $i++) {
+# lights it); the name has none, so clicks on it reach the box. Custom starts its own row beside the chips.
+for ($i = 1; $i -le $customTile; $i++) {
   $c = ($i - 1) % 3; $rw = [math]::Floor(($i - 1) / 3)
+  if ($i -eq $customTile) { $c = 0; $rw = 3 }
   $x = "(#Left#+$c*(#TileW#+#TileGap#))"; $y = "($CY+88+$rw*44)"
   A "[MeterCTile$i]"; A 'Meter=Shape'; A 'Group=TabColors'; A 'Hidden=1'; A "X=$x"; A "Y=$y"; A 'DynamicVariables=1'
   A "Shape=Rectangle 0,0,#TileW#,36,6 | Fill Color [#CTileBase$i] | StrokeWidth 0"
@@ -458,7 +463,7 @@ for ($i = 1; $i -le 7; $i++) {
 }
 # while Custom is chosen: a chip per custom colour beside its tile (halftone has six: 6 x 40 + 5 x 7 fits the two
 # columns), each with its name under it. A click opens the colour picker (settings.lua PickerOpen).
-$KY = "($CY+88+88)"
+$KY = "($CY+88+3*44)"
 for ($i = 1; $i -le 6; $i++) {
   $x = "(#Left#+#TileW#+#TileGap#+$($i-1)*47)"
   A "[MeterCChip$i]"; A 'Meter=Shape'; A 'Group=TabColors'; A 'Hidden=1'; A "X=$x"; A "Y=$KY"; A 'DynamicVariables=1'
@@ -474,9 +479,9 @@ for ($i = 1; $i -le 6; $i++) {
 A '; under the Custom row: what the chips are, or what Custom is'
 A '[MeterColorCustomNote]'; A 'Meter=String'; A 'MeterStyle=StyleText | StyleHint'; A 'Group=TabColors'; A 'Hidden=1'
 A 'Text='; A "Y=($KY+46)"; A "W=$CW"; A 'ClipString=2'; A ''
-A '; under it: ready-made gradients and the saved colour sets, each a list (settings.lua ColorGradients, ColorSaved)'
+A '; beside the seventh preset: ready-made gradients and the saved colour sets, each a list (settings.lua ColorGradients, ColorSaved)'
 A '[MeterColorGradients]'; A 'Meter=String'; A 'MeterStyle=StyleText'; A 'Group=TabColors'; A 'Hidden=1'
-A 'Text=Gradients'; A 'X=#Left#'; A "Y=($KY+88)"; A 'FontSize=12'; A 'Padding=12,5,12,5'; A 'SolidColor=#ColorPill#'
+A 'Text=Gradients'; A 'X=(#Left#+#TileW#+#TileGap#)'; A "Y=($CY+88+2*44)"; A 'FontSize=12'; A 'Padding=12,5,12,5'; A 'SolidColor=#ColorPill#'
 A 'MouseOverAction=[!SetOption MeterColorGradients SolidColor #ColorPillHover#][!UpdateMeter MeterColorGradients][!Redraw]'
 A 'MouseLeaveAction=[!SetOption MeterColorGradients SolidColor #ColorPill#][!UpdateMeter MeterColorGradients][!Redraw]'
 A 'LeftMouseUpAction=[!CommandMeasure MeasureSettings "ColorGradients()"]'; A ''

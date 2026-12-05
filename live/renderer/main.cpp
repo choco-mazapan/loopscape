@@ -15,6 +15,9 @@
 //            --pipe NAME (take commands from the tray app, see Control)   --parent PID (exit when that process ends)
 //            --hang-after S (test only: freeze S seconds in, to test the tray app's fallback)
 //            --lose-device-after S (test only: end S seconds in as if the graphics device were lost, exit code 5)
+//            --lut FILE.cube (recolour through a colour table, as mpv's --image-lut; Loopscape's colour options)
+//            --fade-from IMAGE (start showing that picture over the rain, until a "fade" command fades it away: the
+//              tray app passes a still of what the window showed before, so a switch to live is a crossfade)
 //   loopscape-live.exe --style DIR --capture OUT --frames 0,1,960
 //            draws those loop frames off-screen at the style's own size and saves them as raw RGB
 //            (OUT\frame-NNN.rgb), for comparing with the answer key; no window
@@ -38,6 +41,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <cwchar>
+#include <optional>
 #include <string>
 #include <vector>
 #include <deque>
@@ -45,6 +49,7 @@
 #include <thread>
 #include <algorithm>
 #include <sddl.h>
+#include <wincodec.h>
 
 #include "out/test_vs.h"
 #include "out/test_ps.h"
@@ -53,6 +58,8 @@
 #pragma comment(lib, "d3d11.lib")
 #pragma comment(lib, "dxgi.lib")
 #pragma comment(lib, "advapi32.lib")
+#pragma comment(lib, "ole32.lib")
+#pragma comment(lib, "windowscodecs.lib")
 
 template <class T> static void Release(T*& p) { if (p) { p->Release(); p = nullptr; } }
 
@@ -75,6 +82,8 @@ struct Options {
     DWORD parent = 0;           // process id of the tray app: exit when it is gone
     double hangAfter = -1;      // test only: stop drawing and answering S seconds in, as a frozen renderer would
     double loseAfter = -1;      // test only: end S seconds in as a lost graphics device would (exit 5)
+    std::wstring lut;           // colour table (.cube)
+    std::wstring fadeFrom;      // a picture shown over the rain until it is faded away
 };
 
 static bool ParseLevel(const wchar_t* s, D3D_FEATURE_LEVEL& out)
@@ -124,6 +133,8 @@ static bool ParseArgs(Options& o)
         else if (!wcscmp(a, L"--parent") && v) { o.parent = DWORD(wcstoul(v, nullptr, 10)); ok = o.parent != 0; i++; }
         else if (!wcscmp(a, L"--hang-after") && v) { o.hangAfter = _wtof(v); i++; }
         else if (!wcscmp(a, L"--lose-device-after") && v) { o.loseAfter = _wtof(v); i++; }
+        else if (!wcscmp(a, L"--lut") && v) { o.lut = v; i++; }
+        else if (!wcscmp(a, L"--fade-from") && v) { o.fadeFrom = v; i++; }
         else ok = false;
     }
     LocalFree(argv);
@@ -252,7 +263,7 @@ struct Style {
 // what the pixel shader reads per stream; matches struct Stream in rain.hlsl
 struct GpuStream { int32_t track, k0; float f, tail, amp, unused[3]; };
 // matches cbuffer Rain in rain.hlsl
-struct RainConstants { float offset[2], scale, strength; int32_t crop[2], cell[2], view[2], unused[2]; };
+struct RainConstants { float offset[2], scale, strength; int32_t crop[2], cell[2], view[2], useLut; float cover, target[2], unused[2]; };
 
 // ---- device, window, drawing ------------------------------------------------------------------------------------
 
@@ -290,7 +301,9 @@ struct Renderer {
 
     // code-rain (only when a style is loaded)
     const Style* style = nullptr;
-    ID3D11ShaderResourceView* srv[6] = {};
+    ID3D11ShaderResourceView* srv[8] = {};   // 6: colour table (or none), 7: cover picture (or none)
+    ID3D11SamplerState* sampler = nullptr;
+    float cover = 0;                          // how much of the cover picture shows, 1..0
     ID3D11Buffer* streamBuf = nullptr;
     std::vector<GpuStream> slots;
 
@@ -317,8 +330,87 @@ struct Renderer {
         D3D11_BUFFER_DESC bd = { sizeof(RainConstants), D3D11_USAGE_DYNAMIC, D3D11_BIND_CONSTANT_BUFFER,
                                  D3D11_CPU_ACCESS_WRITE, 0, 0 };
         if (FAILED(dev->CreateBuffer(&bd, nullptr, &cb))) return 3;
+        D3D11_SAMPLER_DESC sd = {};
+        sd.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+        sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+        sd.MaxLOD = D3D11_FLOAT32_MAX;
+        if (FAILED(dev->CreateSamplerState(&sd, &sampler))) return 3;
         return 0;
     }
+
+    // A colour table in the .cube format ColorVariants.cs writes (and most tools do): LUT_3D_SIZE N, then N^3 lines of
+    // "r g b", red changing fastest. An empty path drops the table. false: no such file or not a table (the old one
+    // is dropped either way, so a failure shows the style's own colours rather than stale ones).
+    bool LoadLut(const std::wstring& path)
+    {
+        Release(srv[6]);
+        if (path.empty()) return true;
+        std::vector<char> raw;
+        if (!ReadWhole(path, raw)) return false;
+        raw.push_back(0);
+        int n = 0;
+        std::vector<float> rgba;
+        for (char* line = raw.data(); line;) {
+            char* end = strchr(line, '\n');
+            if (end) *end = 0;
+            while (isspace((unsigned char)*line)) line++;
+            if (!strncmp(line, "LUT_3D_SIZE", 11)) n = atoi(line + 11);
+            else if (*line && *line != '#' && !isalpha((unsigned char)*line)) {
+                char* p = line;
+                for (int k = 0; k < 3; k++) {
+                    char* q;
+                    float v = strtof(p, &q);
+                    if (q == p || !std::isfinite(v)) return false;
+                    rgba.push_back(v); p = q;
+                }
+                rgba.push_back(1.0f);
+            }
+            line = end ? end + 1 : nullptr;
+        }
+        if (n < 2 || n > 256 || rgba.size() != size_t(n) * n * n * 4) return false;
+        D3D11_TEXTURE3D_DESC d = { UINT(n), UINT(n), UINT(n), 1, DXGI_FORMAT_R32G32B32A32_FLOAT, D3D11_USAGE_IMMUTABLE,
+                                   D3D11_BIND_SHADER_RESOURCE, 0, 0 };
+        D3D11_SUBRESOURCE_DATA init = { rgba.data(), UINT(n) * 16, UINT(n) * UINT(n) * 16 };
+        ID3D11Texture3D* tex = nullptr;
+        if (FAILED(dev->CreateTexture3D(&d, &init, &tex))) return false;
+        HRESULT hr = dev->CreateShaderResourceView(tex, nullptr, &srv[6]);
+        Release(tex);
+        return SUCCEEDED(hr);
+    }
+
+    // The picture to fade from (any format Windows reads: PNG, BMP, JPEG), shown fully over the rain until the fade
+    bool LoadCover(const std::wstring& path)
+    {
+        Release(srv[7]);
+        cover = 0;
+        IWICImagingFactory* f = nullptr; IWICBitmapDecoder* dec = nullptr; IWICBitmapFrameDecode* frame = nullptr;
+        IWICFormatConverter* conv = nullptr;
+        bool ok = false;
+        if (SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&f))) &&
+            SUCCEEDED(f->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnLoad, &dec)) &&
+            SUCCEEDED(dec->GetFrame(0, &frame)) && SUCCEEDED(f->CreateFormatConverter(&conv)) &&
+            SUCCEEDED(conv->Initialize(frame, GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, nullptr, 0,
+                                       WICBitmapPaletteTypeCustom))) {
+            UINT cw = 0, chh = 0;
+            conv->GetSize(&cw, &chh);
+            if (cw && chh && cw <= 16384 && chh <= 16384) {
+                std::vector<uint8_t> px(size_t(cw) * chh * 4);
+                if (SUCCEEDED(conv->CopyPixels(nullptr, cw * 4, UINT(px.size()), px.data()))) {
+                    D3D11_TEXTURE2D_DESC d = { cw, chh, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, { 1, 0 }, D3D11_USAGE_IMMUTABLE,
+                                               D3D11_BIND_SHADER_RESOURCE, 0, 0 };
+                    D3D11_SUBRESOURCE_DATA init = { px.data(), cw * 4, 0 };
+                    ID3D11Texture2D* tex = nullptr;
+                    if (SUCCEEDED(dev->CreateTexture2D(&d, &init, &tex)))
+                        ok = SUCCEEDED(dev->CreateShaderResourceView(tex, nullptr, &srv[7]));
+                    Release(tex);
+                }
+            }
+        }
+        Release(conv); Release(frame); Release(dec); Release(f);
+        if (ok) cover = 1;
+        return ok;
+    }
+    void DropCover() { Release(srv[7]); cover = 0; }
 
     bool Texture(int slot, UINT tw, UINT th, UINT layers, DXGI_FORMAT fmt, UINT bytesPerTexel, const void* data,
                  bool oneD = false, bool asArray = false)
@@ -468,6 +560,9 @@ struct Renderer {
                 k.crop[0] = s.crop[0]; k.crop[1] = s.crop[1];
                 k.cell[0] = s.cell[0]; k.cell[1] = s.cell[1];
                 k.view[0] = s.width; k.view[1] = s.height;
+                k.useLut = srv[6] ? 1 : 0;
+                k.cover = srv[7] ? cover : 0;
+                k.target[0] = float(tw); k.target[1] = float(th);
                 memcpy(m.pData, &k, sizeof k);
             } else {
                 float* f = (float*)m.pData;
@@ -482,7 +577,7 @@ struct Renderer {
         ctx->VSSetShader(vs, nullptr, 0);
         ctx->PSSetShader(style ? rainPs : testPs, nullptr, 0);
         ctx->PSSetConstantBuffers(0, 1, &cb);
-        if (style) ctx->PSSetShaderResources(0, 6, srv);
+        if (style) { ctx->PSSetShaderResources(0, 8, srv); ctx->PSSetSamplers(0, 1, &sampler); }
         ctx->Draw(3, 0);
     }
 
@@ -568,7 +663,7 @@ struct Renderer {
     {
         if (ctx) ctx->ClearState();
         for (auto*& v : srv) Release(v);
-        Release(streamBuf);
+        Release(streamBuf); Release(sampler);
         Release(rtv); Release(cb); Release(rainPs); Release(testPs); Release(vs);
         if (waitable) CloseHandle(waitable);
         Release(chain); Release(ctx); Release(dev);
@@ -587,6 +682,14 @@ struct Renderer {
 //   {"id":2,"cmd":"pause"}   -> {"id":2,"ok":true}   paused: no frames, no GPU work (after the first frame is shown)
 //   {"id":3,"cmd":"resume"}  -> {"id":3,"ok":true}
 //   {"id":4,"cmd":"set","name":"speed","value":2} -> {"id":4,"ok":true}   (speed 0.05-8)
+//   {"id":6,"cmd":"set","name":"lut","value":"C:/Users/me/Loopscape/colors/code-rain-ice.cube"} -> ok, or ok:false
+//                               if the table can't be read (then no table); "" drops it. Forward slashes: JSON escapes
+//                               aren't read, so a value with a backslash is refused.
+//   {"id":7,"cmd":"fade","ms":1000} -> {"id":7,"ok":true}   fades the --fade-from picture away over that long;
+//                               an invalid duration drops the picture at once and gets ok:false.
+//   {"id":8,"cmd":"freeze","path":"C:/.../still.bmp"} -> draws one more frame, saves it there (BMP), then pauses;
+//                               answered once saved. The tray app shows that picture while mpv takes over, so a switch
+//                               from live is a crossfade too.
 //   {"id":5,"cmd":"quit"}    -> {"id":5,"ok":true}, then the renderer exits with code 0
 // Anything else gets {"id":n,"ok":false,"error":"..."}, so a newer tray app can tell what an older renderer can do.
 
@@ -687,27 +790,63 @@ private:
     }
 };
 
-// A plain JSON string value under "key" (command and setting names: no escapes), or "" when there is none
-static std::string JsonWord(const std::string& j, const char* key)
+static size_t JsonValueStart(const std::string& j, const char* key)
 {
-    std::string k = std::string("\"") + key + "\"";
-    size_t p = j.find(k);
-    if (p == std::string::npos) return "";
-    p = j.find(':', p + k.size());
-    if (p == std::string::npos) return "";
-    p = j.find_first_not_of(" \t", p + 1);
-    if (p == std::string::npos || j[p] != '"') return "";
+    int depth = 0;
+    for (size_t p = 0; (p = j.find_first_of("\"{}[]", p)) != std::string::npos; p++) {
+        if (j[p] == '{' || j[p] == '[') depth++;
+        else if (j[p] == '}' || j[p] == ']') depth--;
+        else {
+            size_t first = ++p;
+            while (p < j.size() && j[p] != '"') p += j[p] == '\\' ? 2 : 1;
+            if (p >= j.size()) break;
+            if (depth != 1 || j.compare(first, p - first, key) != 0) continue;
+            size_t colon = j.find_first_not_of(" \t\r", p + 1);
+            if (colon != std::string::npos && j[colon] == ':') return j.find_first_not_of(" \t\r", colon + 1);
+        }
+    }
+    return std::string::npos;
+}
+
+static bool JsonValueEnds(const std::string& j, size_t p)
+{
+    p = j.find_first_not_of(" \t\r", p);
+    return p != std::string::npos && (j[p] == ',' || j[p] == '}');
+}
+
+// A plain JSON string value under "key" (no escapes); an empty string is still a value.
+static std::optional<std::string> JsonWord(const std::string& j, const char* key)
+{
+    size_t p = JsonValueStart(j, key);
+    if (p == std::string::npos || j[p] != '"') return std::nullopt;
     size_t e = j.find('"', p + 1);
-    if (e == std::string::npos) return "";
+    if (e == std::string::npos || !JsonValueEnds(j, e + 1)) return std::nullopt;
     std::string w = j.substr(p + 1, e - p - 1);
-    return w.find('\\') == std::string::npos ? w : "";
+    for (unsigned char c : w)
+        if (c == '\\' || c < 0x20) return std::nullopt;
+    return w;
 }
 
 static bool JsonNumber(const std::string& j, const char* key, double& out)
 {
-    std::vector<double> v;
-    if (!JsonNums(j, key, v) || v.size() != 1 || !std::isfinite(v[0])) return false;
-    out = v[0];
+    size_t p = JsonValueStart(j, key);
+    if (p == std::string::npos) return false;
+    // strtod also accepts non-JSON numbers; check the whole token before using it.
+    const char* digits = "0123456789";
+    size_t first = p + (j[p] == '-');
+    size_t end = j.find_first_not_of(digits, first);
+    if (end == std::string::npos || end == first || (j[first] == '0' && end != first + 1)) return false;
+    if (j[end] == '.') {
+        size_t fraction = end + 1;
+        end = j.find_first_not_of(digits, fraction);
+        if (end == std::string::npos || end == fraction) return false;
+    }
+    char* e;
+    double v = strtod(j.c_str() + p, &e);
+    size_t numberEnd = size_t(e - j.c_str());
+    if (numberEnd < end || (numberEnd > end && j[end] != 'e' && j[end] != 'E')) return false;
+    if (!std::isfinite(v) || !JsonValueEnds(j, numberEnd)) return false;
+    out = v;
     return true;
 }
 
@@ -720,6 +859,16 @@ static std::string Quote(const std::string& s)
         else q += c;
     }
     return q + "\"";
+}
+
+static std::wstring Wide(const std::string& s)
+{
+    if (s.empty()) return L"";
+    int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s.data(), int(s.size()), nullptr, 0);
+    if (n <= 0) return L"";
+    std::wstring w(size_t(n), L'\0');
+    MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s.data(), int(s.size()), &w[0], n);
+    return w;
 }
 
 static bool ClientSize(HWND h, UINT& w, UINT& hh)
@@ -746,6 +895,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
         fprintf(stderr, "usage: loopscape-live.exe (--hwnd N | --window) [--style DIR] [--fps 1-60] [--seconds S] "
                         "[--stats] [--speed X] [--speed-change-at S X] [--snapshot-at S FILE.bmp]\n"
                         "       [--require-level 11_0|11_1|12_0|12_1|12_2] [--pipe NAME] [--parent PID] [--hang-after S] [--lose-device-after S]\n"
+                        "       [--lut FILE.cube] [--fade-from IMAGE]\n"
                         "       loopscape-live.exe --style DIR --capture OUT --frames 0,1,960\n");
         return 2;
     }
@@ -772,6 +922,11 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
     int rc = r.CreateDevice(o.require);
     if (rc) return rc;
     if (!o.style.empty() && !r.LoadStyle(style)) { fprintf(stderr, "could not upload the style data\n"); return 6; }
+    if (!o.lut.empty() && !r.LoadLut(o.lut)) fprintf(stderr, "could not read the colour table; drawing in the style's own colours\n");
+    if (!o.fadeFrom.empty()) {
+        CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        if (!r.LoadCover(o.fadeFrom)) fprintf(stderr, "could not read the picture to fade from\n");
+    }
     if (!o.capture.empty()) return r.Capture(o.capture, o.frames);
 
     HWND target = o.ownWindow ? MakeTestWindow() : o.target;
@@ -795,6 +950,9 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
     // it moves from here on and never where it is: nothing jumps. Wraps at the loop length, where frame N = frame 0.
     double speed = o.speed, clock = 0, prevNow = -1, prevHead = 0, worstJump = 0;
     bool changed = false, paused = false;
+    double fadeStart = -1, fadeLength = 0;   // the cover picture's fade, once asked for
+    Command* freeze = nullptr;               // a "freeze" waiting for the next frame
+    std::wstring freezePath;
 
     for (;;) {
         // the test window's messages; an external window's belong to its own process
@@ -812,12 +970,12 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
         if (o.loseAfter >= 0 && Now() - start >= o.loseAfter) { exitCode = 5; break; }   // test: a lost device
 
         // the tray app's commands, carried out here between frames, then answered
-        bool quitCommand = false;
+        bool quitCommand = false, redraw = false;
         while (Command* c = control.Take()) {
             double id = 0;
             bool hasId = JsonNumber(c->line, "id", id);
             std::string head = std::string("{") + (hasId ? "\"id\":" + std::to_string((long long)id) + "," : "");
-            std::string cmd = JsonWord(c->line, "cmd");
+            std::string cmd = JsonWord(c->line, "cmd").value_or("");
             char extra[160];
             if (cmd == "ping") {
                 snprintf(extra, sizeof extra, ",\"presented\":%lld,\"paused\":%s,\"frame\":%.2f,\"speed\":%.3f",
@@ -831,10 +989,35 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
                 Control::Answer(c, head + "\"ok\":true}");
             } else if (cmd == "set") {
                 double v = 0;
-                if (JsonWord(c->line, "name") == "speed" && JsonNumber(c->line, "value", v) && v >= 0.05 && v <= 8) {
+                std::string name = JsonWord(c->line, "name").value_or("");
+                if (name == "speed" && JsonNumber(c->line, "value", v) && v >= 0.05 && v <= 8) {
                     speed = v;
                     Control::Answer(c, head + "\"ok\":true}");
+                } else if (name == "lut" && style.frames) {
+                    auto value = JsonWord(c->line, "value");
+                    std::wstring path = value ? Wide(*value) : L"";
+                    if (!value || (!value->empty() && path.empty()))
+                        Control::Answer(c, head + "\"ok\":false,\"error\":\"invalid colour table path\"}");
+                    else {
+                        bool ok = r.LoadLut(path);
+                        if (ok) redraw = true;
+                        Control::Answer(c, head + (ok ? "\"ok\":true}" : "\"ok\":false,\"error\":\"could not read the colour table\"}"));
+                    }
                 } else Control::Answer(c, head + "\"ok\":false,\"error\":\"unknown setting or value out of range\"}");
+            } else if (cmd == "fade") {
+                double ms = 0;
+                bool ok = JsonNumber(c->line, "ms", ms) && ms >= 0 && ms <= 60000;
+                if (!ok || ms == 0) { r.DropCover(); fadeStart = -1; redraw = true; }
+                else { fadeStart = Now(); fadeLength = ms / 1000; }
+                Control::Answer(c, head + (ok ? "\"ok\":true}" : "\"ok\":false,\"error\":\"ms out of range\"}"));
+            } else if (cmd == "freeze") {
+                freezePath = Wide(JsonWord(c->line, "path").value_or(""));
+                if (freezePath.empty() || freeze) Control::Answer(c, head + "\"ok\":false,\"error\":\"no path, or a freeze is under way\"}");
+                else {
+                    c->reply = head;      // answered after the next frame
+                    freeze = c;
+                    if (paused) prevNow = -1;   // the same moment again: the clock doesn't move
+                }
             } else if (cmd == "quit") {
                 Control::Answer(c, head + "\"ok\":true}");
                 quitCommand = true;
@@ -843,7 +1026,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
         if (quitCommand) break;
 
         // paused (once something is on screen): sleep until a command, the tray app ending, or a periodic check
-        if (paused && frames > 0) {
+        if (paused && frames > 0 && !freeze && !redraw && fadeStart < 0) {
             HANDLE waits[2]; DWORD n = 0;
             if (control.event) waits[n++] = control.event;
             if (parent) waits[n++] = parent;
@@ -876,7 +1059,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
 
         if (style.frames) {
             if (!changed && o.changeAt >= 0 && now - start >= o.changeAt) { speed = o.changeTo; changed = true; }
-            double step = prevNow < 0 ? 0 : speed * (now - prevNow) * style.fps;
+            double step = paused || prevNow < 0 ? 0 : speed * (now - prevNow) * style.fps;
             clock = std::fmod(clock + step, double(style.frames));
             prevNow = now;
             double head = 0;
@@ -892,7 +1075,19 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
             }
             prevHead = head;
         }
+        if (fadeStart >= 0) {
+            // When paused, show the incoming style before going to sleep.
+            double u = paused ? 1.0 : std::min(1.0, (now - fadeStart) / fadeLength);
+            r.cover = float(1 - u * u * (3 - 2 * u));   // ease in and out, as the tray app's own fades
+            if (u >= 1) { r.DropCover(); fadeStart = -1; }
+        }
         r.Encode(r.rtv, r.w, r.h, float(now - start));
+        if (freeze) {
+            bool ok = r.Snapshot(freezePath);
+            Control::Answer(freeze, freeze->reply + (ok ? "\"ok\":true}" : "\"ok\":false,\"error\":\"could not save the frame\"}"));
+            freeze = nullptr;
+            paused = true;
+        }
         if (o.snapshotAt >= 0 && now - start >= o.snapshotAt) {
             printf(r.Snapshot(o.snapshot) ? "saved the frame shown at %.1f s\n" : "could not save the frame at %.1f s\n",
                    now - start);
@@ -923,6 +1118,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
             printf("loop position %.2f of %d frames; speed %.2f%s; largest head jump %.6f rows\n", clock, style.frames,
                    speed, changed ? " (changed during the run)" : "", worstJump);
     }
+    if (freeze) Control::Answer(freeze, freeze->reply + "\"ok\":false,\"error\":\"ending\"}");
     if (timer) CloseHandle(timer);
     if (parent) CloseHandle(parent);
     return exitCode;
