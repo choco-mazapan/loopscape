@@ -527,8 +527,11 @@ static partial class Loopscape
             if (l == null) return true;   // quitting
             if (!l.WaitUntilDrawing(LiveFirstFrameWaitMs))
             {
-                // mpv is still on top. Treat an early exit just like one during playback.
-                if (l.Exited)
+                // mpv is still on top. Treat an early exit just like one during playback, and one the watcher gave
+                // up on too, once it is gone (its retry rules apply: NoteLiveEnd)
+                bool gone = l.Exited;
+                if (!gone && l.FailReason != null) try { gone = l.Proc.WaitForExit(2000); } catch { gone = true; }
+                if (gone)
                 {
                     int code = NoteLiveEnd(l, this);
                     if (LiveEndTaintsWindow(l, code)) hostTainted = true;

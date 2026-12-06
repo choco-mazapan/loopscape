@@ -25,14 +25,15 @@ static partial class Loopscape
     //
     // Each renderer is watched over its control pipe (the protocol is described in live\renderer\main.cpp). A
     // renderer that never shows a frame, stops answering or exits by itself is replaced by the style's MP4, within
-    // about 5 seconds, and that style stays on its MP4 until Loopscape restarts.
+    // about 5 seconds (8 for one that was drawing and then froze), and that style stays on its MP4 until Loopscape restarts.
     //
     // Everyday events end renderers too, and those don't send a style to its MP4 for good (NoteLiveEnd):
     //   - Explorer restarting, a monitor unplugged: the window is gone (exit 4); the main loop makes new windows and
     //     starts the renderers again
     //   - waking from sleep, a graphics driver reset or update, Remote Desktop: the graphics device is lost (exit 5),
-    //     or a renderer that had been drawing for a while fails some other way; it is started again, up to 3 times in
-    //     10 minutes
+    //     or a renderer that had been drawing for a while, or fails within a minute of a wake or a display change,
+    //     fails some other way; it is started again, up to 3 times in 10 minutes. (The watcher's timeouts count only
+    //     time awake, so a sleep alone never makes a renderer look frozen.)
     //   - no suitable graphics device (exit 3, e.g. the basic display driver while a driver installs): video for every
     //     style until the displays change or the PC wakes, then live is tried again (LiveRecheckDevice)
 
@@ -46,12 +47,31 @@ static partial class Loopscape
         // counted even when nothing is off yet: a renderer started before this change may still report exit 3 later,
         // and that report is out of date (NoteLiveEnd)
         Interlocked.Increment(ref liveDeviceEpoch);
+        Interlocked.Exchange(ref liveOutsideEventAt, AwakeMs());
         if (!liveDeviceUnavailable) return;
         liveDeviceUnavailable = false;
         Log("live: the displays changed or the PC woke; live styles will try the graphics device again");
         Wake.Set();
     }
     static int liveDeviceEpoch;
+
+    // Milliseconds the PC has been awake (time asleep or hibernating not counted). The watcher's timeouts go by this:
+    // a reply asked for just before a sleep isn't late when the PC wakes, however long it slept.
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    static extern bool QueryUnbiasedInterruptTime(out long time100ns);
+    static long AwakeMs()
+    {
+        long t;
+        return QueryUnbiasedInterruptTime(out t) ? t / 10000 : Environment.TickCount & int.MaxValue;
+    }
+    // When the PC last woke or the displays last changed (AwakeMs; 0 = not yet): a renderer that fails soon after
+    // most likely failed because of that, not because of its style (NoteLiveEnd)
+    static long liveOutsideEventAt;
+    static bool LiveOutsideEventLately()
+    {
+        long at = Interlocked.Read(ref liveOutsideEventAt);
+        return at != 0 && AwakeMs() - at < 60000;
+    }
 
     static string LiveRendererExe
     {
@@ -103,6 +123,9 @@ static partial class Loopscape
         readonly string pipeName;
         public volatile bool Intentional;      // stopped by us: its ending is no failure
         public volatile string FailReason;     // set when the watcher gave up on it (and killed it)
+        long failedAt;                         // when that was, ticks (DrewAMinute)
+        public volatile bool FailedNearOutsideEvent;   // and whether the PC had just woken or the displays changed then
+        public DateTime? FailedAt { get { long t = Interlocked.Read(ref failedAt); return t == 0 ? (DateTime?)null : new DateTime(t); } }
         long drewAt;                           // when it was first seen showing frames (a ping with presented > 0), ticks
         public DateTime? DrewAt { get { long t = Interlocked.Read(ref drewAt); return t == 0 ? (DateTime?)null : new DateTime(t); } }
         public readonly int Epoch;             // liveDeviceEpoch just before it started (NoteLiveEnd)
@@ -110,8 +133,8 @@ static partial class Loopscape
         readonly AutoResetEvent kick = new AutoResetEvent(false);
 
         // first frame due within this long after the start; a reply within ReplyMs of each command; a ping every
-        // PingMs. Worst case from a freeze to the MP4 on screen: PingMs + ReplyMs + mpv's start, well inside 5 s.
-        const int StartupMs = 3000, ReplyMs = 2000, PingMs = 1000;
+        // PingMs. Worst case from a freeze to the MP4 on screen: PingMs + ReplyMs (+ ThawGraceMs once it draws) + mpv's start.
+        const int StartupMs = 3000, ReplyMs = 2000, PingMs = 1000, ThawGraceMs = 3000;
 
         LiveLaunch(Process proc, string style, string pipe, int epoch) { Proc = proc; Style = style; pipeName = pipe; Epoch = epoch; }
 
@@ -238,6 +261,8 @@ static partial class Loopscape
         void Fail(string why)
         {
             if (Intentional || Exited) return;
+            Interlocked.Exchange(ref failedAt, DateTime.Now.Ticks);
+            FailedNearOutsideEvent = LiveOutsideEventLately();   // (judged now: the main loop may get to it later)
             FailReason = why;
             Log("live: " + Style + " " + why + "; stopping it");
             // wait until it is gone before waking the main loop, so the loop sees an ended live run (and replaces it
@@ -297,7 +322,7 @@ static partial class Loopscape
                             var answer = r.ReadLineAsync();
                             // a freeze is answered after one more frame and a save: allow a little longer than a ping
                             long allow = drawing ? ReplyMs + 1000 : Math.Max(200, StartupMs + ReplyMs - since.ElapsedMilliseconds);
-                            if (!answer.Wait((int)allow)) { Answer(q, null); Fail("stopped answering (frozen?)"); return; }
+                            if (!WaitAwake(answer, allow) && !(drawing && WaitAwake(answer, ThawGraceMs))) { Answer(q, null); Fail("stopped answering (frozen?)"); return; }
                             // a freeze leaves it paused: noted before the answer goes back, so a resume asked for right
                             // after it isn't lost
                             if (answer.Result != null && q.Body.Contains("\"freeze\"") && answer.Result.Contains("\"ok\":true"))
@@ -312,7 +337,9 @@ static partial class Loopscape
                         // it answers only once its style is loaded and its window attached: until the first frame,
                         // allow the whole start-up time for that, not just one reply's
                         long wait = drawing ? ReplyMs : Math.Max(200, StartupMs + ReplyMs - since.ElapsedMilliseconds);
-                        if (!read.Wait((int)wait))
+                        // one that was drawing gets a little longer before it counts as frozen: coming out of modern
+                        // standby, Windows thaws its apps one by one, and this one can still be frozen when we are not
+                        if (!WaitAwake(read, wait) && !(drawing && WaitAwake(read, ThawGraceMs)))
                         {
                             Fail(drawing ? "stopped answering (frozen?)" : "didn't start drawing");
                             return;
@@ -342,6 +369,16 @@ static partial class Loopscape
             {
                 if (!Intentional && !Exited) Fail("control pipe failed: " + e.Message);
             }
+        }
+
+        // Task.Wait with a timeout that counts only time the PC is awake (a sleep would otherwise use it all up, and
+        // a renderer that answers a moment after the wake would look frozen)
+        static bool WaitAwake(System.Threading.Tasks.Task t, long ms)
+        {
+            long start = AwakeMs();
+            while (!t.Wait(100))
+                if (AwakeMs() - start >= ms) return false;
+            return true;
         }
 
         static long LongAfter(string s, string key)
@@ -384,14 +421,16 @@ static partial class Loopscape
         else if (l.FailReason == null && code == 9 && ++liveAttachFailures <= 1)
             // usually a window an earlier renderer was killed in: once, try again in a fresh window (MpvPlayer.Start)
             Log("live: " + l.Style + " couldn't attach to its window; trying again in a fresh window");
-        else if (((l.FailReason == null && code == 5) || DrewAMinute(l)) && LiveRetryAllowed(l.Style, monitor))
-            // the graphics device was lost, or it had been drawing fine for a minute and more: most likely something
-            // outside it (waking from sleep, a driver reset), not the style
+        else if (((l.FailReason == null && code == 5) || DrewAMinute(l) || l.FailedNearOutsideEvent || LiveOutsideEventLately()) && LiveRetryAllowed(l.Style, monitor))
+            // the graphics device was lost, it had been drawing fine for a minute and more, or the PC woke or the
+            // displays changed within the last minute: most likely something outside it (a driver reset), not the style
             Log("live: " + l.Style + " ended (" + why + "); starting it again");
         else
         {
             lock (LiveFailed) LiveFailed.Add(l.Style);
-            Log("live: " + l.Style + " failed (" + why + "); playing its video until Loopscape restarts");
+            DateTime? drew = l.DrewAt;
+            Log("live: " + l.Style + " failed (" + why + (drew != null ? ", " + (int)(DateTime.Now - drew.Value).TotalSeconds + " s after its first frame" : "") +
+                "); playing its video until Loopscape restarts");
         }
         return code;
     }
@@ -403,8 +442,12 @@ static partial class Loopscape
     {
         DateTime? drew = l.DrewAt;
         if (drew == null) return false;
+        // (the watcher's give-up time when it stopped it: the exit time Windows records for a renderer it stopped
+        // while Windows had it frozen, coming out of standby, can't be relied on)
         DateTime end;
-        try { end = l.Proc.ExitTime; } catch { end = DateTime.Now; }
+        DateTime? failed = l.FailedAt;
+        if (failed != null) end = failed.Value;
+        else try { end = l.Proc.ExitTime; } catch { end = DateTime.Now; }
         return (end - drew.Value).TotalSeconds > 60;
     }
 
