@@ -823,14 +823,17 @@ class SettingsForm : Form
         card.Controls.Add(pic);
         int tx = pic.Right + Theme.Px(18);
         string name = st.ContainsKey("name") && st["name"].Length > 0 ? st["name"] : (playing.Length > 0 ? StyleInfo.Pretty(playing) : "Nothing yet");
-        var nm = new Label { Text = name, Font = BigName, ForeColor = Theme.Text, AutoSize = true, Location = new Point(tx, Theme.Px(14)), BackColor = Color.Transparent };
+        // (a long name in a wide font, Retro's Doto, wraps onto a second line rather than running off the card)
+        int textW = card.Width - tx - Theme.Px(16);
+        var nm = new Label { Text = name, Font = BigName, ForeColor = Theme.Text, AutoSize = true, MaximumSize = new Size(textW, 0), Location = new Point(tx, Theme.Px(14)), BackColor = Color.Transparent };
+        int nameH = nm.GetPreferredSize(new Size(textW, 0)).Height;
         var lines = new List<string>();
         // "One style" isn't shown: the Rotate switch below already says whether it's rotating
         if (st.ContainsKey("reason") && st["reason"].Length > 0 && st["reason"] != "One style") lines.Add(st["reason"]);
         if (st.ContainsKey("next") && st["next"].Length > 0) lines.Add(st["next"]);
         if (st.ContainsKey("state") && st["state"].Length > 0) lines.Add(st["state"]);
         if (loopscapeAway) lines.Add("Loopscape isn't running");
-        var why = new Label { Text = string.Join("\n", lines.ToArray()), ForeColor = Theme.Sub, AutoSize = true, MaximumSize = new Size(card.Width - tx - Theme.Px(16), 0), Location = new Point(tx, nm.Top + nm.PreferredHeight + Theme.Px(6)), BackColor = Color.Transparent };
+        var why = new Label { Text = string.Join("\n", lines.ToArray()), ForeColor = Theme.Sub, AutoSize = true, MaximumSize = new Size(textW, 0), Location = new Point(tx, nm.Top + nameH + Theme.Px(6)), BackColor = Color.Transparent };
         var next = Button("Next wallpaper", delegate
         {
             var r = Command("next", false, "Loopscape isn't running, so there's no wallpaper to change.");
@@ -838,7 +841,8 @@ class SettingsForm : Form
         });
         next.Primary = true;
         // taller when the lines about it need the room (a rotation, what's next, paused)
-        if (why.Text.Length > 0) card.Height = Math.Max(card.Height, why.Top + why.GetPreferredSize(new Size(why.MaximumSize.Width, 0)).Height + Theme.Px(12) + next.Height + Theme.Px(12));
+        int textBottom = why.Text.Length > 0 ? why.Top + why.GetPreferredSize(new Size(textW, 0)).Height : nm.Top + nameH;
+        card.Height = Math.Max(card.Height, textBottom + Theme.Px(12) + next.Height + Theme.Px(12));
         next.Location = new Point(tx, card.Height - next.Height - Theme.Px(12));
         var keys = new Label { Text = "or Win+Alt+N", ForeColor = Theme.Sub, Font = Theme.Small, AutoSize = true, BackColor = Color.Transparent };
         keys.Location = new Point(next.Right + Theme.Px(12), next.Top + (next.Height - keys.PreferredHeight) / 2);
@@ -1590,6 +1594,31 @@ class SettingsForm : Form
         Pick("SnapBottomMargin", "Lowest snap spot", null,
              new[] { "76", "Above taskbar (76 px)", "28", "Over taskbar (28 px)", "8", "Screen edge (8 px)", "#custom", "Custom height..." }, "76", null);
         Toggle("TopBarBuffer", "Leave room for top bar", null, "0", null);
+
+        // this window's own look, not the widgets' (kept by the window, so it needs no Loopscape)
+        Heading("Window");
+        Setting("WindowFont", "Font", null, new[] { "readable", "Readable", "retro", "Retro" },
+                () => Theme.WindowFont, SwitchWindowFont, null);
+    }
+
+    // Draws the whole window again in the other look: the sidebar now, the page right after
+    bool SwitchWindowFont(string look)
+    {
+        if (look == Theme.WindowFont) return true;
+        if (!Theme.SaveWindowFont(look)) { Say("Couldn't save the window font.", true); return false; }
+        Theme.MakeFonts(look);
+        Font = Theme.Body;
+        side.SuspendLayout();
+        var old = new List<Control>();
+        foreach (Control c in side.Controls) old.Add(c);
+        side.Controls.Clear();
+        foreach (Control c in old) c.Dispose();
+        navs.Clear();
+        BuildSide();
+        foreach (var kv in navs) ((NavButton)kv.Value).Current = kv.Key == page;
+        side.ResumeLayout();
+        Say("", false);
+        return true;
     }
 
     // ================= Look =================

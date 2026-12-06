@@ -21,6 +21,14 @@ Atkinson Hyperlegible Next font (the settings window's text)
   https://github.com/googlefonts/atkinson-hyperlegible-next  -  SIL Open Font License 1.1
   (Rainmeter\Skins\Loopscape\@Resources\Fonts\AtkinsonHyperlegibleNext-LICENSE.txt)
 
+Doto font (the settings window's Retro headings)
+  https://github.com/oliverlalan/Doto  -  SIL Open Font License 1.1
+  (Rainmeter\Skins\Loopscape\@Resources\Fonts\Doto-LICENSE.txt)
+
+Departure Mono font (the settings window's Retro text; converted from OpenType CFF to TrueType outlines)
+  https://github.com/rektdeckard/departure-mono  -  SIL Open Font License 1.1
+  (Rainmeter\Skins\Loopscape\@Resources\Fonts\DepartureMono-LICENSE.txt)
+
 Geist Pixel font (widgets; and the style maker's ASCII look)
   https://github.com/vercel/geist-font  -  SIL Open Font License 1.1
   (Rainmeter\Skins\Loopscape\@Resources\Fonts\GeistPixel-LICENSE.txt; skills\loopscape-style\fonts)

@@ -33,21 +33,49 @@ static class Theme
     public static int Px(float logical) { return (int)Math.Round(logical * Scale); }
 
     // Windows 11's ramp, in points at 96 dpi: body 10.5 (14 px), hints 9, group headings and the page title semibold
-    // Names, titles and headings in Space Grotesk, the widgets' own font; everything you read in Atkinson Hyperlegible
-    // Next, made to keep look-alike letters apart (both from the skin's Fonts folder; Segoe UI if they aren't there)
+    // Two looks, picked under Options > Window font (kept in windowfont.txt, this window's own preference):
+    // Readable: names, titles and headings in Space Grotesk, the widgets' own font; everything you read in Atkinson
+    //   Hyperlegible Next, made to keep look-alike letters apart.
+    // Retro: names, titles and headings in Doto's dots (big sizes only, its dots break up small); everything else in
+    //   the pixel font Departure Mono (one weight, so bold text is the same font).
+    // All from the skin's Fonts folder; Segoe UI if they aren't there.
     public static Font Body, Small, Bold, Head, Title, Logo, Name;
+    public static string WindowFont = "readable";
+    static string FontFile { get { return Path.Combine(Files.State, "windowfont.txt"); } }
     public static void MakeFonts()
     {
-        var read = Bundled("AtkinsonHyperlegibleNext-Regular.ttf", "Atkinson Hyperlegible Next");
-        var readBold = Bundled("AtkinsonHyperlegibleNext-SemiBold.ttf", "Atkinson Hyperlegible Next Semi");   // (its family has only "bold")
+        string saved = "readable";
+        try { if (File.Exists(FontFile) && File.ReadAllText(FontFile).Trim() == "retro") saved = "retro"; } catch { }
+        MakeFonts(saved);
+    }
+    public static bool SaveWindowFont(string look)
+    {
+        try { Directory.CreateDirectory(Files.State); File.WriteAllText(FontFile, look); return true; }
+        catch { return false; }
+    }
+    public static void MakeFonts(string look)
+    {
+        WindowFont = look == "retro" ? "retro" : "readable";
+        FontFamily read, readBold, brand;
+        if (WindowFont == "retro")
+        {
+            read = readBold = Bundled("DepartureMono-Regular.ttf", "Departure Mono");
+            brand = Bundled("Doto-Black.ttf", "Doto Black");
+        }
+        else
+        {
+            read = Bundled("AtkinsonHyperlegibleNext-Regular.ttf", "Atkinson Hyperlegible Next");
+            readBold = Bundled("AtkinsonHyperlegibleNext-SemiBold.ttf", "Atkinson Hyperlegible Next Semi");   // (its family has only "bold")
+            brand = Bundled("SpaceGrotesk-Medium.ttf", "Space Grotesk Medium");
+        }
+        bool retro = WindowFont == "retro";
         Body = read != null ? new Font(read, 10f) : new Font("Segoe UI", 10f);
         Small = read != null ? new Font(read, 9f) : new Font("Segoe UI", 9f);
         Bold = readBold != null ? new Font(readBold, 10f, readBold.IsStyleAvailable(FontStyle.Regular) ? FontStyle.Regular : FontStyle.Bold) : new Font("Segoe UI Semibold", 10f);
-        var brand = Bundled("SpaceGrotesk-Medium.ttf", "Space Grotesk Medium");
-        Head = brand != null ? new Font(brand, 11f) : new Font("Segoe UI Semibold", 10.5f);
-        Title = brand != null ? new Font(brand, 18f) : new Font("Segoe UI Semibold", 17f);
-        Logo = brand != null ? new Font(brand, 16f) : new Font("Segoe UI Semibold", 15f);
-        Name = brand != null ? new Font(brand, 15f) : new Font("Segoe UI Semibold", 14f);
+        Head = brand != null ? new Font(brand, retro ? 16f : 11f) : new Font("Segoe UI Semibold", 10.5f);
+        Title = brand != null ? new Font(brand, retro ? 30f : 18f) : new Font("Segoe UI Semibold", 17f);
+        Logo = brand != null ? new Font(brand, retro ? 21f : 16f) : new Font("Segoe UI Semibold", 15f);
+        Name = brand != null ? new Font(brand, retro ? 21f : 15f) : new Font("Segoe UI Semibold", 14f);
     }
 
     // A bundled font file, for this window only: GDI+ gets it from a private collection, and GDI (which
@@ -55,7 +83,14 @@ static class Theme
     static readonly PrivateFontCollection bundled = new PrivateFontCollection();
     [System.Runtime.InteropServices.DllImport("gdi32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
     static extern int AddFontResourceEx(string file, uint flags, IntPtr reserved);
+    static readonly Dictionary<string, FontFamily> loaded = new Dictionary<string, FontFamily>();
     static FontFamily Bundled(string file, string family)
+    {
+        FontFamily had;
+        if (loaded.TryGetValue(file, out had)) return had;   // (each file is added once; switching looks asks again)
+        return loaded[file] = Load(file, family);
+    }
+    static FontFamily Load(string file, string family)
     {
         try
         {
