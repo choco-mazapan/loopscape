@@ -149,13 +149,13 @@ static partial class Loopscape
         pause.Checked = userPaused;
         pause.Click += delegate { userPaused = !userPaused; Wake.Set(); Log("tray: " + (userPaused ? "pause" : "play")); };
         menu.Items.Add(pause);
-        // Same setting as Settings panel > Rotation > Always animate: WallAlwaysAnimate in Settings.inc, which wins over
+        // Same setting as Settings > Playback > Never pause: WallAlwaysAnimate in Settings.inc, which wins over
         // alwaysAnimate= in Loopscape.ini (where it lived before the panel had it). Saved to Settings.inc when the
         // widgets are installed, so the panel shows the change; the main loop picks it up through its settings reload.
         string incPath = Path.Combine(Res, "Settings.inc");
         bool always = panel.TryGetValue("WallAlwaysAnimate", out v) && v.Trim().Length > 0 ? IsTrue(v)
                     : ini.TryGetValue("alwaysAnimate", out v) && IsTrue(v);
-        var force = new System.Windows.Forms.ToolStripMenuItem("Always animate");
+        var force = new System.Windows.Forms.ToolStripMenuItem("Never pause");
         force.Checked = always;
         force.ToolTipText = "Keep the wallpaper moving on battery and behind full-screen windows (uses more battery)";
         force.Click += delegate

@@ -33,14 +33,40 @@ static class Theme
     public static int Px(float logical) { return (int)Math.Round(logical * Scale); }
 
     // Windows 11's ramp, in points at 96 dpi: body 10.5 (14 px), hints 9, group headings and the page title semibold
-    public static Font Body, Small, Bold, Head, Title;
+    // Names, titles and headings in Space Grotesk, the widgets' own font (from the skin's Fonts folder; Segoe UI
+    // Semibold if it isn't there); everything you read at length in Segoe UI
+    public static Font Body, Small, Bold, Head, Title, Logo, Name;
     public static void MakeFonts()
     {
         Body = new Font("Segoe UI", 10f);
         Small = new Font("Segoe UI", 9f);
         Bold = new Font("Segoe UI Semibold", 10f);
-        Head = new Font("Segoe UI Semibold", 10.5f);
-        Title = new Font("Segoe UI Semibold", 17f);
+        var brand = Bundled("SpaceGrotesk-Medium.ttf");
+        Head = brand != null ? new Font(brand, 11f) : new Font("Segoe UI Semibold", 10.5f);
+        Title = brand != null ? new Font(brand, 18f) : new Font("Segoe UI Semibold", 17f);
+        Logo = brand != null ? new Font(brand, 16f) : new Font("Segoe UI Semibold", 15f);
+        Name = brand != null ? new Font(brand, 15f) : new Font("Segoe UI Semibold", 14f);
+    }
+
+    // A font file of the widgets', for this window only: GDI+ gets it from a private collection, and GDI (which
+    // draws WinForms text) from a private registration, so both find it by name
+    static readonly PrivateFontCollection bundled = new PrivateFontCollection();
+    [System.Runtime.InteropServices.DllImport("gdi32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    static extern int AddFontResourceEx(string file, uint flags, IntPtr reserved);
+    static FontFamily Bundled(string file)
+    {
+        try
+        {
+            string path = Path.Combine(Path.Combine(Files.Res, "Fonts"), file);
+            if (!File.Exists(path)) return null;
+            int before = bundled.Families.Length;
+            bundled.AddFontFile(path);
+            if (bundled.Families.Length == before || AddFontResourceEx(path, 0x10, IntPtr.Zero) == 0) return null;   // FR_PRIVATE
+            string want = Path.GetFileNameWithoutExtension(file).Replace("SpaceGrotesk", "Space Grotesk").Replace("-Regular", "").Replace("-", " ");
+            foreach (var f in bundled.Families) if (f.Name == want) return f;
+            return null;
+        }
+        catch { return null; }
     }
 
     [System.Runtime.InteropServices.DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
@@ -108,6 +134,142 @@ class Drawn : Control
     protected override void OnMouseEnter(EventArgs e) { hot = true; Invalidate(); base.OnMouseEnter(e); }
     protected override void OnMouseLeave(EventArgs e) { hot = false; Invalidate(); base.OnMouseLeave(e); }
     protected override void OnEnabledChanged(EventArgs e) { Cursor = Enabled ? Cursors.Hand : Cursors.Default; Invalidate(); base.OnEnabledChanged(e); }
+}
+
+// ---- the window's own title bar: a strip along the top you can drag, with minimize, maximize and close ----
+
+static class Chrome
+{
+    public const int WM_NCHITTEST = 0x84, HTTRANSPARENT = -1;
+    public static int CaptionH { get { return Theme.Px(32); } }
+    // the icon font Windows draws its own caption buttons with (Windows 11; Windows 10 has the older one)
+    static string glyphFont;
+    public static string GlyphFont
+    {
+        get
+        {
+            if (glyphFont == null)
+            {
+                glyphFont = "Segoe MDL2 Assets";
+                using (var fonts = new InstalledFontCollection())
+                    foreach (var f in fonts.Families) if (f.Name == "Segoe Fluent Icons") { glyphFont = f.Name; break; }
+            }
+            return glyphFont;
+        }
+    }
+}
+
+// The strip: clicks on it fall through to the window, which treats them as its title bar (drag, double-click to
+// maximize, right-click for the window menu, snapping to the screen's edges)
+class CaptionStrip : Panel
+{
+    public CaptionStrip() { Height = Chrome.CaptionH; DoubleBuffered = true; BackColor = Theme.Back; }
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == Chrome.WM_NCHITTEST) { m.Result = (IntPtr)Chrome.HTTRANSPARENT; return; }
+        base.WndProc(ref m);
+    }
+}
+
+// A panel, or a label, whose top strip is part of the title bar (the sidebar runs up to the top edge)
+class TopPanel : Panel
+{
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == Chrome.WM_NCHITTEST)
+        {
+            var p = PointToClient(new Point((short)((long)m.LParam & 0xFFFF), (short)(((long)m.LParam >> 16) & 0xFFFF)));
+            if (p.Y < Chrome.CaptionH - Top) { m.Result = (IntPtr)Chrome.HTTRANSPARENT; return; }
+        }
+        base.WndProc(ref m);
+    }
+}
+class TopLabel : Label
+{
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == Chrome.WM_NCHITTEST) { m.Result = (IntPtr)Chrome.HTTRANSPARENT; return; }
+        base.WndProc(ref m);
+    }
+}
+
+// Minimize, maximize/restore and close, drawn as Windows 11 draws them: a glyph, a light fill on hover, red for close
+class CaptionButton : Drawn
+{
+    public enum Kind { Minimize, Maximize, Close }
+    readonly Kind kind;
+    bool down;
+    public CaptionButton(Kind k)
+    {
+        kind = k;
+        Size = new Size(Theme.Px(46), Chrome.CaptionH);
+        Cursor = Cursors.Default;
+        TabStop = false;   // as Windows' own: Alt+Space has them for the keyboard
+        AccessibleRole = AccessibleRole.PushButton;
+        AccessibleName = k == Kind.Minimize ? "Minimize" : k == Kind.Close ? "Close" : "Maximize";
+    }
+    Form Owner { get { return FindForm(); } }
+    // the window's top edge runs over the buttons too, so the corner above close still resizes
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == Chrome.WM_NCHITTEST && Owner != null && Owner.WindowState != FormWindowState.Maximized
+            && PointToClient(new Point((short)((long)m.LParam & 0xFFFF), (short)(((long)m.LParam >> 16) & 0xFFFF))).Y < Theme.Px(6))
+        { m.Result = (IntPtr)Chrome.HTTRANSPARENT; return; }
+        base.WndProc(ref m);
+    }
+    protected override void OnMouseDown(MouseEventArgs e) { if (e.Button == MouseButtons.Left) { down = true; Invalidate(); } base.OnMouseDown(e); }
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        bool was = down;
+        down = false;
+        Invalidate();
+        base.OnMouseUp(e);
+        // only a release over the button counts (moving off it first cancels, as Windows' own do)
+        if (was && e.Button == MouseButtons.Left && ClientRectangle.Contains(e.Location)) Act();
+    }
+    protected override void OnMouseCaptureChanged(EventArgs e) { if (!Capture && down) { down = false; Invalidate(); } base.OnMouseCaptureChanged(e); }
+    void Act()
+    {
+        var f = Owner;
+        if (f == null) return;
+        if (kind == Kind.Minimize) f.WindowState = FormWindowState.Minimized;
+        else if (kind == Kind.Maximize) f.WindowState = f.WindowState == FormWindowState.Maximized ? FormWindowState.Normal : FormWindowState.Maximized;
+        else f.Close();
+    }
+    protected override AccessibleObject CreateAccessibilityInstance() { return new Access(this); }
+    class Access : ControlAccessibleObject
+    {
+        readonly CaptionButton b;
+        public Access(CaptionButton b) : base(b) { this.b = b; }
+        public override string Name
+        {
+            get
+            {
+                var f = b.Owner;
+                return b.kind == Kind.Maximize && f != null && f.WindowState == FormWindowState.Maximized ? "Restore" : b.AccessibleName;
+            }
+        }
+        public override string DefaultAction { get { return "Press"; } }
+        public override void DoDefaultAction() { b.BeginInvoke((MethodInvoker)b.Act); }
+    }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        var f = Owner;
+        bool active = f != null && Form.ActiveForm == f;
+        bool close = kind == Kind.Close;
+        if (hot || down)
+        {
+            Color fill = close ? (down ? Color.FromArgb(148, 30, 22) : Color.FromArgb(196, 43, 28))
+                               : Color.FromArgb(down ? 14 : 22, 255, 255, 255);
+            using (var b = new SolidBrush(fill)) g.FillRectangle(b, ClientRectangle);
+        }
+        string glyph = kind == Kind.Minimize ? "" : close ? ""
+                     : f != null && f.WindowState == FormWindowState.Maximized ? "" : "";
+        Color c = close && (hot || down) ? Color.White : active ? Theme.Text : Theme.Faint;
+        using (var font = new Font(Chrome.GlyphFont, 7.5f))
+            TextRenderer.DrawText(g, glyph, font, ClientRectangle, c, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+    }
 }
 
 // A rounded button: Text, and Primary for the accent colour
@@ -453,12 +615,35 @@ class Choice : ComboBox
         }
         catch { }
     }
+    // A picture beside each choice in the open list (Text boost shows what each level looks like): drawn by
+    // Preview(g, box, index), in taller rows; the closed field shows the name only
+    Action<Graphics, Rectangle, int> preview;
+    public Action<Graphics, Rectangle, int> Preview
+    {
+        get { return preview; }
+        set { preview = value; int h = ItemHeight; DrawMode = value != null ? DrawMode.OwnerDrawVariable : DrawMode.OwnerDrawFixed; ItemHeight = h; }
+    }
+    public static int PreviewW { get { return Theme.Px(104); } }
+    protected override void OnMeasureItem(MeasureItemEventArgs e)
+    {
+        if (preview != null) e.ItemHeight = Theme.Px(44);
+        base.OnMeasureItem(e);
+    }
     protected override void OnDrawItem(DrawItemEventArgs e)
     {
         if (e.Index < 0) return;
-        bool sel = (e.State & DrawItemState.Selected) != 0 && (e.State & DrawItemState.ComboBoxEdit) == 0;
+        bool edit = (e.State & DrawItemState.ComboBoxEdit) != 0;
+        bool sel = (e.State & DrawItemState.Selected) != 0 && !edit;
         using (var b = new SolidBrush(sel ? Theme.Selected : Theme.Card)) e.Graphics.FillRectangle(b, e.Bounds);
         var r = e.Bounds;
+        if (preview != null && !edit && r.Height >= Theme.Px(30))
+        {
+            var box = new Rectangle(r.Right - PreviewW - Theme.Px(6), r.Y + Theme.Px(4), PreviewW, r.Height - Theme.Px(8));
+            var state = e.Graphics.Save();
+            try { preview(e.Graphics, box, e.Index); } catch { }
+            e.Graphics.Restore(state);
+            r.Width -= PreviewW + Theme.Px(12);
+        }
         r.X += Theme.Px(6);
         TextRenderer.DrawText(e.Graphics, Items[e.Index].ToString(), Font, r, Enabled ? Theme.Text : Theme.Faint,
                               TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);

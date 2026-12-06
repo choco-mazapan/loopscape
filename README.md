@@ -129,11 +129,11 @@ This month with today circled. Scroll over it to see other months. The week star
 
 ### Placement, views and looks
 
-**Placement.** Each wallpaper style suggests a calm spot for the widgets. Turn on Settings → Wallpaper → *Move widgets with the wallpaper* and they move there when the style changes (it's off by default). Drop a widget near a screen spot, or next to another widget's edge or corners, and it snaps there; anywhere else it lines up on a grid. Widgets stacked on each other move together and share one width. The calendar stacks only in its Simple view; its full month stands on its own. On the right side of the screen, the widgets line up with the right edge: Sun & Moon and Rain right-align their text, the calendar right-aligns its heading and details (the grid of days stays as it is), and the clock and Now Showing mirror their layout. Settings → Options sets how close a drop has to land to snap, a grid for drops that land elsewhere, matching widths, the height of the bottom snap spots (above the taskbar, over it, at the screen edge, or any number of pixels), and room for a bar at the top of the screen so widgets stay below it.
+**Placement.** Each wallpaper style suggests a calm spot for the widgets. Turn on Settings → Wallpaper → *Move widgets to suit each wallpaper* and they move there when the style changes (it's off by default). Drop a widget near a screen spot, or next to another widget's edge or corners, and it snaps there; anywhere else it lines up on a grid. Widgets stacked on each other move together and share one width. The calendar stacks only in its Simple view; its full month stands on its own. On the right side of the screen, the widgets line up with the right edge: Sun & Moon and Rain right-align their text, the calendar right-aligns its heading and details (the grid of days stays as it is), and the clock and Now Showing mirror their layout. Settings → Options sets how close a drop has to land to snap, a grid for drops that land elsewhere, matching widths, the height of the bottom snap spots (above the taskbar, over it, at the screen edge, or any number of pixels), and room for a bar at the top of the screen so widgets stay below it.
 
 **Views.** Middle-click a widget, or right-click it, to pick a view. Every widget has Full and Simple; the Clock also has Compact and Time only, and Network has Speeds.
 
-**Readability.** Settings → Look controls how the text stands out from the wallpaper. *Panel darkness* puts a dark box behind each widget. With the panel off, *Text pills* put a dark pill behind each line, and *Adaptive text colour* turns the text light or dark to suit the wallpaper. *Text boost* adds anything from a soft shadow to a bold outline.
+**Readability.** Settings → Look controls how the text stands out from the wallpaper. *Dark box behind widgets* does what it says. With the box off, *Dark pill behind text* puts a pill behind each line, and *Text colour follows the wallpaper* turns the text light or dark to suit the wallpaper. *Text boost* adds anything from a soft shadow to a bold outline.
 
 **Size.** Settings → Look → *Widget size* makes the widgets bigger. On *Auto* they grow with the screen: 100% up to 1080p, 125% at 1440p, 200% at 4K. You can also pick a fixed size from 100% to 250%.
 
@@ -152,8 +152,8 @@ Click the Loopscape tray icon to open the settings window, or right-click it for
 ### Battery and performance
 
 - **On battery:** Settings → Playback → *On battery* pauses the animation by default. You can keep it playing or switch to a still image.
-- **Pause when covered:** the animation pauses while a maximized or fullscreen window covers the desktop.
-- **Always animate:** a checkbox in the tray menu that keeps the wallpaper moving on battery and behind maximized or fullscreen windows. It overrides *On battery* and *Pause when covered*, and uses more battery. *Pause animation* still works.
+- **Pause behind full-screen windows:** the animation pauses while a maximized or fullscreen window covers the desktop.
+- **Never pause:** in Settings → Playback and the tray menu; keeps the wallpaper moving on battery and behind maximized or fullscreen windows. It overrides *On battery* and *Pause behind full-screen windows*, and uses more battery. *Pause animation* still works.
 - **Video format:** the tray menu's *Video format*. *Automatic* picks the smallest format your graphics chip plays (AV1, then HEVC, then H.264), so the processor stays idle. On a desktop where battery doesn't matter you can pick AV1 for smaller files even if the processor has to decode it. Changing it downloads your styles again in that format. Styles that don't look as good in a format are only published in H.264.
 - **Big screens:** the styles are 1080p videos scaled up to fit your screen. On 4K screens the square-pixel styles use sharp 2× scaling, so they look as crisp as on a 1080p screen (`sharpScaling` in Loopscape.ini).
 
@@ -161,7 +161,7 @@ Click the Loopscape tray icon to open the settings window, or right-click it for
 
 - **Weather location:** Settings → Options → *Weather*. Type a city and press Enter, or use Windows location.
 - **Clock format, date format and temperature unit:** Settings → Options.
-- **Live styles (new, off by default):** Settings → Playback → *Draw styles live when they can* lets styles that support it be drawn live by the graphics chip instead of played from their video: sharp at any size, and the loop never shows a seam. Each live style has a speed slider that changes it as you drag. Its colour options work as they do for the video.
+- **Live styles (new, off by default):** Settings → Playback → *Draw styles live* lets styles that support it be drawn live by the graphics chip instead of played from their video: sharp at any size, and the loop never shows a seam. Each live style has a speed slider that changes it as you drag. Its colour options work as they do for the video.
 - **Start with Windows:** a checkbox in the tray menu (also in Task Manager → Startup apps).
 - **Advanced settings:** `%USERPROFILE%\Loopscape\Loopscape.ini`. It's commented, and changes apply on their own.
 

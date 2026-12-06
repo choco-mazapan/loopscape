@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -136,8 +137,10 @@ class SettingsForm : Form
 {
     readonly LoopscapeLink link = new LoopscapeLink();
     Dictionary<string, string> inc, ini;
-    readonly Panel side = new Panel();
+    readonly Panel side = new TopPanel();
     readonly ScrollBox content = new ScrollBox();
+    readonly CaptionStrip caption = new CaptionStrip();
+    readonly CaptionButton maxButton = new CaptionButton(CaptionButton.Kind.Maximize);
     readonly Label status = new Label();
     readonly Dictionary<string, Control> navs = new Dictionary<string, Control>();
     readonly System.Windows.Forms.Timer poll = new System.Windows.Forms.Timer();
@@ -190,7 +193,17 @@ class SettingsForm : Form
         status.BackColor = Theme.Side;
         status.ForeColor = Theme.Sub;
         status.AutoEllipsis = true;
+        // the title bar is the window's own (WndProc): a strip over the page, the sidebar running up to the top edge
+        caption.Dock = DockStyle.Top;
+        foreach (var b in new[] { new CaptionButton(CaptionButton.Kind.Minimize), maxButton, new CaptionButton(CaptionButton.Kind.Close) })
+        {
+            b.Dock = DockStyle.Right;
+            caption.Controls.Add(b);
+        }
+        Activated += delegate { foreach (Control b in caption.Controls) b.Invalidate(); };
+        Deactivate += delegate { foreach (Control b in caption.Controls) b.Invalidate(); };
         Controls.Add(content);
+        Controls.Add(caption);
         Controls.Add(status);
         Controls.Add(side);
         BuildSide();
@@ -206,7 +219,7 @@ class SettingsForm : Form
         poll.Interval = 1000;
         poll.Tick += delegate { Poll(); };
         poll.Start();
-        Resize += delegate { if (WindowState != FormWindowState.Minimized) RebuildSoon(); };
+        Resize += delegate { maxButton.Invalidate(); if (WindowState != FormWindowState.Minimized) RebuildSoon(); };
         FormClosing += delegate { SaveSpeeds(); poll.Stop(); link.Dispose(); };
         KeyDown += (s, e) =>
         {
@@ -218,6 +231,82 @@ class SettingsForm : Form
                 e.Handled = true;
             }
         };
+    }
+
+    // ================= the window's own title bar =================
+    // Windows keeps the frame (shadow, resizing, snapping); only its caption goes, and the page runs to the top edge.
+
+    [StructLayout(LayoutKind.Sequential)] struct RECT { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential)] struct MONITORINFO { public int cbSize; public RECT rcMonitor, rcWork; public int dwFlags; }
+    [DllImport("user32.dll")] static extern IntPtr MonitorFromRect(ref RECT r, int flags);
+    [DllImport("user32.dll")] static extern bool GetMonitorInfo(IntPtr monitor, ref MONITORINFO info);
+    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int cx, int cy, int flags);
+    [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr hwnd);
+    // (asked of Windows itself: while it maximizes or restores, WindowState still says what it was)
+    bool Zoomed { get { return IsHandleCreated && IsZoomed(Handle); } }
+
+    [DllImport("user32.dll", EntryPoint = "IsIconic")] static extern bool Minimized(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hwnd, out RECT r);
+
+    // Restoring from maximized, WinForms puts back the size it remembers as a page size, adding a caption this window
+    // doesn't have, so the window would come back a caption taller each time; it keeps the size Windows restored instead
+    Size normalSize;
+    bool positionChanging;
+    protected override void SetBoundsCore(int x, int y, int width, int height, BoundsSpecified specified)
+    {
+        if (positionChanging && !normalSize.IsEmpty && !Zoomed) { width = normalSize.Width; height = normalSize.Height; }
+        base.SetBoundsCore(x, y, width, height, specified);
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        const int WM_NCCALCSIZE = 0x83, HTCLIENT = 1, HTCAPTION = 2, HTTOP = 12, HTTOPLEFT = 13, HTTOPRIGHT = 14, HTLEFT = 10, HTRIGHT = 11;
+        if (m.Msg == 0x47)   // WM_WINDOWPOSCHANGED
+        {
+            RECT w;
+            if (!positionChanging && !Zoomed && !Minimized(Handle) && GetWindowRect(Handle, out w)) normalSize = new Size(w.Right - w.Left, w.Bottom - w.Top);
+            positionChanging = true;
+            try { base.WndProc(ref m); } finally { positionChanging = false; }
+            return;
+        }
+        if (m.Msg == WM_NCCALCSIZE && m.WParam != IntPtr.Zero)
+        {
+            // the first rectangle of NCCALCSIZE_PARAMS: Windows takes its borders off every side, then the top goes back
+            var r = (RECT)Marshal.PtrToStructure(m.LParam, typeof(RECT));
+            int top = r.Top;
+            var proposed = r;
+            base.WndProc(ref m);
+            r = (RECT)Marshal.PtrToStructure(m.LParam, typeof(RECT));
+            if (Zoomed)
+            {
+                // maximized, the window hangs past the screen by its border: fit the page to the monitor's work area,
+                // leaving a pixel for a taskbar that hides itself (or it couldn't be brought back)
+                var mi = new MONITORINFO { cbSize = Marshal.SizeOf(typeof(MONITORINFO)) };
+                if (GetMonitorInfo(MonitorFromRect(ref proposed, 2), ref mi))   // (where it is going: moved to another screen, it is still on the old one)
+                {
+                    r = mi.rcWork;
+                    if (r.Top == mi.rcMonitor.Top && r.Bottom == mi.rcMonitor.Bottom && r.Left == mi.rcMonitor.Left && r.Right == mi.rcMonitor.Right) r.Bottom -= 1;
+                }
+            }
+            else r.Top = top;
+            Marshal.StructureToPtr(r, m.LParam, false);
+            m.Result = IntPtr.Zero;
+            return;
+        }
+        if (m.Msg == Chrome.WM_NCHITTEST)
+        {
+            base.WndProc(ref m);
+            int hit = (int)m.Result;
+            var p = PointToClient(new Point((short)((long)m.LParam & 0xFFFF), (short)(((long)m.LParam >> 16) & 0xFFFF)));
+            int edge = Theme.Px(6);
+            bool normal = !Zoomed;
+            // the top edge resizes (the other edges are still Windows' own); the strip below it moves the window
+            if (normal && p.Y < edge && (hit == HTCLIENT || hit == HTLEFT || hit == HTRIGHT))
+                m.Result = (IntPtr)(hit == HTLEFT || p.X < edge * 2 ? HTTOPLEFT : hit == HTRIGHT || p.X >= ClientSize.Width - edge * 2 ? HTTOPRIGHT : HTTOP);
+            else if (hit == HTCLIENT && p.Y < Chrome.CaptionH) m.Result = (IntPtr)HTCAPTION;
+            return;
+        }
+        base.WndProc(ref m);
     }
 
     // ================= reading and saving =================
@@ -353,13 +442,13 @@ class SettingsForm : Form
 
     void BuildSide()
     {
-        var logo = new Label
+        var logo = new TopLabel
         {
-            Text = "Loopscape", Font = new Font("Segoe UI Semibold", 15f), ForeColor = Theme.Text, AutoSize = true,
-            Location = new Point(Theme.Px(22), Theme.Px(22))
+            Text = "Loopscape", Font = Theme.Logo, ForeColor = Theme.Text, AutoSize = true,
+            Location = new Point(Theme.Px(22), Theme.Px(34))
         };
         side.Controls.Add(logo);
-        int y = Theme.Px(78);
+        int y = Theme.Px(90);
         foreach (string p in Pages)
         {
             string name = p;
@@ -383,8 +472,7 @@ class SettingsForm : Form
             if (Current || hot)
                 using (var p = Theme.Round(r, Theme.Px(6)))
                 using (var b = new SolidBrush(Current ? Theme.Card : Color.FromArgb(30, 33, 39))) g.FillPath(b, p);
-            if (Current)
-                using (var b = new SolidBrush(Theme.Accent)) g.FillRectangle(b, 0, Theme.Px(9), Theme.Px(3), Height - Theme.Px(18));
+            // the page you're on: a filled row and a brighter, heavier name (no marker bar)
             if (Focused && ShowFocusCues)
                 using (var p = Theme.Round(r, Theme.Px(6)))
                 using (var pen = new Pen(Theme.Accent, Theme.Px(1.5f))) g.DrawPath(pen, p);
@@ -429,7 +517,7 @@ class SettingsForm : Form
         x0 = Theme.Px(32);
         // (from the panel's whole width, so the layout doesn't shift when the scroll bar comes or goes)
         width = Math.Max(Theme.Px(480), content.Width - 2 * x0 - SystemInformation.VerticalScrollBarWidth);
-        y = Theme.Px(26);
+        y = Theme.Px(2);
         groupStarted = false;
         try
         {
@@ -479,18 +567,12 @@ class SettingsForm : Form
     int x0, y, width;
     bool groupStarted;
 
-    void PageTitle(string title, string sub)
+    // The page's name, alone: what each setting does is said beside it
+    void PageTitle(string title)
     {
         var t = new Label { Text = title, Font = Theme.Title, ForeColor = Theme.Text, AutoSize = true, Location = new Point(x0 - Theme.Px(2), y) };
         content.Controls.Add(t);
-        y = t.Bottom + Theme.Px(4);
-        if (sub != null)
-        {
-            var s = new Label { Text = sub, ForeColor = Theme.Sub, AutoSize = true, MaximumSize = new Size(Math.Min(width, Theme.Px(640)), 0), Location = new Point(x0, y) };
-            content.Controls.Add(s);
-            y = s.Bottom;
-        }
-        y += Theme.Px(22);
+        y = t.Bottom + Theme.Px(18);
     }
 
     // A group's heading, with a thin line above every group but the first
@@ -558,6 +640,7 @@ class SettingsForm : Form
             return;
         }
         var c = new Choice { Name = "set:" + key, Width = Theme.Px(230) };
+        if (key == "TextBoost") { BoostSky(); c.Preview = DrawBoostSample; c.DropDownWidth = Theme.Px(280); }
         var values = new List<string>();
         int sel = -1;
         for (int i = 0; i + 1 < opts.Length; i += 2)
@@ -574,6 +657,7 @@ class SettingsForm : Form
             c.Items.Add(CustomLabel(key, cur));
         }
         c.SelectedIndex = sel;
+        if (c.Preview != null) c.DropDownHeight = c.Items.Count * Theme.Px(44) + 2;   // every level at once, no scrolling
         bool ready = true;
         c.SelectedIndexChanged += delegate
         {
@@ -594,6 +678,66 @@ class SettingsForm : Form
             RebuildSoon();
         };
         Row(label, hint, c, dimWhy);
+    }
+
+    // What each Text boost level (0-6) looks like on a bright wallpaper, after the widgets' own recipe (snap.lua
+    // BOOST): a blurred halo (offset, spread, strength), a 1 px shadow or an outline, bold text, solid white at 6
+    // the samples sit on the Blue sky wallpaper (loaded in the background, so asked for as the list is set up;
+    // until it's there, a light gradient like it)
+    static Image BoostSky()
+    {
+        string sky = Path.Combine(Files.Styles, "bluesky.png");
+        return File.Exists(sky) ? Thumbs.Get(sky) : null;
+    }
+
+    static void DrawBoostSample(Graphics g, Rectangle box, int level)
+    {
+        var sky = BoostSky();
+        if (sky != null) Thumbs.DrawCover(g, sky, box, Theme.Px(4), 255);
+        else
+            using (var b = new LinearGradientBrush(box, Color.FromArgb(150, 190, 240), Color.FromArgb(235, 240, 248), 90f)) g.FillRectangle(b, box);
+        // halo: x, y, spread, strength; effect: 0 none, 1 shadow, 2 outline
+        int[][] recipe = {
+            new[] { 0, 0, 0, 0,   0 }, new[] { 1, 1, 2, 190, 0 }, new[] { 2, 2, 1, 255, 0 }, new[] { 0, 0, 2, 255, 1 },
+            new[] { 1, 1, 2, 255, 2 }, new[] { 1, 1, 2, 255, 2 }, new[] { 2, 2, 2, 255, 2 } };
+        var rc = recipe[Math.Max(0, Math.Min(6, level))];
+        bool bold = level >= 5;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        using (var family = new FontFamily("Segoe UI"))
+        using (var path = new GraphicsPath())
+        {
+            float em = Theme.Px(19);
+            var fs = bold ? FontStyle.Bold : FontStyle.Regular;
+            using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+                path.AddString("12:45", family, (int)fs, em, new RectangleF(box.X, box.Y, box.Width, box.Height), sf);
+            float s = Theme.Px(1);
+            if (rc[3] > 0)
+            {
+                // the blur, as a few widening strokes of the shadow at falling strength
+                for (int i = rc[2]; i >= 1; i--)
+                    using (var m = new Matrix())
+                    {
+                        m.Translate(rc[0] * s, rc[1] * s);
+                        using (var p2 = (GraphicsPath)path.Clone())
+                        {
+                            p2.Transform(m);
+                            using (var pen = new Pen(Color.FromArgb(rc[3] * 2 / (i + 2), 0, 0, 0), i * 2 * s) { LineJoin = LineJoin.Round })
+                                g.DrawPath(pen, p2);
+                            using (var b = new SolidBrush(Color.FromArgb(rc[3] / 2, 0, 0, 0))) g.FillPath(b, p2);
+                        }
+                    }
+            }
+            if (rc[4] == 1)
+                using (var m = new Matrix())
+                using (var p2 = (GraphicsPath)path.Clone())
+                {
+                    m.Translate(s, s); p2.Transform(m);
+                    using (var b = new SolidBrush(Color.FromArgb(200, 0, 0, 0))) g.FillPath(b, p2);
+                }
+            if (rc[4] == 2)
+                using (var pen = new Pen(Color.Black, 2 * s) { LineJoin = LineJoin.Round }) g.DrawPath(pen, path);
+            using (var b = new SolidBrush(level == 6 ? Color.White : Color.FromArgb(235, 245, 247, 250))) g.FillPath(b, path);
+        }
     }
 
     static string CustomLabel(string key, string v)
@@ -666,7 +810,7 @@ class SettingsForm : Form
 
     void BuildWallpaper()
     {
-        PageTitle("Wallpaper", "Pick a style to play it, or let Loopscape rotate through them. Right-click a style to leave it out of the rotation.");
+        PageTitle("Wallpaper");
         var st = Files.ReadPairs(Path.Combine(Files.State, "wallstatus.txt"));
         string mode = WallMode();
         string playing = st.ContainsKey("style") ? st["style"] : (mode == "rotate" ? "" : mode);
@@ -713,9 +857,9 @@ class SettingsForm : Form
             if (v == null || !Set("panel", "WallpaperMode", v)) rotSwitch.On = !rotSwitch.On;
             RebuildSoon();
         };
-        Row("Rotate through the styles", "Day styles by day, night ones after dark. Off: keep the one playing now.", rotSwitch,
-            mode == "rotate" && keep == null ? "Pick a style below to play just that one" : null);
-        Toggle("AutoPlace", "Move widgets with the wallpaper", "Each style picks its calmest spot for them", "0", null);
+        Row("Rotate through the styles", "Right-click a style to leave it out", rotSwitch,
+            mode == "rotate" && keep == null ? "Pick a style below instead" : null);
+        Toggle("AutoPlace", "Move widgets to suit each wallpaper", null, "0", null);
         groupStarted = true;
 
         var ex = Excluded();
@@ -737,14 +881,14 @@ class SettingsForm : Form
         if (yours.Count > 0)
         {
             Heading("More styles");
-            AddText("Styles that aren't part of the rotation: your own, and photo styles like the postcards. Pick one to play it.", Theme.Sub);
+            AddText("Not in the rotation. Pick one to play it.", Theme.Sub);
             var tiles = new List<Tile>();
             foreach (string s in yours) tiles.Add(StyleTile(s, mode, ex, ts, null));
             Grid(tiles);
         }
     }
 
-    static readonly Font BigName = new Font("Segoe UI Semibold", 14f);
+    static Font BigName { get { return Theme.Name; } }
 
     // A rounded card behind a group of controls
     class CardPanel : Panel
@@ -955,7 +1099,7 @@ class SettingsForm : Form
 
     void BuildColors()
     {
-        PageTitle("Colors", "Pick a style, then its colours. The wallpaper changes as soon as you pick.");
+        PageTitle("Colors");
         var all = ColorOptions();
         var styles = ColorStyles.Where(s => all.ContainsKey(s) || StyleInfo.OnDisk(s)).ToList();
         if (styles.Count == 0)
@@ -1241,18 +1385,18 @@ class SettingsForm : Form
 
     void BuildPlayback()
     {
-        PageTitle("Playback", "How the rotation moves between styles, when the wallpaper pauses, and drawing styles live.");
+        PageTitle("Playback");
         bool always = AlwaysAnimate() == "1";
         Heading("Rotation");
         Pick("WallRotateMinutes", "Change every", null,
              new[] { "15", "15 minutes", "30", "30 minutes", "60", "1 hour", "120", "2 hours", "240", "4 hours" }, "60", null);
-        Pick("WallNight", "Night styles", "At a set time, or after sunset", new[] { "fixed", "19:00 – 07:00", "sun", "Sunset to sunrise" }, "fixed", null);
-        Toggle("WallWeather", "Match the weather", "Rain, clear nights, grey skies", "0", null);
+        Pick("WallNight", "Night styles", null, new[] { "fixed", "19:00 – 07:00", "sun", "Sunset to sunrise" }, "fixed", null);
+        Toggle("WallWeather", "Match the weather", "Rainy styles when it rains", "0", null);
         Heading("Pausing");
         Pick("WallOnBattery", "On battery", null, new[] { "pause", "Pause", "play", "Keep playing", "static", "Still image" }, "pause",
-             always ? "Always animate overrides it" : null);
-        Toggle("WallPauseCovered", "Pause when covered", "While a window fills the screen", "1", always ? "Always animate overrides it" : null);
-        Setting("WallAlwaysAnimate", "Always animate", "Never pause for battery or windows", OnOff, AlwaysAnimate, null, null);
+             always ? "Never pause is on" : null);
+        Toggle("WallPauseCovered", "Pause behind full-screen windows", null, "1", always ? "Never pause is on" : null);
+        Setting("WallAlwaysAnimate", "Never pause", null, OnOff, AlwaysAnimate, null, null);
         BuildLive();
     }
 
@@ -1294,7 +1438,7 @@ class SettingsForm : Form
     {
         Heading("Drawing styles live");
         string on = IniValue("liveStyles", "false").ToLowerInvariant();
-        Setting("liveStyles", "Draw styles live when they can", "Sharper, with no seam in the loop. Uses a little more graphics power.",
+        Setting("liveStyles", "Draw styles live", "Sharper, uses more graphics power",
                 new[] { "true", "On", "false", "Off" }, () => on == "true" || on == "1" || on == "yes" ? "true" : "false",
                 v => Settle(link.Send("save live " + v, true), "ini", "liveStyles", v), null);
         var styles = LiveStyles();
@@ -1330,7 +1474,7 @@ class SettingsForm : Form
             bar.MouseUp += delegate { dragging = false; SaveSpeed(n); };
             bar.KeyUp += delegate { dragging = false; SaveSpeed(n); };
             reset.Click += delegate { bar.Value = 100; shown.Text = SpeedLabel(100); unsavedSpeeds[n] = bar; SaveSpeed(n); };
-            Row(StyleInfo.Pretty(n) + " speed", "1.00× is as it was made", holder, null);
+            Row(StyleInfo.Pretty(n) + " speed", "1.00× is the original", holder, null);
         }
     }
 
@@ -1378,7 +1522,7 @@ class SettingsForm : Form
 
     void BuildWidgets()
     {
-        PageTitle("Widgets", "Click a widget to show or hide it. On the desktop, drag a widget to move it, or right-click it for its own options.");
+        PageTitle("Widgets");
         var tiles = new List<Tile>();
         Size ts = TileSize(width >= Theme.Px(760) ? 4 : 3, true);
         foreach (var w in WidgetList)
@@ -1386,7 +1530,8 @@ class SettingsForm : Form
             string key = "Show" + w[0];
             bool on = Inc(key, w[3]) != "0";
             string img = Path.Combine(Files.Res, "WidgetPreviews", w[0] + ".png");
-            var t = new Tile(ts.Width, ts.Height) { Name = "widget:" + w[0], Title = w[1], Note = w[2], ImagePath = img, Selected = on, Faded = !on, Badge = on ? "On" : "Off" };
+            var t = new Tile(ts.Width, ts.Height) { Name = "widget:" + w[0], Title = w[1], Note = w[2], ImagePath = img, Selected = on, Faded = !on };
+            t.AccessibleDescription = on ? "On" : "Off";   // the lit tile shows it; screen readers hear it
             t.Click += delegate { if (Set("panel", key, on ? "0" : "1")) RebuildSoon(); };
             tiles.Add(t);
         }
@@ -1397,7 +1542,7 @@ class SettingsForm : Form
 
     void BuildOptions()
     {
-        PageTitle("Options", "The clock, the weather and where widgets go.");
+        PageTitle("Options");
         Heading("Clock");
         Pick("ClockFormat", "Clock format", null, new[] { "24", "24-hour", "12", "12-hour" }, "24", null);
         Pick("DateFormat", "Date format", null, new[] {
@@ -1429,46 +1574,46 @@ class SettingsForm : Form
         city.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; saveCity(); RebuildSoon(); } };
         city.Leave += delegate { saveCity(); };
         // (only asked for when the weather is for a typed city)
-        if (!windows) Row("City", "Type it, then press Enter (e.g. Paris, France)", city, null);
+        if (!windows) Row("City", "e.g. Paris, France, then Enter", city, null);
         else city.Dispose();
 
         Heading("Placement");
-        Setting("SnapEnabled", "Snap after dragging", "How near a spot a drop has to land",
+        Setting("SnapEnabled", "Snap to spots", null,
                 new[] { "0", "Off", "24", "Within 24 px", "48", "Within 48 px", "96", "Within 96 px" },
                 () => Inc("SnapEnabled", "1") == "0" ? "0" : Inc("SnapRadius", "48"),
                 v => v == "0" ? Set("panel", "SnapEnabled", "0") : Set("panel", "SnapRadius", v) && Set("panel", "SnapEnabled", "1"), null);
-        Setting("SnapGrid", "Grid for other drops", "Elsewhere, line up to a grid",
+        Setting("SnapGrid", "Snap to a grid", null,
                 new[] { "0", "Off", "12", "12 px", "24", "24 px", "48", "48 px" },
                 () => Inc("SnapGrid", "1") == "0" ? "0" : Inc("SnapGridSize", "24"),
                 v => v == "0" ? Set("panel", "SnapGrid", "0") : Set("panel", "SnapGridSize", v) && Set("panel", "SnapGrid", "1"),
                 Inc("SnapEnabled", "1") == "0" ? "Snapping is off" : null);
-        Toggle("MatchWidths", "Match stacked widths", "Stacked widgets share one width", "1", null);
-        Pick("SnapBottomMargin", "Bottom snap spots", "Height above the bottom edge",
+        Toggle("MatchWidths", "Same width when stacked", null, "1", null);
+        Pick("SnapBottomMargin", "Lowest snap spot", null,
              new[] { "76", "Above taskbar (76 px)", "28", "Over taskbar (28 px)", "8", "Screen edge (8 px)", "#custom", "Custom height..." }, "76", null);
-        Toggle("TopBarBuffer", "Room for a top bar", "Keep widgets below a top bar", "0", null);
+        Toggle("TopBarBuffer", "Leave room for a top bar", null, "0", null);
     }
 
     // ================= Look =================
 
     void BuildLook()
     {
-        PageTitle("Look", "How the widgets look, and how their text stays readable over the wallpaper.");
+        PageTitle("Look");
         bool panel = Inc("PanelAlpha", "0") != "0";
         bool boost = Inc("TextBoost", "0") != "0";
         Heading("Readability");
-        Pick("PanelAlpha", "Panel darkness", "A dark box behind each widget", new[] { "0", "Off", "110", "Light", "150", "Medium", "200", "Dark" }, "0", null);
-        Toggle("TextPills", "Text pills", "A dark pill behind each line of text", "0", panel ? "Off while Panel darkness is on" : null);
-        Setting("TextColorMode", "Adaptive text colour", "Light or dark, to suit the wallpaper", new[] { "smooth", "On", "off", "Off" },
-                () => Inc("TextColorMode", "off") == "off" ? "off" : "smooth", null, panel ? "Off while Panel darkness is on" : null);
-        Pick("TextBoost", "Text boost", "Readable text with no backdrop", new[] {
-            "0", "Off", "1", "1  Soft shadow", "2", "2  Drop shadow", "3", "3  Halo", "4", "4  Outline + halo", "5", "5  Bold + outline", "6", "6  Maximum" }, "0", null);
-        Pick("TextEffect", "Text effect", "Used while Text boost is off", new[] { "Shadow", "Shadow", "Border", "Outline", "None", "None" }, "Shadow",
-             boost ? "Not used while Text boost is on" : null);
+        Pick("PanelAlpha", "Dark box behind widgets", null, new[] { "0", "Off", "110", "Light", "150", "Medium", "200", "Dark" }, "0", null);
+        Toggle("TextPills", "Dark pill behind text", null, "0", panel ? "Off while the dark box is on" : null);
+        Setting("TextColorMode", "Text colour follows the wallpaper", null, new[] { "smooth", "On", "off", "Off" },
+                () => Inc("TextColorMode", "off") == "off" ? "off" : "smooth", null, panel ? "Off while the dark box is on" : null);
+        Pick("TextBoost", "Text boost", null, new[] {
+            "0", "Off", "1", "Soft shadow", "2", "Drop shadow", "3", "Halo", "4", "Outline + halo", "5", "Bold + outline", "6", "Strongest" }, "0", null);
+        Pick("TextEffect", "Text effect", null, new[] { "Shadow", "Shadow", "Border", "Outline", "None", "None" }, "Shadow",
+             boost ? "Only when Text boost is off" : null);
         Heading("Size and motion");
-        Pick("WidgetScale", "Widget size", "Auto: bigger on large screens", new[] {
+        Pick("WidgetScale", "Widget size", null, new[] {
             "0", "Auto (" + (AutoWidgetScale() * 100).ToString("0", CultureInfo.InvariantCulture) + "%)", "1", "100%", "1.25", "125%", "1.5", "150%",
             "1.75", "175%", "2", "200%", "2.5", "250%" }, "0", null);
-        Toggle("AnimateWeather", "Animate weather icon", "Rain falls, stars twinkle", "0", null);
+        Toggle("AnimateWeather", "Animate the weather icon", null, "0", null);
     }
 
     // The size Auto picks here, as Scale.inc works it out: the screen height over 1080, in steps of 0.25 from 1 to 3
@@ -1482,7 +1627,7 @@ class SettingsForm : Form
 
     void BuildProfiles()
     {
-        PageTitle("Profiles", "Save how your wallpaper and widgets are set up, and switch back to it any time.");
+        PageTitle("Profiles");
         for (int i = 1; i <= 3; i++)
         {
             int n = i;
@@ -1546,7 +1691,7 @@ class SettingsForm : Form
             Row(name, hint, box, null);
         }
         y += Theme.Px(10);
-        AddText("A profile keeps the wallpaper and widget settings and where each widget is. Drawing styles live and their speeds aren't part of it.", Theme.Sub);
+        AddText("Keeps your wallpaper, widget settings and widget positions.", Theme.Sub);
     }
 
     bool Confirm(string title, string question)
@@ -1564,11 +1709,11 @@ class SettingsForm : Form
         string version = "";
         try { version = FileVersionInfo.GetVersionInfo(Path.Combine(Files.ExeDir, "Loopscape.exe")).ProductVersion ?? ""; } catch { }
         if (version.StartsWith("0.0.0")) version = "";
-        PageTitle("About", "Loopscape" + (version.Length > 0 ? " " + version : "") + ": moving wallpapers and desktop widgets.");
+        PageTitle("About");
 
         Heading("Updates");
         var st = Files.ReadPairs(Path.Combine(Files.State, "updatestatus.txt"));
-        string label = "Update Loopscape", hint = "Get the latest version from GitHub", button = "Update  ›";
+        string label = "Update Loopscape", hint = version.Length > 0 ? "You have version " + version : "Get the latest version from GitHub", button = "Update  ›";
         string day = CheckedDay(st.ContainsKey("checked") ? st["checked"] : "");
         string state = st.ContainsKey("state") ? st["state"] : "";
         if (state == "uptodate" && st.ContainsKey("version") && st["version"].Length > 0)
@@ -1587,7 +1732,7 @@ class SettingsForm : Form
 
         Heading("Software");
         Row("Third-party notices", "mpv, Rainmeter, fonts, weather data", Button("Open  ›", delegate { OpenNotices(); }), null);
-        AddText("Loopscape's own styles were made by the project and are MIT licensed, like the rest of it.", Theme.Sub);
+        AddText("Loopscape's own styles are MIT licensed.", Theme.Sub);
 
         var credits = new List<string[]>();
         try
