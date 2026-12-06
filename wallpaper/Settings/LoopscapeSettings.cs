@@ -1459,7 +1459,7 @@ class SettingsForm : Form
         Heading("Rotation");
         Pick("WallRotateMinutes", "Change every", null,
              new[] { "15", "15 minutes", "30", "30 minutes", "60", "1 hour", "120", "2 hours", "240", "4 hours" }, "60", null);
-        Pick("WallNight", "Night styles", null, new[] { "fixed", "19:00 – 07:00", "sun", "Sunset to sunrise" }, "fixed", null);
+        Pick("WallNight", "Night styles", null, new[] { "fixed", NightHours(), "sun", "Sunset to sunrise" }, "fixed", null);
         Toggle("WallWeather", "Match weather", "Rainy styles when it rains", "0", null);
         Heading("Pausing");
         Pick("WallOnBattery", "On battery", null, new[] { "pause", "Pause", "play", "Keep playing", "static", "Still image" }, "pause",
@@ -1726,6 +1726,23 @@ class SettingsForm : Form
             Say("", false);
         });
         return true;
+    }
+
+    // The fixed night hours (darkFrom / darkTo in Loopscape.ini), written the way the clock is: 19:00 – 07:00, or
+    // 7:00 PM – 7:00 AM with the 12-hour clock
+    string NightHours()
+    {
+        bool twelve = Inc("ClockFormat", "24") == "12";
+        Func<string, string, string> at = (key, def) =>
+        {
+            TimeSpan t;
+            if (!TimeSpan.TryParse(IniValue(key, def), CultureInfo.InvariantCulture, out t) || t < TimeSpan.Zero || t.TotalHours >= 24)
+                t = TimeSpan.Parse(def, CultureInfo.InvariantCulture);
+            if (!twelve) return t.Hours.ToString("00", CultureInfo.InvariantCulture) + ":" + t.Minutes.ToString("00", CultureInfo.InvariantCulture);
+            int h = t.Hours % 12 == 0 ? 12 : t.Hours % 12;
+            return h.ToString(CultureInfo.InvariantCulture) + ":" + t.Minutes.ToString("00", CultureInfo.InvariantCulture) + (t.Hours < 12 ? " AM" : " PM");
+        };
+        return at("darkFrom", "19:00") + " – " + at("darkTo", "07:00");
     }
 
     // ================= Look =================

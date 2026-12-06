@@ -191,7 +191,29 @@ local showBacks      -- defined with "Playing now", below
 local drawFocus, clearFocus   -- defined with the keyboard, at the end
 local showColors, refreshColors   -- defined with the Colors tab, below
 
+-- The fixed night hours (darkFrom / darkTo in Loopscape.ini), written the way the clock is: 19:00 - 07:00, or
+-- 7:00 PM - 7:00 AM with the 12-hour clock
+local function nightHours()
+  local hours = { darkFrom = { 19, 0 }, darkTo = { 7, 0 } }
+  local f = io.open((os.getenv('USERPROFILE') or '') .. '\Loopscape\Loopscape.ini', 'r')
+  if f then
+    for line in f:lines() do
+      local k, h, m = line:match('^%s*(dark%a+)%s*=%s*(%d+):(%d+)')
+      h, m = tonumber(h), tonumber(m)
+      if k and hours[k] and h < 24 and m < 60 then hours[k] = { h, m } end
+    end
+    f:close()
+  end
+  local twelve = current('ClockFormat') == '12'
+  local function at(t)
+    if not twelve then return string.format('%02d:%02d', t[1], t[2]) end
+    return string.format('%d:%02d %s', t[1] % 12 == 0 and 12 or t[1] % 12, t[2], t[1] < 12 and 'AM' or 'PM')
+  end
+  return at(hours.darkFrom) .. ' [\x2013] ' .. at(hours.darkTo)
+end
+
 local function show()
+  row('WallNight')[3][1][2] = nightHours()
   for _, r in ipairs(ROWS) do
     -- a row with more than two options opens a list (Next), and its button says so with a down arrow
     SKIN:Bang('!SetOption', r[2], 'Text', label(r, current(r[1])) .. (#r[3] > 2 and '  [\\x2193]' or ''))
