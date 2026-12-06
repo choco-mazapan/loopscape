@@ -165,6 +165,15 @@ class SettingsForm : Form
         if (startPage != null && Array.IndexOf(Pages, startPage) >= 0) page = startPage;
         Text = "Loopscape settings";
         Theme.DarkTitle(this);
+        // shown only once every part has been drawn: the page draws first and takes a moment (its pictures), and the
+        // sidebar, title strip and status line were white boxes until their turn came
+        HandleCreated += delegate { Theme.Cloak(this, true); };
+        Shown += delegate
+        {
+            try { RedrawWindow(Handle, IntPtr.Zero, IntPtr.Zero, 0x1 | 0x80 | 0x100); }   // RDW_INVALIDATE | ALLCHILDREN | UPDATENOW
+            catch { }
+            finally { Theme.Cloak(this, false); if (logo != null) logo.Replay(); }
+        };
         Theme.DarkScrollBars(content);
         AutoScaleMode = AutoScaleMode.None;
         Font = Theme.Body;
@@ -257,6 +266,8 @@ class SettingsForm : Form
         if (positionChanging && !normalSize.IsEmpty && !Zoomed) { width = normalSize.Width; height = normalSize.Height; }
         base.SetBoundsCore(x, y, width, height, specified);
     }
+
+    [DllImport("user32.dll")] static extern bool RedrawWindow(IntPtr hwnd, IntPtr rect, IntPtr region, uint flags);
 
     protected override void WndProc(ref Message m)
     {

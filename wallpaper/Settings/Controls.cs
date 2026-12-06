@@ -125,6 +125,13 @@ static class Theme
             try { if (DwmSetWindowAttribute(f.Handle, 20, ref on, 4) != 0) DwmSetWindowAttribute(f.Handle, 19, ref on, 4); } catch { }
         };
     }
+    // Hidden from the screen (DWM cloak, Windows 8 and later) while still laid out and drawn: the settings window stays
+    // cloaked until everything in it has been drawn once, so it never shows white boxes where its parts are still due
+    public static void Cloak(Form f, bool on)
+    {
+        int v = on ? 1 : 0;
+        try { DwmSetWindowAttribute(f.Handle, 13, ref v, 4); } catch { }
+    }
     // Dark scroll bars on a scrolling panel
     public static void DarkScrollBars(Control c)
     {
@@ -381,6 +388,8 @@ class AnimatedLogo : Control
     float dropSize;
 
     void StartIntro() { introOn = true; intro.Reset(); }
+    // From the start again (the window shows only once it is drawn: the rain starts as it comes on screen)
+    public void Replay() { StartIntro(); Run(); }
 
     List<float[]> Drops(GraphicsPath p)
     {
