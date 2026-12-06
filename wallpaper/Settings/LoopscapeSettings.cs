@@ -816,22 +816,21 @@ class SettingsForm : Form
         string playing = st.ContainsKey("style") ? st["style"] : (mode == "rotate" ? "" : mode);
         if (playing == "loop") playing = "gradient";   // Loopscape reports the gradient by its file name (loop.mp4)
 
-        // ---- playing now ----
+        // ---- what's playing ----
         int picW = Theme.Px(256), picH = picW * 9 / 16;
         var card = new CardPanel { Size = new Size(width, picH + Theme.Px(12)), Location = new Point(x0, y) };
         var pic = new PictureFrame { ImagePath = playing.Length > 0 ? StillOf(playing) : null, Location = new Point(Theme.Px(6), Theme.Px(6)), Size = new Size(picW, picH) };
         card.Controls.Add(pic);
         int tx = pic.Right + Theme.Px(18);
-        var head = new Label { Text = "PLAYING NOW", Font = Theme.Head, ForeColor = Theme.Sub, AutoSize = true, Location = new Point(tx, Theme.Px(14)), BackColor = Color.Transparent };
         string name = st.ContainsKey("name") && st["name"].Length > 0 ? st["name"] : (playing.Length > 0 ? StyleInfo.Pretty(playing) : "Nothing yet");
-        var nm = new Label { Text = name, Font = BigName, ForeColor = Theme.Text, AutoSize = true, Location = new Point(tx, Theme.Px(32)), BackColor = Color.Transparent };
+        var nm = new Label { Text = name, Font = BigName, ForeColor = Theme.Text, AutoSize = true, Location = new Point(tx, Theme.Px(14)), BackColor = Color.Transparent };
         var lines = new List<string>();
         // "One style" isn't shown: the Rotate switch below already says whether it's rotating
         if (st.ContainsKey("reason") && st["reason"].Length > 0 && st["reason"] != "One style") lines.Add(st["reason"]);
         if (st.ContainsKey("next") && st["next"].Length > 0) lines.Add(st["next"]);
         if (st.ContainsKey("state") && st["state"].Length > 0) lines.Add(st["state"]);
         if (loopscapeAway) lines.Add("Loopscape isn't running");
-        var why = new Label { Text = string.Join("\n", lines.ToArray()), ForeColor = Theme.Sub, AutoSize = true, MaximumSize = new Size(card.Width - tx - Theme.Px(16), 0), Location = new Point(tx, Theme.Px(66)), BackColor = Color.Transparent };
+        var why = new Label { Text = string.Join("\n", lines.ToArray()), ForeColor = Theme.Sub, AutoSize = true, MaximumSize = new Size(card.Width - tx - Theme.Px(16), 0), Location = new Point(tx, nm.Top + nm.PreferredHeight + Theme.Px(6)), BackColor = Color.Transparent };
         var next = Button("Next wallpaper", delegate
         {
             var r = Command("next", false, "Loopscape isn't running, so there's no wallpaper to change.");
@@ -844,7 +843,7 @@ class SettingsForm : Form
         var keys = new Label { Text = "or Win+Alt+N", ForeColor = Theme.Sub, Font = Theme.Small, AutoSize = true, BackColor = Color.Transparent };
         keys.Location = new Point(next.Right + Theme.Px(12), next.Top + (next.Height - keys.PreferredHeight) / 2);
         if (keys.Left + keys.PreferredWidth > card.Width - Theme.Px(8)) keys.Visible = false;   // a narrow window: no room for the hint
-        card.Controls.Add(head); card.Controls.Add(nm); card.Controls.Add(why); card.Controls.Add(next); card.Controls.Add(keys);
+        card.Controls.Add(nm); card.Controls.Add(why); card.Controls.Add(next); card.Controls.Add(keys);
         content.Controls.Add(card);
         y = card.Bottom + Theme.Px(10);
 
