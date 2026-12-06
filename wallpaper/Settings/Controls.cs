@@ -237,7 +237,9 @@ class TopLabel : Label
     }
 }
 
-// The sidebar's "Loopscape", drawn moving (Options > Window > Logo). Wallpaper ink fills the letters with the
+// The sidebar's "Loopscape", drawn moving (Options > Window > Logo). It arrives as pixel rain: pixels fall and pile
+// up into the letters, which then turn into the chosen look (when the window opens, and again when the look or the
+// font changes). Wallpaper ink fills the letters with the
 // playing wallpaper's colours, left to right as they are on screen, drifting slowly. Sky window shows a small sky
 // through them that follows the clock: dawn, day, dusk and night, clouds by day and stars by night. Still is plain
 // text. It moves only while the window is in front (30 frames a second, this small box only); otherwise it holds
@@ -272,7 +274,7 @@ class AnimatedLogo : Control
     public string Mode
     {
         get { return mode; }
-        set { mode = value == "ink" || value == "sky" ? value : "still"; inkFor = null; retries = 0; RefreshInk(); Run(); }
+        set { mode = value == "ink" || value == "sky" ? value : "still"; inkFor = null; retries = 0; StartIntro(); RefreshInk(); Run(); }
     }
 
     protected override void OnHandleCreated(EventArgs e)
@@ -281,19 +283,28 @@ class AnimatedLogo : Control
         if (form == null)   // (attached once, even if the handle is made again)
         {
             form = FindForm();
-            if (form != null) { form.Activated += OnFormChanged; form.Deactivate += OnFormChanged; form.Resize += OnFormChanged; }
+            if (form != null) { form.Activated += OnActivated; form.Deactivate += OnDeactivate; active = Form.ActiveForm == form; form.Resize += OnFormChanged; form.VisibleChanged += OnFormChanged; }
         }
         RefreshInk();
         Run();
     }
     void OnFormChanged(object sender, EventArgs e) { Run(); }
+    // Windows' own word for "in front" (Form.ActiveForm asks which window has the foreground, and a window that
+    // opened behind another and is clicked later is never activated again, so it would never start moving)
+    bool active;
+    void OnActivated(object sender, EventArgs e) { active = true; Run(); }
+    void OnDeactivate(object sender, EventArgs e) { active = false; Run(); }
+
+    protected override void OnVisibleChanged(EventArgs e) { base.OnVisibleChanged(e); Run(); }
 
     void Run()
     {
-        bool go = mode != "still" && form != null && Form.ActiveForm == form && form.WindowState != FormWindowState.Minimized && Visible;
+        // the rain plays as soon as the window shows; the look keeps moving only while the window is in front
+        bool shown = form != null && form.Visible && form.WindowState != FormWindowState.Minimized && Visible;
+        bool go = shown && (introOn || (mode != "still" && active));
         if (timer.Enabled != go) timer.Enabled = go;
         // the clock stops with the animation, so coming back carries on where it left off
-        if (go) clock.Start(); else clock.Stop();
+        if (go) { clock.Start(); if (introOn) intro.Start(); } else { clock.Stop(); intro.Stop(); }
         Invalidate();
     }
 
@@ -303,6 +314,7 @@ class AnimatedLogo : Control
     {
         if (path != null) { path.Dispose(); path = null; }
         if (scene != null) { scene.Dispose(); scene = null; }
+        drops = null;
     }
 
     protected override void WndProc(ref Message m)
@@ -317,7 +329,7 @@ class AnimatedLogo : Control
         {
             timer.Dispose();
             StopRetry();
-            if (form != null) { form.Activated -= OnFormChanged; form.Deactivate -= OnFormChanged; form.Resize -= OnFormChanged; }
+            if (form != null) { form.Activated -= OnActivated; form.Deactivate -= OnDeactivate; form.Resize -= OnFormChanged; form.VisibleChanged -= OnFormChanged; }
             DropPath();
         }
         base.Dispose(disposing);
@@ -342,9 +354,75 @@ class AnimatedLogo : Control
         g.SmoothingMode = SmoothingMode.AntiAlias;
         var p = Letters();
         float t = (float)clock.Elapsed.TotalSeconds;
+        if (introOn && timer.Enabled)
+        {
+            float u = (float)intro.Elapsed.TotalSeconds;
+            if (u < IntroEnd) { PaintRain(g, p, u, t); return; }
+            introOn = false; intro.Stop(); Run();
+            RefreshInk();   // (the timer may have stopped: a picture still loading gets its retry now)
+        }
+        // (not showing yet: the rain waits, and the letters show as they'll end up)
+        PaintLook(g, p, t);
+    }
+
+    void PaintLook(Graphics g, GraphicsPath p, float t)
+    {
         if (mode == "ink" && ink != null) PaintInk(g, p, t);
         else if (mode == "sky") PaintSky(g, p, t);
         else using (var b = new SolidBrush(Theme.Text)) g.FillPath(b, p);
+    }
+
+    // ---- pixel rain ----
+
+    const float IntroEnd = 3.3f;
+    readonly Stopwatch intro = new Stopwatch();
+    bool introOn;
+    List<float[]> drops;   // each: x, y where it lands, when it starts to fall, the height it falls from
+    float dropSize;
+
+    void StartIntro() { introOn = true; intro.Reset(); }
+
+    List<float[]> Drops(GraphicsPath p)
+    {
+        if (drops != null) return drops;
+        drops = new List<float[]>();
+        var b = p.GetBounds();
+        float step = Theme.Px(Theme.WindowFont == "retro" ? 2.4f : 3f);
+        dropSize = step * 0.85f;
+        var rnd = new Random(5);
+        for (float y = b.Top + step / 2; y < b.Bottom; y += step)
+            for (float x = b.Left + step / 2; x < b.Right; x += step)
+                if (p.IsVisible(x, y))
+                    drops.Add(new[] { x, y, (x - b.Left) / Math.Max(1, b.Width) * 1.3f + (float)rnd.NextDouble() * 0.6f, -Theme.Px(6) - (float)rnd.NextDouble() * Theme.Px(40) });
+        return drops;
+    }
+
+    // Pixels fall (left to right, a little at random), land, and then the letters fade in under them
+    void PaintRain(Graphics g, GraphicsPath p, float u, float t)
+    {
+        var list = Drops(p);
+        float into = Smooth(2.5f, 3.2f, u);
+        int a = (int)(255 * (1 - into));
+        if (into > 0)
+        {
+            // the look comes up from the sidebar colour, so it doesn't pop into the gaps between the pixels
+            PaintLook(g, p, t);
+            if (a > 0)
+                using (var veil = new SolidBrush(Color.FromArgb(a, BackColor)))
+                using (var edge = new Pen(veil.Color, 2f)) { g.FillPath(veil, p); g.DrawPath(edge, p); }   // (the sky's edge line too)
+        }
+        if (a <= 0) return;
+        g.SmoothingMode = SmoothingMode.None;
+        using (var falling = new SolidBrush(Color.FromArgb(a * 95 / 100, 140, 175, 255)))
+        using (var landed = new SolidBrush(Color.FromArgb(a, Theme.Text)))
+            foreach (var d in list)
+            {
+                float k = Math.Max(0, Math.Min(1, (u - d[2]) / 0.8f));
+                if (k <= 0) continue;
+                float y = d[3] + (d[1] - d[3]) * k * k;
+                g.FillRectangle(k < 1 ? falling : landed, d[0] - dropSize / 2, y - dropSize / 2, dropSize, dropSize);
+            }
+        g.SmoothingMode = SmoothingMode.AntiAlias;
     }
 
     // ---- Wallpaper ink ----

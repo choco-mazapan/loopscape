@@ -543,7 +543,7 @@ class SettingsForm : Form
         NoMnemonics(content);   // names may hold "&" (Sun & moon, a profile's name): shown as it is
         content.ResumeLayout(true);
         if (!top) content.AutoScrollPosition = new Point(-scroll.X, -scroll.Y);
-        if (focus != null)
+        if (!string.IsNullOrEmpty(focus))   // (a control with no name is not looked up: Find refuses an empty name)
         {
             var found = content.Controls.Find(focus, true);
             if (found.Length > 0) found[0].Focus();
