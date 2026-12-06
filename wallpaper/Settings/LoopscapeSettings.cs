@@ -440,13 +440,16 @@ class SettingsForm : Form
 
     // ================= sidebar and pages =================
 
+    AnimatedLogo logo;
     void BuildSide()
     {
-        var logo = new TopLabel
+        logo = new AnimatedLogo
         {
-            Text = "Loopscape", Font = Theme.Logo, ForeColor = Theme.Text, AutoSize = true,
-            Location = new Point(Theme.Px(22), Theme.Px(34))
+            Font = Theme.Logo, BackColor = Theme.Side,
+            Location = new Point(Theme.Px(22), Theme.Px(28)), Size = new Size(side.Width - Theme.Px(30), Theme.Px(52)),
+            StillPath = () => { string p = PlayingStyle(); return p.Length > 0 ? StillOf(p) : null; }
         };
+        logo.Mode = Theme.Pref("windowlogo.txt", "ink", "still", "ink", "sky");
         side.Controls.Add(logo);
         int y = Theme.Px(90);
         foreach (string p in Pages)
@@ -810,13 +813,21 @@ class SettingsForm : Form
         return set;
     }
 
+    // The style on screen now ("" for none yet, or a rotation that hasn't said)
+    string PlayingStyle() { return PlayingStyle(Files.ReadPairs(Path.Combine(Files.State, "wallstatus.txt"))); }
+    string PlayingStyle(Dictionary<string, string> st)
+    {
+        string mode = WallMode();
+        string playing = st.ContainsKey("style") ? st["style"] : (mode == "rotate" ? "" : mode);
+        return playing == "loop" ? "gradient" : playing;   // Loopscape reports the gradient by its file name (loop.mp4)
+    }
+
     void BuildWallpaper()
     {
         PageTitle("Wallpaper");
         var st = Files.ReadPairs(Path.Combine(Files.State, "wallstatus.txt"));
         string mode = WallMode();
-        string playing = st.ContainsKey("style") ? st["style"] : (mode == "rotate" ? "" : mode);
-        if (playing == "loop") playing = "gradient";   // Loopscape reports the gradient by its file name (loop.mp4)
+        string playing = PlayingStyle(st);
 
         // ---- what's playing ----
         int picW = Theme.Px(256), picH = picW * 9 / 16;
@@ -1601,6 +1612,14 @@ class SettingsForm : Form
         Heading("Window");
         Setting("WindowFont", "Font", null, new[] { "readable", "Readable (Atkinson)", "retro", "Retro (Departure Mono)" },
                 () => Theme.WindowFont, SwitchWindowFont, null);
+        Setting("WindowLogo", "Logo", null, new[] { "still", "Still", "ink", "Wallpaper ink", "sky", "Sky window" },
+                () => logo != null ? logo.Mode : "ink",
+                v =>
+                {
+                    if (!Theme.SavePref("windowlogo.txt", v)) { Say("Couldn't save the logo choice.", true); return false; }
+                    if (logo != null) logo.Mode = v;
+                    return true;
+                }, null);
     }
 
     // Draws the whole window again in the other look: the sidebar now, the page right after

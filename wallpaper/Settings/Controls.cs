@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Text;
@@ -41,16 +42,23 @@ static class Theme
     // All from the skin's Fonts folder; Segoe UI if they aren't there.
     public static Font Body, Small, Bold, Head, Title, Logo, Name;
     public static string WindowFont = "readable";
-    static string FontFile { get { return Path.Combine(Files.State, "windowfont.txt"); } }
-    public static void MakeFonts()
+    public static void MakeFonts() { MakeFonts(Pref("windowfont.txt", "readable", "readable", "retro")); }
+    public static bool SaveWindowFont(string look) { return SavePref("windowfont.txt", look); }
+
+    // The window's own preferences (font, logo): one word each in a small file beside Loopscape's state
+    public static string Pref(string file, string def, params string[] allowed)
     {
-        string saved = "readable";
-        try { if (File.Exists(FontFile) && File.ReadAllText(FontFile).Trim() == "retro") saved = "retro"; } catch { }
-        MakeFonts(saved);
+        try
+        {
+            string p = Path.Combine(Files.State, file);
+            if (File.Exists(p)) { string v = File.ReadAllText(p).Trim(); if (Array.IndexOf(allowed, v) >= 0) return v; }
+        }
+        catch { }
+        return def;
     }
-    public static bool SaveWindowFont(string look)
+    public static bool SavePref(string file, string value)
     {
-        try { Directory.CreateDirectory(Files.State); File.WriteAllText(FontFile, look); return true; }
+        try { Directory.CreateDirectory(Files.State); File.WriteAllText(Path.Combine(Files.State, file), value); return true; }
         catch { return false; }
     }
     public static void MakeFonts(string look)
@@ -226,6 +234,270 @@ class TopLabel : Label
     {
         if (m.Msg == Chrome.WM_NCHITTEST) { m.Result = (IntPtr)Chrome.HTTRANSPARENT; return; }
         base.WndProc(ref m);
+    }
+}
+
+// The sidebar's "Loopscape", drawn moving (Options > Window > Logo). Wallpaper ink fills the letters with the
+// playing wallpaper's colours, left to right as they are on screen, drifting slowly. Sky window shows a small sky
+// through them that follows the clock: dawn, day, dusk and night, clouds by day and stars by night. Still is plain
+// text. It moves only while the window is in front (30 frames a second, this small box only); otherwise it holds
+// still. Clicks and drags go through to the window, as on the title bar.
+class AnimatedLogo : Control
+{
+    string mode = "still";
+    public Func<string> StillPath;   // the playing wallpaper's picture, for Wallpaper ink
+    readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 33 };
+    readonly Stopwatch clock = Stopwatch.StartNew();
+    GraphicsPath path;
+    Bitmap scene;
+    Color[] ink;
+    string inkFor;
+    int ticks;
+    Form form;
+
+    public AnimatedLogo()
+    {
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+        Text = "Loopscape";
+        AccessibleName = "Loopscape";
+        AccessibleRole = AccessibleRole.StaticText;
+        TabStop = false;
+        timer.Tick += delegate
+        {
+            if (++ticks % 90 == 1) RefreshInk();   // the wallpaper may have changed (every 3 seconds)
+            Invalidate();
+        };
+    }
+
+    public string Mode
+    {
+        get { return mode; }
+        set { mode = value == "ink" || value == "sky" ? value : "still"; inkFor = null; retries = 0; RefreshInk(); Run(); }
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        if (form == null)   // (attached once, even if the handle is made again)
+        {
+            form = FindForm();
+            if (form != null) { form.Activated += OnFormChanged; form.Deactivate += OnFormChanged; form.Resize += OnFormChanged; }
+        }
+        RefreshInk();
+        Run();
+    }
+    void OnFormChanged(object sender, EventArgs e) { Run(); }
+
+    void Run()
+    {
+        bool go = mode != "still" && form != null && Form.ActiveForm == form && form.WindowState != FormWindowState.Minimized && Visible;
+        if (timer.Enabled != go) timer.Enabled = go;
+        // the clock stops with the animation, so coming back carries on where it left off
+        if (go) clock.Start(); else clock.Stop();
+        Invalidate();
+    }
+
+    protected override void OnFontChanged(EventArgs e) { DropPath(); base.OnFontChanged(e); }
+    protected override void OnSizeChanged(EventArgs e) { DropPath(); base.OnSizeChanged(e); }
+    void DropPath()
+    {
+        if (path != null) { path.Dispose(); path = null; }
+        if (scene != null) { scene.Dispose(); scene = null; }
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == Chrome.WM_NCHITTEST) { m.Result = (IntPtr)Chrome.HTTRANSPARENT; return; }
+        base.WndProc(ref m);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            timer.Dispose();
+            StopRetry();
+            if (form != null) { form.Activated -= OnFormChanged; form.Deactivate -= OnFormChanged; form.Resize -= OnFormChanged; }
+            DropPath();
+        }
+        base.Dispose(disposing);
+    }
+
+    // The word as a shape, its cap tops Px(10) down from the top
+    GraphicsPath Letters()
+    {
+        if (path != null) return path;
+        var f = Font ?? Theme.Logo;
+        path = new GraphicsPath();
+        path.AddString(Text, f.FontFamily, (int)f.Style, f.SizeInPoints * Theme.Scale * 96f / 72f, PointF.Empty, StringFormat.GenericTypographic);
+        var b = path.GetBounds();
+        using (var m = new Matrix()) { m.Translate(Theme.Px(1) - b.Left, Theme.Px(10) - b.Top); path.Transform(m); }
+        return path;
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.Clear(BackColor);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        var p = Letters();
+        float t = (float)clock.Elapsed.TotalSeconds;
+        if (mode == "ink" && ink != null) PaintInk(g, p, t);
+        else if (mode == "sky") PaintSky(g, p, t);
+        else using (var b = new SolidBrush(Theme.Text)) g.FillPath(b, p);
+    }
+
+    // ---- Wallpaper ink ----
+
+    void RefreshInk()
+    {
+        if (mode != "ink" || StillPath == null) return;
+        string still = null;
+        try { still = StillPath(); } catch { }
+        if (still == null) { ink = null; inkFor = null; return; }
+        string key = still;
+        try { key = still + "|" + File.GetLastWriteTimeUtc(still).Ticks; } catch { }   // (a picture made again under the same name)
+        if (key == inkFor && ink != null) return;
+        if (key != tried) { tried = key; retries = 0; }
+        var img = Thumbs.Get(still) as Bitmap;   // (null while it loads: asked again on the next check)
+        if (img == null) { if (!timer.Enabled) BeginRetry(); return; }
+        ink = Sample(img);
+        inkFor = key;
+        retries = 0;
+        Invalidate();
+    }
+    // The window isn't in front, so no ticks: look again once the picture has had time to load. One retry at a
+    // time, and only a few (a picture that can't be read stays plain until the next change).
+    System.Windows.Forms.Timer retry;
+    int retries;
+    string tried;
+    void BeginRetry()
+    {
+        if (retry != null || retries >= 8) return;
+        retries++;
+        retry = new System.Windows.Forms.Timer { Interval = 700 };
+        retry.Tick += delegate { StopRetry(); if (!IsDisposed) RefreshInk(); };
+        retry.Start();
+    }
+    void StopRetry() { if (retry != null) { retry.Dispose(); retry = null; } }
+
+    // Five colours across the picture, left to right, lifted to read on the dark sidebar
+    static Color[] Sample(Bitmap img)
+    {
+        const int n = 5;
+        var cols = new Color[n];
+        try
+        {
+            for (int i = 0; i < n; i++)
+            {
+                int r = 0, gr = 0, b = 0, k = 0;
+                for (int sx = 0; sx < 4; sx++)
+                    for (int sy = 0; sy < 6; sy++)
+                    {
+                        var c = img.GetPixel(Math.Min(img.Width - 1, (i * 4 + sx) * img.Width / (n * 4) + 1), Math.Min(img.Height - 1, (sy * 2 + 1) * img.Height / 12));
+                        r += c.R; gr += c.G; b += c.B; k++;
+                    }
+                cols[i] = Lift(Color.FromArgb(r / k, gr / k, b / k));
+            }
+        }
+        catch { return null; }
+        return cols;
+    }
+    static Color Lift(Color c)
+    {
+        float h = c.GetHue(), s = Math.Min(1f, c.GetSaturation() * 1.3f), l = Math.Max(0.6f, Math.Min(0.85f, c.GetBrightness() * 1.15f));
+        // HSL back to RGB
+        float q = l < 0.5f ? l * (1 + s) : l + s - l * s, p = 2 * l - q;
+        Func<float, int> ch = tc =>
+        {
+            tc = tc < 0 ? tc + 1 : tc > 1 ? tc - 1 : tc;
+            float v = tc < 1f / 6 ? p + (q - p) * 6 * tc : tc < 0.5f ? q : tc < 2f / 3 ? p + (q - p) * (2f / 3 - tc) * 6 : p;
+            return (int)Math.Round(Math.Max(0, Math.Min(1, v)) * 255);
+        };
+        float hh = h / 360f;
+        return Color.FromArgb(ch(hh + 1f / 3), ch(hh), ch(hh - 1f / 3));
+    }
+
+    void PaintInk(Graphics g, GraphicsPath p, float t)
+    {
+        var b = p.GetBounds();
+        float span = Math.Max(1, b.Width * 2), off = (t * Theme.Px(14)) % span;
+        // there and back again (c0..c4..c0), so the tiles meet without a seam
+        var list = new List<Color>(ink);
+        for (int i = ink.Length - 2; i >= 0; i--) list.Add(ink[i]);
+        var pos = new float[list.Count];
+        for (int i = 0; i < pos.Length; i++) pos[i] = i / (float)(pos.Length - 1);
+        using (var br = new LinearGradientBrush(new PointF(b.Left - off, 0), new PointF(b.Left - off + span, 0), ink[0], ink[0]))
+        {
+            br.InterpolationColors = new ColorBlend { Colors = list.ToArray(), Positions = pos };
+            br.WrapMode = WrapMode.Tile;
+            g.FillPath(br, p);
+        }
+    }
+
+    // ---- Sky window ----
+
+    static readonly Color NightTop = Color.FromArgb(52, 70, 150), NightLow = Color.FromArgb(92, 112, 190);
+    static readonly Color DayTop = Color.FromArgb(79, 157, 255), DayLow = Color.FromArgb(207, 232, 255);
+    static readonly Color GlowTop = Color.FromArgb(122, 74, 160), GlowLow = Color.FromArgb(255, 170, 120);
+    static Color Mix(Color a, Color b, float k)
+    {
+        k = Math.Max(0, Math.Min(1, k));
+        return Color.FromArgb((int)(a.R + (b.R - a.R) * k), (int)(a.G + (b.G - a.G) * k), (int)(a.B + (b.B - a.B) * k));
+    }
+    static float Smooth(float a, float b, float x) { float k = Math.Max(0, Math.Min(1, (x - a) / (b - a))); return k * k * (3 - 2 * k); }
+
+    void PaintSky(Graphics g, GraphicsPath p, float t)
+    {
+        var now = DateTime.Now;
+        float h = (float)now.TimeOfDay.TotalHours;
+        // sunrise and sunset through the year (northern mid-latitudes, near enough for a sky in a logo)
+        float season = (float)Math.Cos(2 * Math.PI * (now.DayOfYear - 172) / 365.0);
+        float rise = 6.5f - season, set = 18.5f + 1.5f * season;
+        float day = Smooth(rise - 0.5f, rise + 0.75f, h) * (1 - Smooth(set - 0.75f, set + 0.5f, h));
+        float glow = Math.Max(Math.Max(0, 1 - Math.Abs(h - rise)), Math.Max(0, 1 - Math.Abs(h - set)));
+        var b = p.GetBounds();
+        if (scene == null || scene.Width != Width || scene.Height != Height) { if (scene != null) scene.Dispose(); scene = new Bitmap(Math.Max(1, Width), Math.Max(1, Height)); }
+        using (var s = Graphics.FromImage(scene))
+        {
+            s.SmoothingMode = SmoothingMode.AntiAlias;
+            var top = Mix(Mix(NightTop, DayTop, day), GlowTop, glow * 0.5f);
+            var low = Mix(Mix(NightLow, DayLow, day), GlowLow, glow * 0.8f);
+            using (var sky = new LinearGradientBrush(new RectangleF(0, b.Top - 1, 1, b.Height + 2), top, low, 90f))
+                s.FillRectangle(sky, 0, 0, Width, Height);
+            // stars, twinkling
+            float night = 1 - day;
+            if (night > 0.05f)
+            {
+                var rnd = new Random(7);
+                for (int i = 0; i < 28; i++)
+                {
+                    float x = b.Left + (float)rnd.NextDouble() * b.Width, y = b.Top + (float)rnd.NextDouble() * b.Height;
+                    int a = (int)(255 * night * (0.55f + 0.45f * Math.Sin(t * 2 + i)));
+                    using (var br = new SolidBrush(Color.FromArgb(Math.Max(0, a), 255, 255, 255))) s.FillRectangle(br, x, y, Theme.Px(1.4f), Theme.Px(1.4f));
+                }
+            }
+            // the sun across the day, the moon across the night
+            bool up = h > rise && h < set;
+            float f = up ? (h - rise) / (set - rise) : ((h - set + 24) % 24) / (24 - (set - rise));
+            float bx = b.Left + b.Width * (0.05f + 0.9f * f), by = b.Top + b.Height * (0.75f - 0.6f * (float)Math.Sin(Math.PI * f));
+            float r = Theme.Px(5);
+            using (var br = new SolidBrush(up ? Color.FromArgb(255, 226, 122) : Color.FromArgb(244, 241, 220))) s.FillEllipse(br, bx - r, by - r, 2 * r, 2 * r);
+            // clouds drifting by, fainter at night
+            using (var br = new SolidBrush(Color.FromArgb((int)(235 * (0.3f + 0.7f * day)), 255, 255, 255)))
+                for (int n = 0; n < 3; n++)
+                {
+                    float cx = b.Left - Theme.Px(30) + ((n * Theme.Px(61) + t * Theme.Px(10)) % (b.Width + Theme.Px(60)));
+                    float cy = b.Top + b.Height * (0.2f + n * 0.25f);
+                    float u = Theme.Px(1);
+                    s.FillEllipse(br, cx - 6 * u, cy - 6 * u, 12 * u, 12 * u);
+                    s.FillEllipse(br, cx, cy - 10 * u, 14 * u, 14 * u);
+                    s.FillEllipse(br, cx + 9 * u, cy - 5 * u, 11 * u, 11 * u);
+                }
+        }
+        using (var tex = new TextureBrush(scene)) g.FillPath(tex, p);
+        // a faint edge, so the letters stay readable against a dark night sky
+        using (var pen = new Pen(Color.FromArgb(80, 255, 255, 255), 1f)) g.DrawPath(pen, p);
     }
 }
 
