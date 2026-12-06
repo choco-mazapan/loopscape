@@ -670,6 +670,7 @@ class SettingsForm : Form
         var st = Files.ReadPairs(Path.Combine(Files.State, "wallstatus.txt"));
         string mode = WallMode();
         string playing = st.ContainsKey("style") ? st["style"] : (mode == "rotate" ? "" : mode);
+        if (playing == "loop") playing = "gradient";   // Loopscape reports the gradient by its file name (loop.mp4)
 
         // ---- playing now ----
         int picW = Theme.Px(256), picH = picW * 9 / 16;
@@ -698,6 +699,7 @@ class SettingsForm : Form
         next.Location = new Point(tx, card.Height - next.Height - Theme.Px(12));
         var keys = new Label { Text = "or Win+Alt+N", ForeColor = Theme.Sub, Font = Theme.Small, AutoSize = true, BackColor = Color.Transparent };
         keys.Location = new Point(next.Right + Theme.Px(12), next.Top + (next.Height - keys.PreferredHeight) / 2);
+        if (keys.Left + keys.PreferredWidth > card.Width - Theme.Px(8)) keys.Visible = false;   // a narrow window: no room for the hint
         card.Controls.Add(head); card.Controls.Add(nm); card.Controls.Add(why); card.Controls.Add(next); card.Controls.Add(keys);
         content.Controls.Add(card);
         y = card.Bottom + Theme.Px(10);
@@ -1308,6 +1310,8 @@ class SettingsForm : Form
             bar.Value = Math.Max(MinSpeed, Math.Min(MaxSpeed, (int)Math.Round(Speed(n) * 100)));
             var shown = new Label { Text = SpeedLabel(bar.Value), AutoSize = false, Width = Theme.Px(56), ForeColor = Theme.Text, TextAlign = ContentAlignment.MiddleRight };
             var reset = Button("Reset", null);
+            // a narrow window: a shorter slider, so the label beside it ("Halftone moon speed") still fits
+            bar.Width = Math.Max(Theme.Px(120), Math.Min(Theme.Px(220), width - Theme.Px(170) - shown.Width - reset.Width - Theme.Px(32)));
             var holder = new Panel { Size = new Size(bar.Width + shown.Width + reset.Width + Theme.Px(16), Math.Max(bar.Height, reset.Height)), BackColor = Theme.Back };
             bar.Location = new Point(0, (holder.Height - bar.Height) / 2);
             shown.Location = new Point(bar.Right, 0); shown.Height = holder.Height;

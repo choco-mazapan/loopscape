@@ -149,12 +149,25 @@ class Switch : Drawn
 {
     bool on;
     public event EventHandler Toggled;
-    public Switch() { Size = new Size(Theme.Px(44), Theme.Px(24)); TabStop = true; }    public bool On { get { return on; } set { on = value; Invalidate(); } }
+    public Switch() { Size = new Size(Theme.Px(44), Theme.Px(24)); TabStop = true; AccessibleRole = AccessibleRole.CheckButton; }
+    public bool On { get { return on; } set { if (on == value) return; on = value; Invalidate(); AccessibilityNotifyClients(AccessibleEvents.StateChange, -1); } }
+    // screen readers hear whether it's on, and can flip it
+    protected override AccessibleObject CreateAccessibilityInstance() { return new SwitchAccess(this); }
+    class SwitchAccess : ControlAccessibleObject
+    {
+        readonly Switch s;
+        public SwitchAccess(Switch s) : base(s) { this.s = s; }
+        public override AccessibleRole Role { get { return AccessibleRole.CheckButton; } }
+        public override AccessibleStates State { get { return base.State | (s.on ? AccessibleStates.Checked : AccessibleStates.None); } }
+        public override string DefaultAction { get { return s.on ? "Turn off" : "Turn on"; } }
+        public override void DoDefaultAction() { if (s.Enabled) s.BeginInvoke((MethodInvoker)delegate { s.OnClick(EventArgs.Empty); }); }
+    }
     protected override void OnClick(EventArgs e)
     {
         if (!Enabled) return;
         on = !on;
         Invalidate();
+        AccessibilityNotifyClients(AccessibleEvents.StateChange, -1);
         if (Toggled != null) Toggled(this, e);
         base.OnClick(e);
     }
@@ -474,7 +487,17 @@ class Slider : Drawn
     {
         readonly Slider s;
         public SliderAccess(Slider s) : base(s) { this.s = s; }
-        public override string Value { get { return s.Value.ToString(System.Globalization.CultureInfo.CurrentCulture); } set { } }
+        public override string Value
+        {
+            get { return s.Value.ToString(System.Globalization.CultureInfo.CurrentCulture); }
+            // a screen reader setting the value moves it as the keys do, so it's previewed and saved the same way
+            set
+            {
+                int v;
+                if (s.Enabled && int.TryParse(value, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.CurrentCulture, out v))
+                    s.BeginInvoke((MethodInvoker)delegate { s.MoveTo(v); s.OnKeyUp(new KeyEventArgs(Keys.None)); });
+            }
+        }
     }
 
     void MoveTo(int to)
@@ -501,6 +524,12 @@ class Slider : Drawn
     }
     protected override void OnMouseMove(MouseEventArgs e) { if (held) MoveTo(ValueAt(e.X)); base.OnMouseMove(e); }
     protected override void OnMouseUp(MouseEventArgs e) { held = false; Capture = false; Invalidate(); base.OnMouseUp(e); }
+    // the drag ends when the mouse is taken away (Alt+Tab, a dialog) too, and saves as a release would
+    protected override void OnMouseCaptureChanged(EventArgs e)
+    {
+        if (held && !Capture) OnMouseUp(new MouseEventArgs(MouseButtons.Left, 1, 0, 0, 0));
+        base.OnMouseCaptureChanged(e);
+    }
     protected override void OnMouseWheel(MouseEventArgs e)
     {
         var he = e as HandledMouseEventArgs;
