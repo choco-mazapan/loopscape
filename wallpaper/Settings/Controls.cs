@@ -994,16 +994,56 @@ class Choice : ComboBox
     protected override void OnMouseLeave(EventArgs e) { over = false; Invalidate(); base.OnMouseLeave(e); }
     protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
     protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
+    // The closed field is drawn here, all of it, off screen and then shown in one go (Windows' own drawing of it is
+    // light and would flash before the dark one went over it)
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    struct PAINTSTRUCT { public IntPtr hdc; public int fErase, l, t, r, b, fRestore, fIncUpdate; [System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.ByValArray, SizeConst = 32)] public byte[] reserved; }
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr BeginPaint(IntPtr hwnd, ref PAINTSTRUCT ps);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool EndPaint(IntPtr hwnd, ref PAINTSTRUCT ps);
     protected override void WndProc(ref Message m)
     {
-        base.WndProc(ref m);
-        if (m.Msg == 0x000F && IsHandleCreated) PaintFrame();   // WM_PAINT
+        bool paint = m.Msg == 0x000F, print = m.Msg == 0x0318;   // WM_PAINT, WM_PRINTCLIENT
+        if (!(paint || print) || !IsHandleCreated || Width <= 0 || Height <= 0) { base.WndProc(ref m); return; }
+        if (m.WParam != IntPtr.Zero)   // asked to draw into a given picture (a print, a screenshot): the same, into that
+        {
+            try { using (var g = Graphics.FromHdc(m.WParam)) DrawClosed(g); } catch { }
+            m.Result = IntPtr.Zero;
+            return;
+        }
+        if (print) { base.WndProc(ref m); return; }
+        var ps = new PAINTSTRUCT();
+        IntPtr dc = BeginPaint(Handle, ref ps);
+        try
+        {
+            using (var screen = Graphics.FromHdc(dc))
+            using (var buf = BufferedGraphicsManager.Current.Allocate(screen, new Rectangle(0, 0, Width, Height)))
+            {
+                DrawClosed(buf.Graphics);
+                buf.Render(screen);
+            }
+        }
+        catch { }
+        finally { EndPaint(Handle, ref ps); }
+        m.Result = IntPtr.Zero;
+    }
+    void DrawClosed(Graphics g)
+    {
+        int bw = Theme.Px(28);
+        using (var b = new SolidBrush(Theme.Card)) g.FillRectangle(b, 0, 0, Width, Height);
+        string text = SelectedIndex >= 0 && SelectedIndex < Items.Count ? Items[SelectedIndex].ToString() : Text;
+        TextRenderer.DrawText(g, text ?? "", Font, new Rectangle(Theme.Px(6) + 1, 0, Width - bw - Theme.Px(6), Height), Enabled ? Theme.Text : Theme.Faint,
+                              TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+        PaintFrame(g);
     }
     void PaintFrame()
     {
+        try { using (var g = Graphics.FromHwnd(Handle)) PaintFrame(g); }
+        catch { }
+    }
+    void PaintFrame(Graphics g)
+    {
         try
         {
-            using (var g = Graphics.FromHwnd(Handle))
             {
                 int w = Width, h = Height, bw = Theme.Px(28);
                 var box = new Rectangle(w - bw, 1, bw - 1, h - 2);
@@ -1042,8 +1082,9 @@ class Choice : ComboBox
     }
     protected override void OnDrawItem(DrawItemEventArgs e)
     {
-        if (e.Index < 0) return;
         bool edit = (e.State & DrawItemState.ComboBoxEdit) != 0;
+        if (edit) { Invalidate(); return; }   // (the closed field: drawn with the rest of it, in WndProc)
+        if (e.Index < 0) return;
         bool sel = (e.State & DrawItemState.Selected) != 0 && !edit;
         using (var b = new SolidBrush(sel ? Theme.Selected : Theme.Card)) e.Graphics.FillRectangle(b, e.Bounds);
         var r = e.Bounds;

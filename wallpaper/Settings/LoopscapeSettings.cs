@@ -187,7 +187,7 @@ class SettingsForm : Form
         KeyPreview = true;
         try { Icon = Icon.ExtractAssociatedIcon(Path.Combine(Files.ExeDir, "Loopscape.exe")); } catch { }
         try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
-        Thumbs.Owner = this;
+        Thumbs.Owner = content;
         Thumbs.Max = new Size(Theme.Px(360), Theme.Px(203));
 
         side.Dock = DockStyle.Left;
@@ -228,7 +228,7 @@ class SettingsForm : Form
         poll.Interval = 1000;
         poll.Tick += delegate { Poll(); };
         poll.Start();
-        Resize += delegate { maxButton.Invalidate(); if (WindowState != FormWindowState.Minimized) RebuildSoon(); };
+        Resize += delegate { maxButton.Invalidate(); if (WindowState != FormWindowState.Minimized && content.Width != builtWidth) RebuildSoon(); };
         FormClosing += delegate { SaveSpeeds(); if (saveCityNow != null) saveCityNow(); poll.Stop(); link.Dispose(); };
         KeyDown += (s, e) =>
         {
@@ -268,9 +268,15 @@ class SettingsForm : Form
     }
 
     [DllImport("user32.dll")] static extern bool RedrawWindow(IntPtr hwnd, IntPtr rect, IntPtr region, uint flags);
+    [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam);
 
+    // While the sidebar and the page are frozen (they count as hidden then), the window doesn't paint over them
+    bool holdPaint;
+    [DllImport("user32.dll")] static extern bool ValidateRect(IntPtr hwnd, IntPtr rect);
     protected override void WndProc(ref Message m)
     {
+        if (holdPaint && m.Msg == 0x0014) { m.Result = (IntPtr)1; return; }   // WM_ERASEBKGND
+        if (holdPaint && m.Msg == 0x000F) { ValidateRect(Handle, IntPtr.Zero); m.Result = IntPtr.Zero; return; }   // WM_PAINT
         const int WM_NCCALCSIZE = 0x83, HTCLIENT = 1, HTCAPTION = 2, HTTOP = 12, HTTOPLEFT = 13, HTTOPRIGHT = 14, HTLEFT = 10, HTRIGHT = 11;
         if (m.Msg == 0x47)   // WM_WINDOWPOSCHANGED
         {
@@ -520,8 +526,49 @@ class SettingsForm : Form
     void Rebuild() { Rebuild(false); }
     void Rebuild(bool top)
     {
-        Point scroll = content.AutoScrollPosition;
+        // Nothing is drawn while the page is taken down and laid out again: it changes on screen in one go
+        // (else it flickers: blank, then scrolled to the top, then back)
         string focus = ActiveControl != null && content.ContainsFocus ? ActiveControl.Name : null;
+        bool frozen = Freeze(content);
+        try { RebuildPage(top); }
+        finally
+        {
+            if (frozen) SendMessage(content.Handle, 0x000B, (IntPtr)1, IntPtr.Zero);   // WM_SETREDRAW on
+            // (once drawing is back on: a window that isn't drawn can't take the focus; before the redraw, so
+            // the page shows up with its focus in one go)
+            if (!string.IsNullOrEmpty(focus))   // (a control with no name is not looked up: Find refuses an empty name)
+            {
+                var found = content.Controls.Find(focus, true);
+                if (found.Length > 0) found[0].Focus();
+            }
+            if (frozen) Redraw(content);
+        }
+    }
+
+    // Stops a panel drawing until it's put back together (WM_SETREDRAW): true if it did
+    bool Freeze(Control c)
+    {
+        if (!c.IsHandleCreated || !c.Visible) return false;
+        SendMessage(c.Handle, 0x000B, IntPtr.Zero, IntPtr.Zero);
+        return true;
+    }
+    // Draws it again, every control inside it into one picture first (WS_EX_COMPOSITED, for this draw only), so the
+    // screen never catches it half done
+    void Redraw(Control c)
+    {
+        int ex = GetWindowLong(c.Handle, -20);   // GWL_EXSTYLE
+        bool set = (ex & 0x02000000) == 0;
+        if (set) SetWindowLong(c.Handle, -20, ex | 0x02000000);
+        try { RedrawWindow(c.Handle, IntPtr.Zero, IntPtr.Zero, 0x1 | 0x4 | 0x400 | 0x80 | 0x100); }   // INVALIDATE | ERASE | FRAME | ALLCHILDREN | UPDATENOW
+        finally { if (set) SetWindowLong(c.Handle, -20, ex); }
+    }
+    [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr hwnd, int index);
+    [DllImport("user32.dll")] static extern int SetWindowLong(IntPtr hwnd, int index, int value);
+    int builtWidth = -1;   // the page's width when it was last laid out
+    void RebuildPage(bool top)
+    {
+        builtWidth = content.Width;
+        Point scroll = content.AutoScrollPosition;
         content.SuspendLayout();
         var old = new List<Control>();
         foreach (Control c in content.Controls) old.Add(c);
@@ -554,11 +601,6 @@ class SettingsForm : Form
         NoMnemonics(content);   // names may hold "&" (Sun & moon, a profile's name): shown as it is
         content.ResumeLayout(true);
         if (!top) content.AutoScrollPosition = new Point(-scroll.X, -scroll.Y);
-        if (!string.IsNullOrEmpty(focus))   // (a control with no name is not looked up: Find refuses an empty name)
-        {
-            var found = content.Controls.Find(focus, true);
-            if (found.Length > 0) found[0].Focus();
-        }
     }
 
     static void NoMnemonics(Control parent)
@@ -1481,6 +1523,7 @@ class SettingsForm : Form
             bar.Value = Math.Max(MinSpeed, Math.Min(MaxSpeed, (int)Math.Round(Speed(n) * 100)));
             var shown = new Label { Text = SpeedLabel(bar.Value), AutoSize = false, Width = Theme.Px(56), ForeColor = Theme.Text, TextAlign = ContentAlignment.MiddleRight };
             var reset = Button("Reset", null);
+            reset.Name = "speedreset:" + n;
             // a narrow window: a shorter slider, so the label beside it ("Halftone moon speed") still fits
             bar.Width = Math.Max(Theme.Px(120), Math.Min(Theme.Px(220), width - Theme.Px(170) - shown.Width - reset.Width - Theme.Px(32)));
             var holder = new Panel { Size = new Size(bar.Width + shown.Width + reset.Width + Theme.Px(16), Math.Max(bar.Height, reset.Height)), BackColor = Theme.Back };
@@ -1642,18 +1685,46 @@ class SettingsForm : Form
     {
         if (look == Theme.WindowFont) return true;
         if (!Theme.SaveWindowFont(look)) { Say("Couldn't save the window font.", true); return false; }
-        Theme.MakeFonts(look);
-        Font = Theme.Body;
-        side.SuspendLayout();
-        var old = new List<Control>();
-        foreach (Control c in side.Controls) old.Add(c);
-        side.Controls.Clear();
-        foreach (Control c in old) c.Dispose();
-        navs.Clear();
-        BuildSide();
-        foreach (var kv in navs) ((NavButton)kv.Value).Current = kv.Key == page;
-        side.ResumeLayout();
-        Say("", false);
+        // (after the dropdown's own event: the page it's on is built again; this is the only rebuild for it, the
+        // usual one after a change is held back)
+        rebuildQueued = true;
+        BeginInvoke((MethodInvoker)delegate
+        {
+            rebuildQueued = false;
+            string focus = ActiveControl != null && content.ContainsFocus ? ActiveControl.Name : null;
+            holdPaint = true;
+            bool sideFrozen = Freeze(side), pageFrozen = Freeze(content);
+            try
+            {
+                Theme.MakeFonts(look);
+                Font = Theme.Body;
+                side.SuspendLayout();
+                var old = new List<Control>();
+                foreach (Control c in side.Controls) old.Add(c);
+                side.Controls.Clear();
+                foreach (Control c in old) c.Dispose();
+                navs.Clear();
+                BuildSide();
+                foreach (var kv in navs) ((NavButton)kv.Value).Current = kv.Key == page;
+                side.ResumeLayout();
+                RebuildPage(false);
+            }
+            finally
+            {
+                if (sideFrozen) SendMessage(side.Handle, 0x000B, (IntPtr)1, IntPtr.Zero);   // WM_SETREDRAW on
+                if (pageFrozen) SendMessage(content.Handle, 0x000B, (IntPtr)1, IntPtr.Zero);
+                holdPaint = false;
+                if (!string.IsNullOrEmpty(focus))   // (the font dropdown: built again, it keeps the focus)
+                {
+                    var found = content.Controls.Find(focus, true);
+                    if (found.Length > 0) found[0].Focus();
+                }
+                if (pageFrozen) Redraw(content);
+                if (sideFrozen) Redraw(side);
+                Invalidate(false);
+            }
+            Say("", false);
+        });
         return true;
     }
 
