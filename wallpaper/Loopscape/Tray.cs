@@ -157,7 +157,7 @@ static partial class Loopscape
                     : ini.TryGetValue("alwaysAnimate", out v) && IsTrue(v);
         var force = new System.Windows.Forms.ToolStripMenuItem("Never pause");
         force.Checked = always;
-        force.ToolTipText = "Keep the wallpaper moving on battery and behind full-screen windows (uses more battery)";
+        force.ToolTipText = "Keeps wallpaper moving on battery and behind full-screen windows (uses more battery)";
         force.Click += delegate
         {
             if (!always) userPaused = false;   // turning it on also resumes a paused wallpaper

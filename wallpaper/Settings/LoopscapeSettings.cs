@@ -668,7 +668,7 @@ class SettingsForm : Form
             {
                 ready = false;
                 modal++;
-                string typed = Ask.Text(this, label, "Height above the bottom of the screen, in pixels (0 to 400):", cur, 3);
+                string typed = Ask.Text(this, label, "Height above screen bottom, in pixels (0 to 400):", cur, 3);
                 modal--;
                 int n;
                 if (typed != null && int.TryParse(typed, NumberStyles.None, CultureInfo.InvariantCulture, out n) && n >= 0 && n <= 400) v = n.ToString(CultureInfo.InvariantCulture);
@@ -835,7 +835,7 @@ class SettingsForm : Form
         var next = Button("Next wallpaper", delegate
         {
             var r = Command("next", false, "Loopscape isn't running, so there's no wallpaper to change.");
-            if (r.Ok) Say("Changing the wallpaper...", false);
+            if (r.Ok) Say("Changing wallpaper...", false);
         });
         next.Primary = true;
         // taller when the lines about it need the room (a rotation, what's next, paused)
@@ -857,9 +857,9 @@ class SettingsForm : Form
             if (v == null || !Set("panel", "WallpaperMode", v)) rotSwitch.On = !rotSwitch.On;
             RebuildSoon();
         };
-        Row("Rotate through the styles", "Right-click a style to leave it out", rotSwitch,
+        Row("Rotate styles", "Right-click a style to skip it", rotSwitch,
             mode == "rotate" && keep == null ? "Pick a style below instead" : null);
-        Toggle("AutoPlace", "Move widgets to suit each wallpaper", null, "0", null);
+        Toggle("AutoPlace", "Arrange widgets per wallpaper", null, "0", null);
         groupStarted = true;
 
         var ex = Excluded();
@@ -881,7 +881,7 @@ class SettingsForm : Form
         if (yours.Count > 0)
         {
             Heading("More styles");
-            AddText("Not in the rotation. Pick one to play it.", Theme.Sub);
+            AddText("Not in rotation. Pick one to play it.", Theme.Sub);
             var tiles = new List<Tile>();
             foreach (string s in yours) tiles.Add(StyleTile(s, mode, ex, ts, null));
             Grid(tiles);
@@ -917,8 +917,8 @@ class SettingsForm : Form
             // only what's out of the ordinary is marked (every day and night style is in the rotation unless left out)
             Badge = !here ? "Download" : inRotation && ex.Contains(id) ? "Left out" : null,
         };
-        t.AccessibleDescription = !here ? "Downloads when picked" : !inRotation ? "Not in the rotation"
-                                : ex.Contains(id) ? "Left out of the rotation" : "In the rotation";
+        t.AccessibleDescription = !here ? "Downloads when picked" : !inRotation ? "Not in rotation"
+                                : ex.Contains(id) ? "Left out of rotation" : "In rotation";
         EventHandler pick = delegate
         {
             if (id == WallMode()) return;
@@ -933,7 +933,7 @@ class SettingsForm : Form
         {
             var menu = new DarkMenu();
             menu.Add("Play " + StyleInfo.Pretty(id), pick);
-            menu.Add(ex.Contains(id) ? "Put back in the rotation" : "Leave out of the rotation", delegate
+            menu.Add(ex.Contains(id) ? "Put back in rotation" : "Leave out of rotation", delegate
             {
                 var set = Excluded();
                 if (!set.Remove(id)) set.Add(id);
@@ -971,13 +971,13 @@ class SettingsForm : Form
     static readonly string[] ColorStyles = { "halftone", "riso", "moon", "code-rain" };
     class CustomInfo { public string[] Names; public int[] Swatch; public string Note; public string[] Original; }
     static readonly Dictionary<string, CustomInfo> Custom = new Dictionary<string, CustomInfo> {
-        { "halftone", new CustomInfo { Names = new[] { "Back", "1", "2", "3", "4", "5" }, Swatch = new[] { 3, 4, 6 }, Note = "The background, then the dots from dark (1) to light (5)",
+        { "halftone", new CustomInfo { Names = new[] { "Back", "1", "2", "3", "4", "5" }, Swatch = new[] { 3, 4, 6 }, Note = "Background, then dots from dark (1) to light (5)",
                                       Original = new[] { "030408", "03050f", "051a4c", "0f52a6", "73b2e0", "edf2e0" } } },
-        { "riso", new CustomInfo { Names = new[] { "Paper", "Ink 1", "Ink 2" }, Swatch = new[] { 1, 2, 3 }, Note = "The paper and the two inks printed on it",
+        { "riso", new CustomInfo { Names = new[] { "Paper", "Ink 1", "Ink 2" }, Swatch = new[] { 1, 2, 3 }, Note = "Paper and two inks",
                                   Original = new[] { "f5f0e3", "f5437d", "0c8491" } } },
-        { "moon", new CustomInfo { Names = new[] { "Sky", "Dark", "Light" }, Swatch = new[] { 1, 2, 3 }, Note = "The sky, then the moon's dots from dark to light",
+        { "moon", new CustomInfo { Names = new[] { "Sky", "Dark", "Light" }, Swatch = new[] { 1, 2, 3 }, Note = "Sky, then moon dots from dark to light",
                                   Original = new[] { "030408", "4c5c8f", "f2f0db" } } },
-        { "code-rain", new CustomInfo { Names = new[] { "Back", "1", "2", "3", "4", "5" }, Swatch = new[] { 3, 4, 6 }, Note = "The background, then the letters from dim (1) to bright (5)",
+        { "code-rain", new CustomInfo { Names = new[] { "Back", "1", "2", "3", "4", "5" }, Swatch = new[] { 3, 4, 6 }, Note = "Background, then letters from dim (1) to bright (5)",
                                        Original = new[] { "05090a", "05090a", "254d40", "44846b", "78bb97", "cbe8cc" } } },
     };
     // Ready-made gradients for the custom colours: name, then Halftone's, Riso waves', Halftone moon's and (when it
@@ -1391,7 +1391,7 @@ class SettingsForm : Form
         Pick("WallRotateMinutes", "Change every", null,
              new[] { "15", "15 minutes", "30", "30 minutes", "60", "1 hour", "120", "2 hours", "240", "4 hours" }, "60", null);
         Pick("WallNight", "Night styles", null, new[] { "fixed", "19:00 – 07:00", "sun", "Sunset to sunrise" }, "fixed", null);
-        Toggle("WallWeather", "Match the weather", "Rainy styles when it rains", "0", null);
+        Toggle("WallWeather", "Match weather", "Rainy styles when it rains", "0", null);
         Heading("Pausing");
         Pick("WallOnBattery", "On battery", null, new[] { "pause", "Pause", "play", "Keep playing", "static", "Still image" }, "pause",
              always ? "Never pause is on" : null);
@@ -1436,9 +1436,9 @@ class SettingsForm : Form
 
     void BuildLive()
     {
-        Heading("Drawing styles live");
+        Heading("Live drawing");
         string on = IniValue("liveStyles", "false").ToLowerInvariant();
-        Setting("liveStyles", "Draw styles live", "Sharper, uses more graphics power",
+        Setting("liveStyles", "Live-drawn styles", "Sharper, uses more graphics power",
                 new[] { "true", "On", "false", "Off" }, () => on == "true" || on == "1" || on == "yes" ? "true" : "false",
                 v => Settle(link.Send("save live " + v, true), "ini", "liveStyles", v), null);
         var styles = LiveStyles();
@@ -1474,7 +1474,7 @@ class SettingsForm : Form
             bar.MouseUp += delegate { dragging = false; SaveSpeed(n); };
             bar.KeyUp += delegate { dragging = false; SaveSpeed(n); };
             reset.Click += delegate { bar.Value = 100; shown.Text = SpeedLabel(100); unsavedSpeeds[n] = bar; SaveSpeed(n); };
-            Row(StyleInfo.Pretty(n) + " speed", "1.00× is the original", holder, null);
+            Row(StyleInfo.Pretty(n) + " speed", "1.00× is original speed", holder, null);
         }
     }
 
@@ -1511,11 +1511,11 @@ class SettingsForm : Form
 
     // ================= Widgets =================
     static readonly string[][] WidgetList = {
-        new[] { "Clock", "Clock", "Time, date and the weather", "1" },
+        new[] { "Clock", "Clock", "Time, date and weather", "1" },
         new[] { "WiFi", "Wi-Fi", "Network name and signal", "1" },
-        new[] { "NowShowing", "Now showing", "The wallpaper's name and controls", "1" },
-        new[] { "SunMoon", "Sun & moon", "The sun's arc and the moon's phase", "0" },
-        new[] { "Rain", "Rain", "Rain or snow in the next 3 hours", "0" },
+        new[] { "NowShowing", "Now showing", "Wallpaper name and controls", "1" },
+        new[] { "SunMoon", "Sun & moon", "Sun's arc and moon phase", "0" },
+        new[] { "Rain", "Rain", "Rain or snow, next 3 hours", "0" },
         new[] { "System", "System", "Processor, memory and free space", "0" },
         new[] { "Calendar", "Calendar", "This month, today ringed", "0" },
     };
@@ -1582,7 +1582,7 @@ class SettingsForm : Form
                 new[] { "0", "Off", "24", "Within 24 px", "48", "Within 48 px", "96", "Within 96 px" },
                 () => Inc("SnapEnabled", "1") == "0" ? "0" : Inc("SnapRadius", "48"),
                 v => v == "0" ? Set("panel", "SnapEnabled", "0") : Set("panel", "SnapRadius", v) && Set("panel", "SnapEnabled", "1"), null);
-        Setting("SnapGrid", "Snap to a grid", null,
+        Setting("SnapGrid", "Snap to grid", null,
                 new[] { "0", "Off", "12", "12 px", "24", "24 px", "48", "48 px" },
                 () => Inc("SnapGrid", "1") == "0" ? "0" : Inc("SnapGridSize", "24"),
                 v => v == "0" ? Set("panel", "SnapGrid", "0") : Set("panel", "SnapGridSize", v) && Set("panel", "SnapGrid", "1"),
@@ -1590,7 +1590,7 @@ class SettingsForm : Form
         Toggle("MatchWidths", "Same width when stacked", null, "1", null);
         Pick("SnapBottomMargin", "Lowest snap spot", null,
              new[] { "76", "Above taskbar (76 px)", "28", "Over taskbar (28 px)", "8", "Screen edge (8 px)", "#custom", "Custom height..." }, "76", null);
-        Toggle("TopBarBuffer", "Leave room for a top bar", null, "0", null);
+        Toggle("TopBarBuffer", "Leave room for top bar", null, "0", null);
     }
 
     // ================= Look =================
@@ -1602,9 +1602,9 @@ class SettingsForm : Form
         bool boost = Inc("TextBoost", "0") != "0";
         Heading("Readability");
         Pick("PanelAlpha", "Dark box behind widgets", null, new[] { "0", "Off", "110", "Light", "150", "Medium", "200", "Dark" }, "0", null);
-        Toggle("TextPills", "Dark pill behind text", null, "0", panel ? "Off while the dark box is on" : null);
-        Setting("TextColorMode", "Text colour follows the wallpaper", null, new[] { "smooth", "On", "off", "Off" },
-                () => Inc("TextColorMode", "off") == "off" ? "off" : "smooth", null, panel ? "Off while the dark box is on" : null);
+        Toggle("TextPills", "Dark pill behind text", null, "0", panel ? "Off while dark box is on" : null);
+        Setting("TextColorMode", "Text colour follows wallpaper", null, new[] { "smooth", "On", "off", "Off" },
+                () => Inc("TextColorMode", "off") == "off" ? "off" : "smooth", null, panel ? "Off while dark box is on" : null);
         Pick("TextBoost", "Text boost", null, new[] {
             "0", "Off", "1", "Soft shadow", "2", "Drop shadow", "3", "Halo", "4", "Outline + halo", "5", "Bold + outline", "6", "Strongest" }, "0", null);
         Pick("TextEffect", "Text effect", null, new[] { "Shadow", "Shadow", "Border", "Outline", "None", "None" }, "Shadow",
@@ -1613,7 +1613,7 @@ class SettingsForm : Form
         Pick("WidgetScale", "Widget size", null, new[] {
             "0", "Auto (" + (AutoWidgetScale() * 100).ToString("0", CultureInfo.InvariantCulture) + "%)", "1", "100%", "1.25", "125%", "1.5", "150%",
             "1.75", "175%", "2", "200%", "2.5", "250%" }, "0", null);
-        Toggle("AnimateWeather", "Animate the weather icon", null, "0", null);
+        Toggle("AnimateWeather", "Animated weather icon", null, "0", null);
     }
 
     // The size Auto picks here, as Scale.inc works it out: the screen height over 1080, in steps of 0.25 from 1 to 3

@@ -129,11 +129,11 @@ This month with today circled. Scroll over it to see other months. The week star
 
 ### Placement, views and looks
 
-**Placement.** Each wallpaper style suggests a calm spot for the widgets. Turn on Settings → Wallpaper → *Move widgets to suit each wallpaper* and they move there when the style changes (it's off by default). Drop a widget near a screen spot, or next to another widget's edge or corners, and it snaps there; anywhere else it lines up on a grid. Widgets stacked on each other move together and share one width. The calendar stacks only in its Simple view; its full month stands on its own. On the right side of the screen, the widgets line up with the right edge: Sun & Moon and Rain right-align their text, the calendar right-aligns its heading and details (the grid of days stays as it is), and the clock and Now Showing mirror their layout. Settings → Options sets how close a drop has to land to snap, a grid for drops that land elsewhere, matching widths, the height of the bottom snap spots (above the taskbar, over it, at the screen edge, or any number of pixels), and room for a bar at the top of the screen so widgets stay below it.
+**Placement.** Each wallpaper style suggests a calm spot for the widgets. Turn on Settings → Wallpaper → *Arrange widgets per wallpaper* and they move there when the style changes (it's off by default). Drop a widget near a screen spot, or next to another widget's edge or corners, and it snaps there; anywhere else it lines up on a grid. Widgets stacked on each other move together and share one width. The calendar stacks only in its Simple view; its full month stands on its own. On the right side of the screen, the widgets line up with the right edge: Sun & Moon and Rain right-align their text, the calendar right-aligns its heading and details (the grid of days stays as it is), and the clock and Now Showing mirror their layout. Settings → Options sets how close a drop has to land to snap, a grid for drops that land elsewhere, matching widths, the height of the bottom snap spots (above the taskbar, over it, at the screen edge, or any number of pixels), and room for a bar at the top of the screen so widgets stay below it.
 
 **Views.** Middle-click a widget, or right-click it, to pick a view. Every widget has Full and Simple; the Clock also has Compact and Time only, and Network has Speeds.
 
-**Readability.** Settings → Look controls how the text stands out from the wallpaper. *Dark box behind widgets* does what it says. With the box off, *Dark pill behind text* puts a pill behind each line, and *Text colour follows the wallpaper* turns the text light or dark to suit the wallpaper. *Text boost* adds anything from a soft shadow to a bold outline.
+**Readability.** Settings → Look controls how the text stands out from the wallpaper. *Dark box behind widgets* does what it says. With the box off, *Dark pill behind text* puts a pill behind each line, and *Text colour follows wallpaper* turns the text light or dark to suit the wallpaper. *Text boost* adds anything from a soft shadow to a bold outline.
 
 **Size.** Settings → Look → *Widget size* makes the widgets bigger. On *Auto* they grow with the screen: 100% up to 1080p, 125% at 1440p, 200% at 4K. You can also pick a fixed size from 100% to 250%.
 
@@ -145,8 +145,8 @@ Click the Loopscape tray icon to open the settings window, or right-click it for
 
 ### Pick and rotate styles
 
-- **Pick a style:** Settings → Wallpaper, or the tray menu's *Change wallpaper*. Right-click a style in Settings to leave it out of rotation. *Rotate through the styles* on the same page switches between rotating and keeping one style.
-- **Rotate day/night:** changes style every hour by default (Settings → Playback → *Change every*). Night styles take over at a set time or from sunset to sunrise. With *Match the weather* on, rain brings Rainy window, a clear night brings Halftone moon, and overcast or foggy skies bring clouds.
+- **Pick a style:** Settings → Wallpaper, or the tray menu's *Change wallpaper*. Right-click a style in Settings to leave it out of rotation. *Rotate styles* on the same page switches between rotating and keeping one style.
+- **Rotate day/night:** changes style every hour by default (Settings → Playback → *Change every*). Night styles take over at a set time or from sunset to sunrise. With *Match weather* on, rain brings Rainy window, a clear night brings Halftone moon, and overcast or foggy skies bring clouds.
 - **Skip to the next style:** Win+Alt+N, the Now Showing widget, or a widget's right-click menu.
 
 ### Battery and performance
@@ -161,7 +161,7 @@ Click the Loopscape tray icon to open the settings window, or right-click it for
 
 - **Weather location:** Settings → Options → *Weather*. Type a city and press Enter, or use Windows location.
 - **Clock format, date format and temperature unit:** Settings → Options.
-- **Live styles (new, off by default):** Settings → Playback → *Draw styles live* lets styles that support it be drawn live by the graphics chip instead of played from their video: sharp at any size, and the loop never shows a seam. Each live style has a speed slider that changes it as you drag. Its colour options work as they do for the video.
+- **Live styles (new, off by default):** Settings → Playback → *Live-drawn styles* lets styles that support it be drawn live by the graphics chip instead of played from their video: sharp at any size, and the loop never shows a seam. Each live style has a speed slider that changes it as you drag. Its colour options work as they do for the video.
 - **Start with Windows:** a checkbox in the tray menu (also in Task Manager → Startup apps).
 - **Advanced settings:** `%USERPROFILE%\Loopscape\Loopscape.ini`. It's commented, and changes apply on their own.
 
