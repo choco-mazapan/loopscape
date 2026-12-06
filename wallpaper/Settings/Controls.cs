@@ -133,6 +133,22 @@ static class Theme
         try { DwmSetWindowAttribute(f.Handle, 13, ref v, 4); } catch { }
     }
     // Dark scroll bars on a scrolling panel
+    // The pointing hand from the user's own cursor scheme (WinForms' Cursors.Hand is a built-in copy that ignores it)
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr LoadCursor(IntPtr instance, IntPtr name);
+    static Cursor hand;
+    public static Cursor Hand
+    {
+        get
+        {
+            if (hand == null)
+            {
+                IntPtr h = IntPtr.Zero;
+                try { h = LoadCursor(IntPtr.Zero, (IntPtr)32649); } catch { }   // IDC_HAND
+                hand = h != IntPtr.Zero ? new Cursor(h) : Cursors.Hand;
+            }
+            return hand;
+        }
+    }
     public static void DarkScrollBars(Control c)
     {
         c.HandleCreated += delegate { try { SetWindowTheme(c.Handle, "DarkMode_Explorer", null); } catch { } };
@@ -180,11 +196,11 @@ class Drawn : Control
                  ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor, true);
         BackColor = Color.Transparent;
         ForeColor = Theme.Text;
-        Cursor = Cursors.Hand;
+        Cursor = Theme.Hand;
     }
     protected override void OnMouseEnter(EventArgs e) { hot = true; Invalidate(); base.OnMouseEnter(e); }
     protected override void OnMouseLeave(EventArgs e) { hot = false; Invalidate(); base.OnMouseLeave(e); }
-    protected override void OnEnabledChanged(EventArgs e) { Cursor = Enabled ? Cursors.Hand : Cursors.Default; Invalidate(); base.OnEnabledChanged(e); }
+    protected override void OnEnabledChanged(EventArgs e) { Cursor = Enabled ? Theme.Hand : Cursors.Default; Invalidate(); base.OnEnabledChanged(e); }
 }
 
 // ---- the window's own title bar: a strip along the top you can drag, with minimize, maximize and close ----
