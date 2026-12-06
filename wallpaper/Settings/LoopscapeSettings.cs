@@ -657,6 +657,8 @@ class SettingsForm : Form
             c.Items.Add(CustomLabel(key, cur));
         }
         c.SelectedIndex = sel;
+        // wide enough for its longest choice (Retro's wide letters), never narrower than the rest
+        foreach (object it in c.Items) c.Width = Math.Max(c.Width, TextRenderer.MeasureText(it.ToString(), c.Font).Width + Theme.Px(44));
         if (c.Preview != null) c.DropDownHeight = c.Items.Count * Theme.Px(44) + 2;   // every level at once, no scrolling
         bool ready = true;
         c.SelectedIndexChanged += delegate
@@ -1597,7 +1599,7 @@ class SettingsForm : Form
 
         // this window's own look, not the widgets' (kept by the window, so it needs no Loopscape)
         Heading("Window");
-        Setting("WindowFont", "Font", null, new[] { "readable", "Readable", "retro", "Retro" },
+        Setting("WindowFont", "Font", null, new[] { "readable", "Readable (Atkinson)", "retro", "Retro (Departure Mono)" },
                 () => Theme.WindowFont, SwitchWindowFont, null);
     }
 

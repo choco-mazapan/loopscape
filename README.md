@@ -161,7 +161,7 @@ Click the Loopscape tray icon to open the settings window, or right-click it for
 
 - **Weather location:** Settings → Options → *Weather*. Type a city and press Enter, or use Windows location.
 - **Clock format, date format and temperature unit:** Settings → Options.
-- **The settings window's own font:** Settings → Options → *Window* → *Font*. *Readable* (the default) or *Retro*, with dotted headings and pixel text.
+- **The settings window's own font:** Settings → Options → *Window* → *Font*. *Readable (Atkinson)*, the default, or *Retro (Departure Mono)*, with pixel text and dotted Doto headings.
 - **Live styles (new, off by default):** Settings → Playback → *Live-drawn styles* lets styles that support it be drawn live by the graphics chip instead of played from their video: sharp at any size, and the loop never shows a seam. Each live style has a speed slider that changes it as you drag. Its colour options work as they do for the video.
 - **Start with Windows:** a checkbox in the tray menu (also in Task Manager → Startup apps).
 - **Advanced settings:** `%USERPROFILE%\Loopscape\Loopscape.ini`. It's commented, and changes apply on their own.
