@@ -220,7 +220,7 @@ class SettingsForm : Form
         poll.Tick += delegate { Poll(); };
         poll.Start();
         Resize += delegate { maxButton.Invalidate(); if (WindowState != FormWindowState.Minimized) RebuildSoon(); };
-        FormClosing += delegate { SaveSpeeds(); poll.Stop(); link.Dispose(); };
+        FormClosing += delegate { SaveSpeeds(); if (saveCityNow != null) saveCityNow(); poll.Stop(); link.Dispose(); };
         KeyDown += (s, e) =>
         {
             // Ctrl+Tab / Ctrl+Shift+Tab: next / previous page
@@ -1510,6 +1510,8 @@ class SettingsForm : Form
         string v = SpeedValue(bar.Value);
         Settle(link.Send("save speed " + name + " " + v, true), "ini", "liveSpeed." + name, v);
     }
+    Action saveCityNow;   // the Options page's city box, saved as the window closes (BuildOptions)
+
     void SaveSpeeds() { foreach (string n in new List<string>(unsavedSpeeds.Keys)) SaveSpeed(n); dragging = false; }
 
     System.Windows.Forms.Timer speedTimer;
@@ -1577,6 +1579,7 @@ class SettingsForm : Form
         string before = city.Text;
         Action saveCity = () =>
         {
+            if (city.IsDisposed) return;   // (the page was laid out again since)
             string v = city.Text.Trim();
             if (v == before) return;
             if (!Regex.IsMatch(v, @"^[\p{L}\p{N} ,.'\-]{0,80}$")) { Say("A city can have letters, numbers, spaces and , . ' - only.", true); return; }
@@ -1589,6 +1592,7 @@ class SettingsForm : Form
         };
         city.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; saveCity(); RebuildSoon(); } };
         city.Leave += delegate { saveCity(); };
+        saveCityNow = saveCity;   // a city typed and the window closed without Enter is saved too
         // (only asked for when the weather is for a typed city)
         if (!windows) Row("City", "e.g. Paris, France, then Enter", city, null);
         else city.Dispose();
