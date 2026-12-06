@@ -33,27 +33,29 @@ static class Theme
     public static int Px(float logical) { return (int)Math.Round(logical * Scale); }
 
     // Windows 11's ramp, in points at 96 dpi: body 10.5 (14 px), hints 9, group headings and the page title semibold
-    // Names, titles and headings in Space Grotesk, the widgets' own font (from the skin's Fonts folder; Segoe UI
-    // Semibold if it isn't there); everything you read at length in Segoe UI
+    // Names, titles and headings in Space Grotesk, the widgets' own font; everything you read in Atkinson Hyperlegible
+    // Next, made to keep look-alike letters apart (both from the skin's Fonts folder; Segoe UI if they aren't there)
     public static Font Body, Small, Bold, Head, Title, Logo, Name;
     public static void MakeFonts()
     {
-        Body = new Font("Segoe UI", 10f);
-        Small = new Font("Segoe UI", 9f);
-        Bold = new Font("Segoe UI Semibold", 10f);
-        var brand = Bundled("SpaceGrotesk-Medium.ttf");
+        var read = Bundled("AtkinsonHyperlegibleNext-Regular.ttf", "Atkinson Hyperlegible Next");
+        var readBold = Bundled("AtkinsonHyperlegibleNext-SemiBold.ttf", "Atkinson Hyperlegible Next Semi");   // (its family has only "bold")
+        Body = read != null ? new Font(read, 10f) : new Font("Segoe UI", 10f);
+        Small = read != null ? new Font(read, 9f) : new Font("Segoe UI", 9f);
+        Bold = readBold != null ? new Font(readBold, 10f, readBold.IsStyleAvailable(FontStyle.Regular) ? FontStyle.Regular : FontStyle.Bold) : new Font("Segoe UI Semibold", 10f);
+        var brand = Bundled("SpaceGrotesk-Medium.ttf", "Space Grotesk Medium");
         Head = brand != null ? new Font(brand, 11f) : new Font("Segoe UI Semibold", 10.5f);
         Title = brand != null ? new Font(brand, 18f) : new Font("Segoe UI Semibold", 17f);
         Logo = brand != null ? new Font(brand, 16f) : new Font("Segoe UI Semibold", 15f);
         Name = brand != null ? new Font(brand, 15f) : new Font("Segoe UI Semibold", 14f);
     }
 
-    // A font file of the widgets', for this window only: GDI+ gets it from a private collection, and GDI (which
+    // A bundled font file, for this window only: GDI+ gets it from a private collection, and GDI (which
     // draws WinForms text) from a private registration, so both find it by name
     static readonly PrivateFontCollection bundled = new PrivateFontCollection();
     [System.Runtime.InteropServices.DllImport("gdi32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
     static extern int AddFontResourceEx(string file, uint flags, IntPtr reserved);
-    static FontFamily Bundled(string file)
+    static FontFamily Bundled(string file, string family)
     {
         try
         {
@@ -62,8 +64,7 @@ static class Theme
             int before = bundled.Families.Length;
             bundled.AddFontFile(path);
             if (bundled.Families.Length == before || AddFontResourceEx(path, 0x10, IntPtr.Zero) == 0) return null;   // FR_PRIVATE
-            string want = Path.GetFileNameWithoutExtension(file).Replace("SpaceGrotesk", "Space Grotesk").Replace("-Regular", "").Replace("-", " ");
-            foreach (var f in bundled.Families) if (f.Name == want) return f;
+            foreach (var f in bundled.Families) if (f.Name == family) return f;
             return null;
         }
         catch { return null; }

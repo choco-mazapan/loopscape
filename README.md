@@ -272,4 +272,4 @@ Then push a `v*` tag on `main`, such as `git tag v1.1.0 && git push origin v1.1.
 
 ## License
 
-[MIT](LICENSE). The bundled fonts, Space Grotesk and Geist Pixel, keep their own licenses (see `rainmeter/Loopscape/@Resources/Fonts`). Third-party components are listed in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
+[MIT](LICENSE). The bundled fonts, Space Grotesk, Geist Pixel and Atkinson Hyperlegible Next, keep their own licenses (see `rainmeter/Loopscape/@Resources/Fonts`). Third-party components are listed in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
