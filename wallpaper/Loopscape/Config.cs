@@ -160,8 +160,10 @@ static partial class Loopscape
     // one Loopscape must not steer (or quit) the other's mpv.
     static readonly string PipeName = "loopscape-" + Process.GetCurrentProcess().SessionId;
     const string LegacyPipeName = "loopscape";   // used by versions before the session number was added
+    // the players on several monitors fade at the same time, each on its own thread (Program.cs OnAllPlayers)
+    static readonly object LogGate = new object();
     static void Log(string msg)
     {
-        try { File.AppendAllText(Path.Combine(Dir, "Loopscape.log"), DateTime.Now.ToString("s") + " " + msg + Environment.NewLine); } catch { }
+        lock (LogGate) try { File.AppendAllText(Path.Combine(Dir, "Loopscape.log"), DateTime.Now.ToString("s") + " " + msg + Environment.NewLine); } catch { }
     }
 }

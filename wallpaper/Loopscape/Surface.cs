@@ -29,16 +29,19 @@ static partial class Loopscape
         public int Width { get { return Bounds.R - Bounds.L; } }
         public int Height { get { return Bounds.B - Bounds.T; } }
         Thread thread;
+        uint threadId;
         int createError;
 
-        public static Surface Create(IntPtr parent, RECT bounds)
+        // hidden: made without WS_VISIBLE, for the caller to place and show (SlideUnder)
+        public static Surface Create(IntPtr parent, RECT bounds, bool quiet = false, bool hidden = false)
         {
             var s = new Surface();
             s.Parent = parent; s.Bounds = bounds;
             var ready = new ManualResetEvent(false);
             s.thread = new Thread(delegate ()
             {
-                s.Host = CreateHostWindow(parent, bounds);
+                s.threadId = GetCurrentThreadId();
+                s.Host = CreateHostWindow(parent, bounds, hidden);
                 if (s.Host == IntPtr.Zero) s.createError = Marshal.GetLastWin32Error();
                 ready.Set();
                 if (s.Host == IntPtr.Zero) return;
@@ -49,8 +52,50 @@ static partial class Loopscape
             s.thread.Start();
             ready.WaitOne(5000);
             if (s.Host == IntPtr.Zero) { Log("could not create the wallpaper window (error " + s.createError + ")"); return null; }
-            Log("wallpaper window " + Describe(bounds));
+            if (!quiet) Log("wallpaper window " + Describe(bounds));
             return s;
+        }
+
+        // Swaps the window for a fresh one in the same place (the old one is closed). For a window a live renderer was
+        // killed in: Windows refuses every later renderer on it (LiveLaunch.Stop). Nothing may be playing in it.
+        // False if no new window could be made (the old one stays).
+        public bool Renew()
+        {
+            var fresh = Create(Parent, Bounds);
+            if (fresh == null) return false;
+            Destroy();
+            Host = fresh.Host;
+            thread = fresh.thread;
+            threadId = fresh.threadId;
+            return true;
+        }
+
+        // For a change of player without the moment a new mpv window shows nothing (the desktop picture, until its first
+        // frame): makes a fresh window in the same place, just under this one and hidden by it, and moves this Surface
+        // onto it. Returns the old window, still showing what draws in it, to be put away (Hide, Destroy) once the new
+        // one shows something. Null if no window could be made (nothing changed).
+        public Surface SlideUnder()
+        {
+            // made hidden and shown only once it is "after" (under) this one, so it never covers it, not even briefly
+            var fresh = Create(Parent, Bounds, true, true);
+            if (fresh == null) return null;
+            if (!SetWindowPos(fresh.Host, Host, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW))
+            {
+                Log("couldn't place a new wallpaper window under the old one (error " + Marshal.GetLastWin32Error() + ")");
+                fresh.Destroy();
+                return null;
+            }
+            var old = new Surface { Parent = Parent, Bounds = Bounds, Host = Host, thread = thread, threadId = threadId };
+            Host = fresh.Host;
+            thread = fresh.thread;
+            threadId = fresh.threadId;
+            return old;
+        }
+
+        public void Hide()
+        {
+            if (Host != IntPtr.Zero && IsWindow(Host))
+                SetWindowPos(Host, IntPtr.Zero, 0, 0, 0, 0, SWP_HIDEWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
         }
 
         // Moves and resizes the window (its mpv follows, see HostProc)
@@ -76,15 +121,17 @@ static partial class Loopscape
         public void Destroy()
         {
             if (Host != IntPtr.Zero && IsWindow(Host)) PostMessage(Host, WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+            // already gone with Explorer's window it sat in: its thread got no WM_DESTROY to end on, so end it directly
+            else if (threadId != 0) PostThreadMessage(threadId, WM_QUIT, IntPtr.Zero, IntPtr.Zero);
             if (thread != null && !thread.Join(2000)) Log("wallpaper window thread did not stop");
             Host = IntPtr.Zero;
         }
     }
 
-    const uint WM_DESTROY = 0x0002, WM_SIZE = 0x0005, WM_CLOSE = 0x0010, WM_ERASEBKGND = 0x0014;
+    const uint WM_DESTROY = 0x0002, WM_SIZE = 0x0005, WM_CLOSE = 0x0010, WM_QUIT = 0x0012, WM_ERASEBKGND = 0x0014;
     const uint WS_CHILD = 0x40000000, WS_VISIBLE = 0x10000000, WS_CLIPCHILDREN = 0x02000000;
     const uint WS_EX_NOACTIVATE = 0x08000000;
-    const uint SWP_NOZORDER = 0x0004, SWP_NOACTIVATE = 0x0010;
+    const uint SWP_NOSIZE = 0x0001, SWP_NOMOVE = 0x0002, SWP_NOZORDER = 0x0004, SWP_NOACTIVATE = 0x0010, SWP_SHOWWINDOW = 0x0040, SWP_HIDEWINDOW = 0x0080;
     const string HostClass = "LoopscapeWallpaper";
 
     delegate IntPtr WndProc(IntPtr h, uint msg, IntPtr w, IntPtr l);
@@ -92,7 +139,7 @@ static partial class Loopscape
     static readonly object hostClassGate = new object();
     static bool hostClassRegistered;
 
-    static IntPtr CreateHostWindow(IntPtr parent, RECT bounds)
+    static IntPtr CreateHostWindow(IntPtr parent, RECT bounds, bool hidden)
     {
         IntPtr module = GetModuleHandle(null);
         lock (hostClassGate)
@@ -109,7 +156,7 @@ static partial class Loopscape
             }
         }
         var p = ClientPoint(parent, bounds);
-        return CreateWindowEx(WS_EX_NOACTIVATE, HostClass, "", WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN,
+        return CreateWindowEx(WS_EX_NOACTIVATE, HostClass, "", WS_CHILD | (hidden ? 0 : WS_VISIBLE) | WS_CLIPCHILDREN,
             p.X, p.Y, bounds.R - bounds.L, bounds.B - bounds.T, parent, IntPtr.Zero, module, IntPtr.Zero);
     }
 
@@ -162,7 +209,9 @@ static partial class Loopscape
     [DllImport("user32.dll")] static extern IntPtr DispatchMessage(ref MSG m);
     [DllImport("user32.dll")] static extern void PostQuitMessage(int code);
     [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
-    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hgt, uint flags);
+    [DllImport("user32.dll")] static extern bool PostThreadMessage(uint thread, uint msg, IntPtr w, IntPtr l);
+    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll", SetLastError = true)] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hgt, uint flags);
     [DllImport("user32.dll")] static extern int MapWindowPoints(IntPtr from, IntPtr to, ref POINT p, int count);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr GetModuleHandle(string name);
 }

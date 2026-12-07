@@ -1,7 +1,7 @@
 -- The Settings panel's keyboard handling (settings.lua Key, called by Loopscape.exe's SettingsKeys.cs): scrolling, the
 -- open list's keys, and the outline Tab moves from button to button
 
-local TABS = { 'Wallpaper', 'Colors', 'Rotation', 'Widgets', 'Config', 'Look', 'Profiles' }
+local TABS = { 'Wallpaper', 'Colors', 'Rotation', 'Widgets', 'Config', 'Look', 'Profiles', 'Credits' }
 
 local function panel(t)
   local skin = t.load('Settings')
@@ -252,7 +252,7 @@ return {
     local function chosen(style) return (var(skin, 'WallColors') or ''):match(style .. ':([%w%-]+)') end
     run(skin, "ShowTab('Colors')")
     run(skin, 'PickColorStyle(2)')   -- riso: grey steps would be black paper, on which no ink prints
-    run(skin, 'PickColor(7)')
+    run(skin, 'PickColor(8)')   -- Custom (after the seven presets)
     t.check(chosen('riso') == 'custom-f5f0e3-f5437d-0c8491', 'riso Custom should start from the original colours, got ' .. tostring(chosen('riso')))
   end },
 
@@ -273,7 +273,7 @@ return {
     run(skin, "ShowTab('Colors')")
     run(skin, 'PickColorStyle(1)')   -- halftone: a background and five dot colours
     t.check(not shown('MeterCChip1'), 'the chips should be hidden until Custom is picked')
-    run(skin, 'PickColor(7)')
+    run(skin, 'PickColor(8)')   -- Custom (after the seven presets)
     local id = chosen('halftone') or ''
     t.check(id:match('^custom%-%x%x%x%x%x%x' .. string.rep('%-%x%x%x%x%x%x', 5) .. '$') ~= nil,
       'Custom should store six hex codes for halftone, stored ' .. id)
@@ -297,12 +297,12 @@ return {
     -- a preset, then Custom again: the custom colours come back
     run(skin, 'PickColor(2)')
     t.check(not shown('MeterCChip1'), 'the chips should hide for a preset')
-    run(skin, 'PickColor(7)')
+    run(skin, 'PickColor(8)')   -- Custom (after the seven presets)
     t.check(chosen('halftone') == before, 'picking Custom again should bring back the last custom colours')
 
     -- riso has three colours; a broken value shows the original colours' tile lit and no chips
     run(skin, 'PickColorStyle(2)')
-    run(skin, 'PickColor(7)')
+    run(skin, 'PickColor(8)')   -- Custom (after the seven presets)
     t.check((chosen('riso') or ''):match('^custom%-%x+%-%x+%-%x+$') ~= nil, 'riso custom should have three colours')
     t.check(not shown('MeterCChip4'), 'riso should show only three chips')
     skin:setVariable('WallColors', 'halftone:custom-040208-08040f-2a0f52-7a32b0-e08ad0-fbe8f0!,riso:custom-123456,moon:original')
@@ -326,7 +326,7 @@ return {
     run(skin, "ShowTab('Colors')")
     run(skin, 'PickColorStyle(1)')
     t.check(shown('MeterColorGradients') and shown('MeterColorSaved'), 'Gradients and Saved colours should show for halftone')
-    run(skin, 'PickColor(7)')
+    run(skin, 'PickColor(8)')   -- Custom (after the seven presets)
 
     -- the picker: opens on a chip at its colour, a click in the square and on the strip, Use puts it on the chip
     run(skin, 'PickerOpen(2)')

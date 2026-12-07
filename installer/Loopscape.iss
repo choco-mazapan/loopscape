@@ -5,7 +5,7 @@
 ; existing Loopscape; Update Loopscape (wallpaper\Loopscape\InstallerUpdate.cs) downloads it when a release has it.
 ;
 ; What it changes (README "What it changes on your PC"):
-;   %LOCALAPPDATA%\Programs\Loopscape     the program (Loopscape.exe, mpv, styles.json)
+;   %LOCALAPPDATA%\Programs\Loopscape     the program (Loopscape.exe, mpv, styles.json, the live renderer)
 ;   %USERPROFILE%\Loopscape                 videos, stills, Loopscape.ini (kept on upgrade)
 ;   Documents\Rainmeter\Skins\Loopscape        the widgets (Settings.inc and the widget layouts in
 ;                                              @Resources\Layout kept on upgrade)
@@ -181,8 +181,14 @@ begin
     Exec(ExpandConstant('{app}\Loopscape.exe'), '--quit', '', SW_HIDE, ewWaitUntilTerminated, rc);
   // in case it didn't exit
   if ProcessIdToSessionId(GetCurrentProcessId, session) <> 0 then
+  begin
     Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM Loopscape.exe /FI "SESSION eq ' + IntToStr(session) + '"', '',
-         SW_HIDE, ewWaitUntilTerminated, rc)
+         SW_HIDE, ewWaitUntilTerminated, rc);
+    // the settings window too, or LoopscapeSettings.exe can't be replaced. It saves every change as it's made, so
+    // closing it loses nothing.
+    Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM LoopscapeSettings.exe /FI "SESSION eq ' + IntToStr(session) + '"', '',
+         SW_HIDE, ewWaitUntilTerminated, rc);
+  end
   else
     Log('Couldn''t read this Windows session''s number; not force-stopping Loopscape');
 end;

@@ -1,0 +1,1316 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Text;
+using System.IO;
+using System.Threading;
+using System.Windows.Forms;
+
+// The settings window's look: its colours, and the few controls drawn by hand (tiles, switches, buttons, colour chips)
+// so the window is dark all through and reads as one piece with the widgets.
+static class Theme
+{
+    public static readonly Color Back = Color.FromArgb(27, 29, 34);
+    public static readonly Color Side = Color.FromArgb(20, 22, 26);
+    public static readonly Color Card = Color.FromArgb(37, 40, 47);
+    public static readonly Color Hover = Color.FromArgb(48, 52, 61);
+    public static readonly Color Selected = Color.FromArgb(44, 62, 104);
+    public static readonly Color Accent = Color.FromArgb(96, 146, 255);
+    public static readonly Color Text = Color.FromArgb(236, 238, 242);
+    public static readonly Color Sub = Color.FromArgb(150, 156, 168);
+    public static readonly Color Faint = Color.FromArgb(95, 100, 110);
+    public static readonly Color Line = Color.FromArgb(48, 51, 58);
+    public static readonly Color Warn = Color.FromArgb(240, 170, 90);
+    // the edge of a field or an off switch: 3:1 on the page and on a card (WCAG's minimum for a control's outline)
+    public static readonly Color Stroke = Color.FromArgb(106, 114, 128);
+    public static readonly Color StrokeHot = Color.FromArgb(121, 131, 145);
+    // text on the accent colour (6:1; white on it is under 3:1), and a hint on a selected tile (5.9:1)
+    public static readonly Color OnAccent = Color.FromArgb(20, 22, 26);
+    public static readonly Color SubOnSelected = Color.FromArgb(188, 195, 207);
+
+    public static float Scale = 1;
+    public static int Px(float logical) { return (int)Math.Round(logical * Scale); }
+
+    // Windows 11's ramp, in points at 96 dpi: body 10.5 (14 px), hints 9, group headings and the page title semibold
+    // Two looks, picked under Options > Window font (kept in windowfont.txt, this window's own preference):
+    // Readable: names, titles and headings in Space Grotesk, the widgets' own font; everything you read in Atkinson
+    //   Hyperlegible Next, made to keep look-alike letters apart.
+    // Retro: names, titles and headings in Doto's dots (big sizes only, its dots break up small); everything else in
+    //   the pixel font Departure Mono (one weight, so bold text is the same font).
+    // All from the skin's Fonts folder; Segoe UI if they aren't there.
+    public static Font Body, Small, Bold, Head, Title, Logo, Name;
+    public static string WindowFont = "readable";
+    public static void MakeFonts() { MakeFonts(Pref("windowfont.txt", "readable", "readable", "retro")); }
+    public static bool SaveWindowFont(string look) { return SavePref("windowfont.txt", look); }
+
+    // The window's own preferences (font, logo): one word each in a small file beside Loopscape's state
+    public static string Pref(string file, string def, params string[] allowed)
+    {
+        try
+        {
+            string p = Path.Combine(Files.State, file);
+            if (File.Exists(p)) { string v = File.ReadAllText(p).Trim(); if (Array.IndexOf(allowed, v) >= 0) return v; }
+        }
+        catch { }
+        return def;
+    }
+    public static bool SavePref(string file, string value)
+    {
+        try { Directory.CreateDirectory(Files.State); File.WriteAllText(Path.Combine(Files.State, file), value); return true; }
+        catch { return false; }
+    }
+    public static void MakeFonts(string look)
+    {
+        WindowFont = look == "retro" ? "retro" : "readable";
+        FontFamily read, readBold, brand;
+        if (WindowFont == "retro")
+        {
+            read = readBold = Bundled("DepartureMono-Regular.ttf", "Departure Mono");
+            brand = Bundled("Doto-Black.ttf", "Doto Black");
+        }
+        else
+        {
+            read = Bundled("AtkinsonHyperlegibleNext-Regular.ttf", "Atkinson Hyperlegible Next");
+            readBold = Bundled("AtkinsonHyperlegibleNext-SemiBold.ttf", "Atkinson Hyperlegible Next Semi");   // (its family has only "bold")
+            brand = Bundled("SpaceGrotesk-Medium.ttf", "Space Grotesk Medium");
+        }
+        bool retro = WindowFont == "retro";
+        Body = read != null ? new Font(read, 10f) : new Font("Segoe UI", 10f);
+        Small = read != null ? new Font(read, 9f) : new Font("Segoe UI", 9f);
+        Bold = readBold != null ? new Font(readBold, 10f, readBold.IsStyleAvailable(FontStyle.Regular) ? FontStyle.Regular : FontStyle.Bold) : new Font("Segoe UI Semibold", 10f);
+        Head = brand != null ? new Font(brand, retro ? 16f : 11f) : new Font("Segoe UI Semibold", 10.5f);
+        Title = brand != null ? new Font(brand, retro ? 30f : 18f) : new Font("Segoe UI Semibold", 17f);
+        Logo = brand != null ? new Font(brand, retro ? 21f : 16f) : new Font("Segoe UI Semibold", 15f);
+        Name = brand != null ? new Font(brand, retro ? 21f : 15f) : new Font("Segoe UI Semibold", 14f);
+    }
+
+    // A bundled font file, for this window only: GDI+ gets it from a private collection, and GDI (which
+    // draws WinForms text) from a private registration, so both find it by name
+    static readonly PrivateFontCollection bundled = new PrivateFontCollection();
+    [System.Runtime.InteropServices.DllImport("gdi32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    static extern int AddFontResourceEx(string file, uint flags, IntPtr reserved);
+    static readonly Dictionary<string, FontFamily> loaded = new Dictionary<string, FontFamily>();
+    static FontFamily Bundled(string file, string family)
+    {
+        FontFamily had;
+        if (loaded.TryGetValue(file, out had)) return had;   // (each file is added once; switching looks asks again)
+        return loaded[file] = Load(file, family);
+    }
+    static FontFamily Load(string file, string family)
+    {
+        try
+        {
+            string path = Path.Combine(Path.Combine(Files.Res, "Fonts"), file);
+            if (!File.Exists(path)) return null;
+            int before = bundled.Families.Length;
+            bundled.AddFontFile(path);
+            if (bundled.Families.Length == before || AddFontResourceEx(path, 0x10, IntPtr.Zero) == 0) return null;   // FR_PRIVATE
+            foreach (var f in bundled.Families) if (f.Name == family) return f;
+            return null;
+        }
+        catch { return null; }
+    }
+
+    [System.Runtime.InteropServices.DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
+    [System.Runtime.InteropServices.DllImport("uxtheme.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] static extern int SetWindowTheme(IntPtr hwnd, string app, string idList);
+
+    // A dark title bar (Windows 10 2004 and later use 20, earlier builds 19; older Windows ignores both)
+    public static void DarkTitle(Form f)
+    {
+        f.HandleCreated += delegate
+        {
+            int on = 1;
+            try { if (DwmSetWindowAttribute(f.Handle, 20, ref on, 4) != 0) DwmSetWindowAttribute(f.Handle, 19, ref on, 4); } catch { }
+        };
+    }
+    // Hidden from the screen (DWM cloak, Windows 8 and later) while still laid out and drawn: the settings window stays
+    // cloaked until everything in it has been drawn once, so it never shows white boxes where its parts are still due
+    public static void Cloak(Form f, bool on)
+    {
+        int v = on ? 1 : 0;
+        try { DwmSetWindowAttribute(f.Handle, 13, ref v, 4); } catch { }
+    }
+    // Dark scroll bars on a scrolling panel
+    // The pointing hand from the user's own cursor scheme (WinForms' Cursors.Hand is a built-in copy that ignores it)
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr LoadCursor(IntPtr instance, IntPtr name);
+    static Cursor hand;
+    public static Cursor Hand
+    {
+        get
+        {
+            if (hand == null)
+            {
+                IntPtr h = IntPtr.Zero;
+                try { h = LoadCursor(IntPtr.Zero, (IntPtr)32649); } catch { }   // IDC_HAND
+                hand = h != IntPtr.Zero ? new Cursor(h) : Cursors.Hand;
+            }
+            return hand;
+        }
+    }
+    public static void DarkScrollBars(Control c)
+    {
+        c.HandleCreated += delegate { try { SetWindowTheme(c.Handle, "DarkMode_Explorer", null); } catch { } };
+    }
+
+    public static GraphicsPath Round(Rectangle r, int radius)
+    {
+        var p = new GraphicsPath();
+        int d = Math.Max(1, radius * 2);
+        if (d > r.Height) d = r.Height;
+        if (d > r.Width) d = r.Width;
+        p.AddArc(r.X, r.Y, d, d, 180, 90);
+        p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+        p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+        p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+        p.CloseFigure();
+        return p;
+    }
+
+    public static void Smooth(Graphics g)
+    {
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+    }
+
+    public static Color Parse(string hex)
+    {
+        hex = (hex ?? "").Trim().TrimStart('#');
+        int v;
+        if (hex.Length == 6 && int.TryParse(hex, System.Globalization.NumberStyles.HexNumber, null, out v))
+            return Color.FromArgb((v >> 16) & 255, (v >> 8) & 255, v & 255);
+        return Color.Gray;
+    }
+}
+
+// A control drawn by hand, without flicker
+class Drawn : Control
+{
+    protected bool hot;
+    public Drawn()
+    {
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint |
+                 ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor, true);
+        BackColor = Color.Transparent;
+        ForeColor = Theme.Text;
+        Cursor = Theme.Hand;
+    }
+    protected override void OnMouseEnter(EventArgs e) { hot = true; Invalidate(); base.OnMouseEnter(e); }
+    protected override void OnMouseLeave(EventArgs e) { hot = false; Invalidate(); base.OnMouseLeave(e); }
+    protected override void OnEnabledChanged(EventArgs e) { Cursor = Enabled ? Theme.Hand : Cursors.Default; Invalidate(); base.OnEnabledChanged(e); }
+}
+
+// ---- the window's own title bar: a strip along the top you can drag, with minimize, maximize and close ----
+
+static class Chrome
+{
+    public const int WM_NCHITTEST = 0x84, HTTRANSPARENT = -1;
+    public static int CaptionH { get { return Theme.Px(32); } }
+    // the icon font Windows draws its own caption buttons with (Windows 11; Windows 10 has the older one)
+    static string glyphFont;
+    public static string GlyphFont
+    {
+        get
+        {
+            if (glyphFont == null)
+            {
+                glyphFont = "Segoe MDL2 Assets";
+                using (var fonts = new InstalledFontCollection())
+                    foreach (var f in fonts.Families) if (f.Name == "Segoe Fluent Icons") { glyphFont = f.Name; break; }
+            }
+            return glyphFont;
+        }
+    }
+}
+
+// The strip: clicks on it fall through to the window, which treats them as its title bar (drag, double-click to
+// maximize, right-click for the window menu, snapping to the screen's edges)
+class CaptionStrip : Panel
+{
+    public CaptionStrip() { Height = Chrome.CaptionH; DoubleBuffered = true; BackColor = Theme.Back; }
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == Chrome.WM_NCHITTEST) { m.Result = (IntPtr)Chrome.HTTRANSPARENT; return; }
+        base.WndProc(ref m);
+    }
+}
+
+// A panel, or a label, whose top strip is part of the title bar (the sidebar runs up to the top edge)
+class TopPanel : Panel
+{
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == Chrome.WM_NCHITTEST)
+        {
+            var p = PointToClient(new Point((short)((long)m.LParam & 0xFFFF), (short)(((long)m.LParam >> 16) & 0xFFFF)));
+            if (p.Y < Chrome.CaptionH - Top) { m.Result = (IntPtr)Chrome.HTTRANSPARENT; return; }
+        }
+        base.WndProc(ref m);
+    }
+}
+class TopLabel : Label
+{
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == Chrome.WM_NCHITTEST) { m.Result = (IntPtr)Chrome.HTTRANSPARENT; return; }
+        base.WndProc(ref m);
+    }
+}
+
+// The sidebar's "Loopscape", drawn moving (Options > Window > Logo). It arrives as pixel rain: pixels fall and pile
+// up into the letters, which then turn into the chosen look (when the window opens, and again when the look or the
+// font changes). Wallpaper ink fills the letters with the
+// playing wallpaper's colours, left to right as they are on screen, drifting slowly. Sky window shows a small sky
+// through them that follows the clock: dawn, day, dusk and night, clouds by day and stars by night. Still is plain
+// text. It moves only while the window is in front (30 frames a second, this small box only); otherwise it holds
+// still. Clicks and drags go through to the window, as on the title bar.
+class AnimatedLogo : Control
+{
+    string mode = "still";
+    public Func<string> StillPath;   // the playing wallpaper's picture, for Wallpaper ink
+    readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 33 };
+    readonly Stopwatch clock = Stopwatch.StartNew();
+    GraphicsPath path;
+    Bitmap scene;
+    Color[] ink;
+    string inkFor;
+    int ticks;
+    Form form;
+
+    public AnimatedLogo()
+    {
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+        Text = "Loopscape";
+        AccessibleName = "Loopscape";
+        AccessibleRole = AccessibleRole.StaticText;
+        TabStop = false;
+        timer.Tick += delegate
+        {
+            if (++ticks % 90 == 1) RefreshInk();   // the wallpaper may have changed (every 3 seconds)
+            Invalidate();
+        };
+    }
+
+    public string Mode
+    {
+        get { return mode; }
+        set { mode = value == "ink" || value == "sky" ? value : "still"; inkFor = null; retries = 0; StartIntro(); RefreshInk(); Run(); }
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        if (form == null)   // (attached once, even if the handle is made again)
+        {
+            form = FindForm();
+            if (form != null) { form.Activated += OnActivated; form.Deactivate += OnDeactivate; active = Form.ActiveForm == form; form.Resize += OnFormChanged; form.VisibleChanged += OnFormChanged; }
+        }
+        RefreshInk();
+        Run();
+    }
+    void OnFormChanged(object sender, EventArgs e) { Run(); }
+    // Windows' own word for "in front" (Form.ActiveForm asks which window has the foreground, and a window that
+    // opened behind another and is clicked later is never activated again, so it would never start moving)
+    bool active;
+    void OnActivated(object sender, EventArgs e) { active = true; Run(); }
+    void OnDeactivate(object sender, EventArgs e) { active = false; Run(); }
+
+    protected override void OnVisibleChanged(EventArgs e) { base.OnVisibleChanged(e); Run(); }
+
+    void Run()
+    {
+        // the rain plays as soon as the window shows; the look keeps moving only while the window is in front
+        bool shown = form != null && form.Visible && form.WindowState != FormWindowState.Minimized && Visible;
+        bool go = shown && (introOn || (mode != "still" && active));
+        if (timer.Enabled != go) timer.Enabled = go;
+        // the clock stops with the animation, so coming back carries on where it left off
+        if (go) { clock.Start(); if (introOn) intro.Start(); } else { clock.Stop(); intro.Stop(); }
+        Invalidate();
+    }
+
+    protected override void OnFontChanged(EventArgs e) { DropPath(); base.OnFontChanged(e); }
+    protected override void OnSizeChanged(EventArgs e) { DropPath(); base.OnSizeChanged(e); }
+    void DropPath()
+    {
+        if (path != null) { path.Dispose(); path = null; }
+        if (scene != null) { scene.Dispose(); scene = null; }
+        drops = null;
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == Chrome.WM_NCHITTEST) { m.Result = (IntPtr)Chrome.HTTRANSPARENT; return; }
+        base.WndProc(ref m);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            timer.Dispose();
+            StopRetry();
+            if (form != null) { form.Activated -= OnActivated; form.Deactivate -= OnDeactivate; form.Resize -= OnFormChanged; form.VisibleChanged -= OnFormChanged; }
+            DropPath();
+        }
+        base.Dispose(disposing);
+    }
+
+    // The word as a shape, its cap tops Px(10) down from the top
+    GraphicsPath Letters()
+    {
+        if (path != null) return path;
+        var f = Font ?? Theme.Logo;
+        path = new GraphicsPath();
+        path.AddString(Text, f.FontFamily, (int)f.Style, f.SizeInPoints * Theme.Scale * 96f / 72f, PointF.Empty, StringFormat.GenericTypographic);
+        var b = path.GetBounds();
+        using (var m = new Matrix()) { m.Translate(Theme.Px(1) - b.Left, Theme.Px(10) - b.Top); path.Transform(m); }
+        return path;
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.Clear(BackColor);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        var p = Letters();
+        float t = (float)clock.Elapsed.TotalSeconds;
+        if (introOn && timer.Enabled)
+        {
+            float u = (float)intro.Elapsed.TotalSeconds;
+            if (u < IntroEnd) { PaintRain(g, p, u, t); return; }
+            introOn = false; intro.Stop(); Run();
+            RefreshInk();   // (the timer may have stopped: a picture still loading gets its retry now)
+        }
+        // (not showing yet: the rain waits, and the letters show as they'll end up)
+        PaintLook(g, p, t);
+    }
+
+    void PaintLook(Graphics g, GraphicsPath p, float t)
+    {
+        if (mode == "ink" && ink != null) PaintInk(g, p, t);
+        else if (mode == "sky") PaintSky(g, p, t);
+        else using (var b = new SolidBrush(Theme.Text)) g.FillPath(b, p);
+    }
+
+    // ---- pixel rain ----
+
+    const float IntroEnd = 3.3f;
+    readonly Stopwatch intro = new Stopwatch();
+    bool introOn;
+    List<float[]> drops;   // each: x, y where it lands, when it starts to fall, the height it falls from
+    float dropSize;
+
+    void StartIntro() { introOn = true; intro.Reset(); }
+    // From the start again (the window shows only once it is drawn: the rain starts as it comes on screen)
+    public void Replay() { StartIntro(); Run(); }
+
+    List<float[]> Drops(GraphicsPath p)
+    {
+        if (drops != null) return drops;
+        drops = new List<float[]>();
+        var b = p.GetBounds();
+        float step = Theme.Px(Theme.WindowFont == "retro" ? 2.4f : 3f);
+        dropSize = step * 0.85f;
+        var rnd = new Random(5);
+        for (float y = b.Top + step / 2; y < b.Bottom; y += step)
+            for (float x = b.Left + step / 2; x < b.Right; x += step)
+                if (p.IsVisible(x, y))
+                    drops.Add(new[] { x, y, (x - b.Left) / Math.Max(1, b.Width) * 1.3f + (float)rnd.NextDouble() * 0.6f, -Theme.Px(6) - (float)rnd.NextDouble() * Theme.Px(40) });
+        return drops;
+    }
+
+    // Pixels fall (left to right, a little at random), land, and then the letters fade in under them
+    void PaintRain(Graphics g, GraphicsPath p, float u, float t)
+    {
+        var list = Drops(p);
+        float into = Smooth(2.5f, 3.2f, u);
+        int a = (int)(255 * (1 - into));
+        if (into > 0)
+        {
+            // the look comes up from the sidebar colour, so it doesn't pop into the gaps between the pixels
+            PaintLook(g, p, t);
+            if (a > 0)
+                using (var veil = new SolidBrush(Color.FromArgb(a, BackColor)))
+                using (var edge = new Pen(veil.Color, 2f)) { g.FillPath(veil, p); g.DrawPath(edge, p); }   // (the sky's edge line too)
+        }
+        if (a <= 0) return;
+        g.SmoothingMode = SmoothingMode.None;
+        using (var falling = new SolidBrush(Color.FromArgb(a * 95 / 100, 140, 175, 255)))
+        using (var landed = new SolidBrush(Color.FromArgb(a, Theme.Text)))
+            foreach (var d in list)
+            {
+                float k = Math.Max(0, Math.Min(1, (u - d[2]) / 0.8f));
+                if (k <= 0) continue;
+                float y = d[3] + (d[1] - d[3]) * k * k;
+                g.FillRectangle(k < 1 ? falling : landed, d[0] - dropSize / 2, y - dropSize / 2, dropSize, dropSize);
+            }
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+    }
+
+    // ---- Wallpaper ink ----
+
+    void RefreshInk()
+    {
+        if (mode != "ink" || StillPath == null) return;
+        string still = null;
+        try { still = StillPath(); } catch { }
+        if (still == null) { ink = null; inkFor = null; return; }
+        string key = still;
+        try { key = still + "|" + File.GetLastWriteTimeUtc(still).Ticks; } catch { }   // (a picture made again under the same name)
+        if (key == inkFor && ink != null) return;
+        if (key != tried) { tried = key; retries = 0; }
+        var img = Thumbs.Get(still) as Bitmap;   // (null while it loads: asked again on the next check)
+        if (img == null) { if (!timer.Enabled) BeginRetry(); return; }
+        ink = Sample(img);
+        inkFor = key;
+        retries = 0;
+        Invalidate();
+    }
+    // The window isn't in front, so no ticks: look again once the picture has had time to load. One retry at a
+    // time, and only a few (a picture that can't be read stays plain until the next change).
+    System.Windows.Forms.Timer retry;
+    int retries;
+    string tried;
+    void BeginRetry()
+    {
+        if (retry != null || retries >= 8) return;
+        retries++;
+        retry = new System.Windows.Forms.Timer { Interval = 700 };
+        retry.Tick += delegate { StopRetry(); if (!IsDisposed) RefreshInk(); };
+        retry.Start();
+    }
+    void StopRetry() { if (retry != null) { retry.Dispose(); retry = null; } }
+
+    // Five colours across the picture, left to right, lifted to read on the dark sidebar
+    static Color[] Sample(Bitmap img)
+    {
+        const int n = 5;
+        var cols = new Color[n];
+        try
+        {
+            for (int i = 0; i < n; i++)
+            {
+                int r = 0, gr = 0, b = 0, k = 0;
+                for (int sx = 0; sx < 4; sx++)
+                    for (int sy = 0; sy < 6; sy++)
+                    {
+                        var c = img.GetPixel(Math.Min(img.Width - 1, (i * 4 + sx) * img.Width / (n * 4) + 1), Math.Min(img.Height - 1, (sy * 2 + 1) * img.Height / 12));
+                        r += c.R; gr += c.G; b += c.B; k++;
+                    }
+                cols[i] = Lift(Color.FromArgb(r / k, gr / k, b / k));
+            }
+        }
+        catch { return null; }
+        return cols;
+    }
+    static Color Lift(Color c)
+    {
+        float h = c.GetHue(), s = Math.Min(1f, c.GetSaturation() * 1.3f), l = Math.Max(0.6f, Math.Min(0.85f, c.GetBrightness() * 1.15f));
+        // HSL back to RGB
+        float q = l < 0.5f ? l * (1 + s) : l + s - l * s, p = 2 * l - q;
+        Func<float, int> ch = tc =>
+        {
+            tc = tc < 0 ? tc + 1 : tc > 1 ? tc - 1 : tc;
+            float v = tc < 1f / 6 ? p + (q - p) * 6 * tc : tc < 0.5f ? q : tc < 2f / 3 ? p + (q - p) * (2f / 3 - tc) * 6 : p;
+            return (int)Math.Round(Math.Max(0, Math.Min(1, v)) * 255);
+        };
+        float hh = h / 360f;
+        return Color.FromArgb(ch(hh + 1f / 3), ch(hh), ch(hh - 1f / 3));
+    }
+
+    void PaintInk(Graphics g, GraphicsPath p, float t)
+    {
+        var b = p.GetBounds();
+        float span = Math.Max(1, b.Width * 2), off = (t * Theme.Px(14)) % span;
+        // there and back again (c0..c4..c0), so the tiles meet without a seam
+        var list = new List<Color>(ink);
+        for (int i = ink.Length - 2; i >= 0; i--) list.Add(ink[i]);
+        var pos = new float[list.Count];
+        for (int i = 0; i < pos.Length; i++) pos[i] = i / (float)(pos.Length - 1);
+        using (var br = new LinearGradientBrush(new PointF(b.Left - off, 0), new PointF(b.Left - off + span, 0), ink[0], ink[0]))
+        {
+            br.InterpolationColors = new ColorBlend { Colors = list.ToArray(), Positions = pos };
+            br.WrapMode = WrapMode.Tile;
+            g.FillPath(br, p);
+        }
+    }
+
+    // ---- Sky window ----
+
+    static readonly Color NightTop = Color.FromArgb(52, 70, 150), NightLow = Color.FromArgb(92, 112, 190);
+    static readonly Color DayTop = Color.FromArgb(79, 157, 255), DayLow = Color.FromArgb(207, 232, 255);
+    static readonly Color GlowTop = Color.FromArgb(122, 74, 160), GlowLow = Color.FromArgb(255, 170, 120);
+    static Color Mix(Color a, Color b, float k)
+    {
+        k = Math.Max(0, Math.Min(1, k));
+        return Color.FromArgb((int)(a.R + (b.R - a.R) * k), (int)(a.G + (b.G - a.G) * k), (int)(a.B + (b.B - a.B) * k));
+    }
+    static float Smooth(float a, float b, float x) { float k = Math.Max(0, Math.Min(1, (x - a) / (b - a))); return k * k * (3 - 2 * k); }
+
+    void PaintSky(Graphics g, GraphicsPath p, float t)
+    {
+        var now = DateTime.Now;
+        float h = (float)now.TimeOfDay.TotalHours;
+        // sunrise and sunset through the year (northern mid-latitudes, near enough for a sky in a logo)
+        float season = (float)Math.Cos(2 * Math.PI * (now.DayOfYear - 172) / 365.0);
+        float rise = 6.5f - season, set = 18.5f + 1.5f * season;
+        float day = Smooth(rise - 0.5f, rise + 0.75f, h) * (1 - Smooth(set - 0.75f, set + 0.5f, h));
+        float glow = Math.Max(Math.Max(0, 1 - Math.Abs(h - rise)), Math.Max(0, 1 - Math.Abs(h - set)));
+        var b = p.GetBounds();
+        if (scene == null || scene.Width != Width || scene.Height != Height) { if (scene != null) scene.Dispose(); scene = new Bitmap(Math.Max(1, Width), Math.Max(1, Height)); }
+        using (var s = Graphics.FromImage(scene))
+        {
+            s.SmoothingMode = SmoothingMode.AntiAlias;
+            var top = Mix(Mix(NightTop, DayTop, day), GlowTop, glow * 0.5f);
+            var low = Mix(Mix(NightLow, DayLow, day), GlowLow, glow * 0.8f);
+            using (var sky = new LinearGradientBrush(new RectangleF(0, b.Top - 1, 1, b.Height + 2), top, low, 90f))
+                s.FillRectangle(sky, 0, 0, Width, Height);
+            // stars, twinkling
+            float night = 1 - day;
+            if (night > 0.05f)
+            {
+                var rnd = new Random(7);
+                for (int i = 0; i < 28; i++)
+                {
+                    float x = b.Left + (float)rnd.NextDouble() * b.Width, y = b.Top + (float)rnd.NextDouble() * b.Height;
+                    int a = (int)(255 * night * (0.55f + 0.45f * Math.Sin(t * 2 + i)));
+                    using (var br = new SolidBrush(Color.FromArgb(Math.Max(0, a), 255, 255, 255))) s.FillRectangle(br, x, y, Theme.Px(1.4f), Theme.Px(1.4f));
+                }
+            }
+            // the sun across the day, the moon across the night
+            bool up = h > rise && h < set;
+            float f = up ? (h - rise) / (set - rise) : ((h - set + 24) % 24) / (24 - (set - rise));
+            float bx = b.Left + b.Width * (0.05f + 0.9f * f), by = b.Top + b.Height * (0.75f - 0.6f * (float)Math.Sin(Math.PI * f));
+            float r = Theme.Px(5);
+            using (var br = new SolidBrush(up ? Color.FromArgb(255, 226, 122) : Color.FromArgb(244, 241, 220))) s.FillEllipse(br, bx - r, by - r, 2 * r, 2 * r);
+            // clouds drifting by, fainter at night
+            using (var br = new SolidBrush(Color.FromArgb((int)(235 * (0.3f + 0.7f * day)), 255, 255, 255)))
+                for (int n = 0; n < 3; n++)
+                {
+                    float cx = b.Left - Theme.Px(30) + ((n * Theme.Px(61) + t * Theme.Px(10)) % (b.Width + Theme.Px(60)));
+                    float cy = b.Top + b.Height * (0.2f + n * 0.25f);
+                    float u = Theme.Px(1);
+                    s.FillEllipse(br, cx - 6 * u, cy - 6 * u, 12 * u, 12 * u);
+                    s.FillEllipse(br, cx, cy - 10 * u, 14 * u, 14 * u);
+                    s.FillEllipse(br, cx + 9 * u, cy - 5 * u, 11 * u, 11 * u);
+                }
+        }
+        using (var tex = new TextureBrush(scene)) g.FillPath(tex, p);
+        // a faint edge, so the letters stay readable against a dark night sky
+        using (var pen = new Pen(Color.FromArgb(80, 255, 255, 255), 1f)) g.DrawPath(pen, p);
+    }
+}
+
+// Minimize, maximize/restore and close, drawn as Windows 11 draws them: a glyph, a light fill on hover, red for close
+class CaptionButton : Drawn
+{
+    public enum Kind { Minimize, Maximize, Close }
+    readonly Kind kind;
+    bool down;
+    public CaptionButton(Kind k)
+    {
+        kind = k;
+        Size = new Size(Theme.Px(46), Chrome.CaptionH);
+        Cursor = Cursors.Default;
+        TabStop = false;   // as Windows' own: Alt+Space has them for the keyboard
+        AccessibleRole = AccessibleRole.PushButton;
+        AccessibleName = k == Kind.Minimize ? "Minimize" : k == Kind.Close ? "Close" : "Maximize";
+    }
+    Form Owner { get { return FindForm(); } }
+    // the window's top edge runs over the buttons too, so the corner above close still resizes
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == Chrome.WM_NCHITTEST && Owner != null && Owner.WindowState != FormWindowState.Maximized
+            && PointToClient(new Point((short)((long)m.LParam & 0xFFFF), (short)(((long)m.LParam >> 16) & 0xFFFF))).Y < Theme.Px(6))
+        { m.Result = (IntPtr)Chrome.HTTRANSPARENT; return; }
+        base.WndProc(ref m);
+    }
+    protected override void OnMouseDown(MouseEventArgs e) { if (e.Button == MouseButtons.Left) { down = true; Invalidate(); } base.OnMouseDown(e); }
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        bool was = down;
+        down = false;
+        Invalidate();
+        base.OnMouseUp(e);
+        // only a release over the button counts (moving off it first cancels, as Windows' own do)
+        if (was && e.Button == MouseButtons.Left && ClientRectangle.Contains(e.Location)) Act();
+    }
+    protected override void OnMouseCaptureChanged(EventArgs e) { if (!Capture && down) { down = false; Invalidate(); } base.OnMouseCaptureChanged(e); }
+    void Act()
+    {
+        var f = Owner;
+        if (f == null) return;
+        if (kind == Kind.Minimize) f.WindowState = FormWindowState.Minimized;
+        else if (kind == Kind.Maximize) f.WindowState = f.WindowState == FormWindowState.Maximized ? FormWindowState.Normal : FormWindowState.Maximized;
+        else f.Close();
+    }
+    protected override AccessibleObject CreateAccessibilityInstance() { return new Access(this); }
+    class Access : ControlAccessibleObject
+    {
+        readonly CaptionButton b;
+        public Access(CaptionButton b) : base(b) { this.b = b; }
+        public override string Name
+        {
+            get
+            {
+                var f = b.Owner;
+                return b.kind == Kind.Maximize && f != null && f.WindowState == FormWindowState.Maximized ? "Restore" : b.AccessibleName;
+            }
+        }
+        public override string DefaultAction { get { return "Press"; } }
+        public override void DoDefaultAction() { b.BeginInvoke((MethodInvoker)b.Act); }
+    }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        var f = Owner;
+        bool active = f != null && Form.ActiveForm == f;
+        bool close = kind == Kind.Close;
+        if (hot || down)
+        {
+            Color fill = close ? (down ? Color.FromArgb(148, 30, 22) : Color.FromArgb(196, 43, 28))
+                               : Color.FromArgb(down ? 14 : 22, 255, 255, 255);
+            using (var b = new SolidBrush(fill)) g.FillRectangle(b, ClientRectangle);
+        }
+        string glyph = kind == Kind.Minimize ? "" : close ? ""
+                     : f != null && f.WindowState == FormWindowState.Maximized ? "" : "";
+        Color c = close && (hot || down) ? Color.White : active ? Theme.Text : Theme.Faint;
+        using (var font = new Font(Chrome.GlyphFont, 7.5f))
+            TextRenderer.DrawText(g, glyph, font, ClientRectangle, c, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+    }
+}
+
+// A rounded button: Text, and Primary for the accent colour
+class FlatButton : Drawn
+{
+    public bool Primary;
+    public FlatButton(string text)
+    {
+        Text = text;
+        Font = Theme.Body;
+        TabStop = true;
+        var size = TextRenderer.MeasureText(text, Font);
+        Size = new Size(size.Width + Theme.Px(28), Theme.Px(32));
+    }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        Theme.Smooth(g);
+        var r = new Rectangle(0, 0, Width - 1, Height - 1);
+        Color fill = !Enabled ? Color.FromArgb(32, 34, 40) : Primary ? (hot ? ControlPaint.Light(Theme.Accent, 0.15f) : Theme.Accent)
+                   : hot ? Theme.Hover : Theme.Card;
+        using (var p = Theme.Round(r, Theme.Px(6)))
+        using (var b = new SolidBrush(fill)) g.FillPath(b, p);
+        // focus: a ring that shows on a blue button as well as a grey one
+        if (Focused && ShowFocusCues)
+            using (var p = Theme.Round(new Rectangle(Theme.Px(2), Theme.Px(2), Width - 1 - Theme.Px(4), Height - 1 - Theme.Px(4)), Theme.Px(4)))
+            using (var pen = new Pen(Primary ? Theme.OnAccent : Theme.Accent, Theme.Px(1.5f))) g.DrawPath(pen, p);
+        TextRenderer.DrawText(g, Text, Font, r, Enabled ? (Primary ? Theme.OnAccent : Theme.Text) : Theme.Faint,
+                              TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+    }
+    protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+    protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
+    protected override bool IsInputKey(Keys k) { return k == Keys.Enter || k == Keys.Space || base.IsInputKey(k); }
+    protected override void OnKeyUp(KeyEventArgs e) { if (e.KeyCode == Keys.Enter || e.KeyCode == Keys.Space) OnClick(EventArgs.Empty); base.OnKeyUp(e); }
+}
+
+// An on/off switch
+class Switch : Drawn
+{
+    bool on;
+    public event EventHandler Toggled;
+    public Switch() { Size = new Size(Theme.Px(44), Theme.Px(24)); TabStop = true; AccessibleRole = AccessibleRole.CheckButton; }
+    public bool On { get { return on; } set { if (on == value) return; on = value; Invalidate(); AccessibilityNotifyClients(AccessibleEvents.StateChange, -1); } }
+    // screen readers hear whether it's on, and can flip it
+    protected override AccessibleObject CreateAccessibilityInstance() { return new SwitchAccess(this); }
+    class SwitchAccess : ControlAccessibleObject
+    {
+        readonly Switch s;
+        public SwitchAccess(Switch s) : base(s) { this.s = s; }
+        public override AccessibleRole Role { get { return AccessibleRole.CheckButton; } }
+        public override AccessibleStates State { get { return base.State | (s.on ? AccessibleStates.Checked : AccessibleStates.None); } }
+        public override string DefaultAction { get { return s.on ? "Turn off" : "Turn on"; } }
+        public override void DoDefaultAction() { if (s.Enabled) s.BeginInvoke((MethodInvoker)delegate { s.OnClick(EventArgs.Empty); }); }
+    }
+    protected override void OnClick(EventArgs e)
+    {
+        if (!Enabled) return;
+        on = !on;
+        Invalidate();
+        AccessibilityNotifyClients(AccessibleEvents.StateChange, -1);
+        if (Toggled != null) Toggled(this, e);
+        base.OnClick(e);
+    }
+    protected override bool IsInputKey(Keys k) { return k == Keys.Space || base.IsInputKey(k); }
+    protected override void OnKeyUp(KeyEventArgs e) { if (e.KeyCode == Keys.Space) OnClick(EventArgs.Empty); base.OnKeyUp(e); }
+    protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+    protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        Theme.Smooth(g);
+        // As Windows 11 draws it: off, an outline with a grey knob; on, the accent colour with a dark knob
+        int f = Theme.Px(2);
+        var r = new Rectangle(f, f, Width - 1 - 2 * f, Height - 1 - 2 * f);
+        if (on)
+        {
+            Color fill = !Enabled ? Color.FromArgb(52, 60, 80) : hot ? ControlPaint.Light(Theme.Accent, 0.15f) : Theme.Accent;
+            using (var p = Theme.Round(r, r.Height / 2))
+            using (var b = new SolidBrush(fill)) g.FillPath(b, p);
+        }
+        else
+            using (var p = Theme.Round(r, r.Height / 2))
+            using (var b = new SolidBrush(hot && Enabled ? Theme.Card : Theme.Back))
+            using (var pen = new Pen(!Enabled ? Theme.Line : hot ? Theme.StrokeHot : Theme.Stroke, Theme.Px(1)))
+            { g.FillPath(b, p); g.DrawPath(pen, p); }
+        if (Focused && ShowFocusCues)
+            using (var p = Theme.Round(new Rectangle(0, 0, Width - 1, Height - 1), (Height - 1) / 2))
+            using (var pen = new Pen(Color.White, Theme.Px(1.5f))) g.DrawPath(pen, p);
+        int k = r.Height - Theme.Px(hot && Enabled ? 8 : 10);
+        int inset = (r.Height - k) / 2;
+        int x = on ? r.Right - k - inset : r.X + inset;
+        Color knob = !Enabled ? Theme.Faint : on ? Theme.OnAccent : hot ? Theme.Text : Theme.Sub;
+        using (var b = new SolidBrush(knob)) g.FillEllipse(b, x, r.Y + inset, k, k);
+    }
+}
+
+// Thumbnails, read from disk on a worker thread and shrunk once, so the window opens at once
+static class Thumbs
+{
+    static readonly Dictionary<string, Image> done = new Dictionary<string, Image>(StringComparer.OrdinalIgnoreCase);
+    static readonly HashSet<string> queued = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    public static Control Owner;   // told to redraw when one is ready
+    public static Size Max = new Size(320, 180);
+
+    public static Image Get(string path)
+    {
+        if (string.IsNullOrEmpty(path)) return null;
+        string key = path;
+        try { key = path + "|" + File.GetLastWriteTimeUtc(path).Ticks; } catch { }
+        lock (done)
+        {
+            Image img;
+            if (done.TryGetValue(key, out img)) return img;
+            if (!queued.Add(key)) return null;
+        }
+        ThreadPool.QueueUserWorkItem(delegate
+        {
+            Image small = null;
+            try
+            {
+                if (File.Exists(path))
+                    using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                    using (var src = Image.FromStream(fs))
+                    {
+                        float f = Math.Min(1f, Math.Min((float)Max.Width / src.Width, (float)Max.Height / src.Height));
+                        int w = Math.Max(1, (int)(src.Width * f)), h = Math.Max(1, (int)(src.Height * f));
+                        var bmp = new Bitmap(w, h);
+                        using (var g = Graphics.FromImage(bmp))
+                        {
+                            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                            g.DrawImage(src, 0, 0, w, h);
+                        }
+                        small = bmp;
+                    }
+            }
+            catch { }
+            lock (done) done[key] = small;
+            var o = Owner;
+            if (small != null && o != null && o.IsHandleCreated)
+                try { o.BeginInvoke((MethodInvoker)delegate { o.Invalidate(true); }); } catch { }
+        });
+        return null;
+    }
+
+    // Draws img to fill r (cropped to its shape), rounded
+    public static void DrawCover(Graphics g, Image img, Rectangle r, int radius, int alpha)
+    {
+        using (var clip = Theme.Round(r, radius))
+        {
+            var old = g.Clip;
+            g.SetClip(clip, CombineMode.Intersect);
+            if (img == null)
+                using (var b = new SolidBrush(Color.FromArgb(30, 32, 38))) g.FillRectangle(b, r);
+            else
+            {
+                float f = Math.Max((float)r.Width / img.Width, (float)r.Height / img.Height);
+                float w = img.Width * f, h = img.Height * f;
+                var dest = new RectangleF(r.X + (r.Width - w) / 2, r.Y + (r.Height - h) / 2, w, h);
+                if (alpha >= 255) g.DrawImage(img, dest);
+                else
+                {
+                    var cm = new System.Drawing.Imaging.ColorMatrix();
+                    cm.Matrix33 = alpha / 255f;
+                    using (var ia = new System.Drawing.Imaging.ImageAttributes())
+                    {
+                        ia.SetColorMatrix(cm);
+                        g.DrawImage(img, Rectangle.Round(dest), 0, 0, img.Width, img.Height, GraphicsUnit.Pixel, ia);
+                    }
+                }
+            }
+            g.Clip = old;
+        }
+    }
+}
+
+// A picture tile with a name under it: a wallpaper style, a colour option, a widget
+class Tile : Drawn
+{
+    public string ImagePath;
+    public string Title, Note;
+    public bool Selected, Faded, Struck;
+    public string[] Swatches;   // hex colours drawn as dots on the picture
+    public string Badge;        // a small label in the picture's corner ("Download", "On")
+    public bool Compact;        // one line: a small picture with the name beside it (a choice that leads to more below)
+    public Tile(int w, int h) { Size = new Size(w, h); Font = Theme.Body; TabStop = true; }
+
+    // the height of a tile's name, and of its note
+    public static int TitleH { get { return Theme.Px(28); } }
+    public static int NoteH { get { return Theme.Px(18); } }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        Theme.Smooth(g);
+        int pad = Theme.Px(6), rad = Theme.Px(8);
+        var r = new Rectangle(0, 0, Width - 1, Height - 1);
+        Color fill = Selected ? Theme.Selected : hot ? Theme.Hover : Theme.Card;
+        using (var p = Theme.Round(r, rad))
+        using (var b = new SolidBrush(fill)) g.FillPath(b, p);
+        if (Selected)
+            using (var p = Theme.Round(new Rectangle(1, 1, Width - 3, Height - 3), rad))
+            using (var pen = new Pen(Theme.Accent, Theme.Px(2))) g.DrawPath(pen, p);
+        // focus: its own ring inside, so it shows on the selected tile too
+        if (Focused && ShowFocusCues)
+            using (var p = Theme.Round(new Rectangle(Theme.Px(3), Theme.Px(3), Width - 1 - Theme.Px(6), Height - 1 - Theme.Px(6)), rad - Theme.Px(2)))
+            using (var pen = new Pen(Color.White, Theme.Px(1.5f))) g.DrawPath(pen, p);
+        // a widget that's off keeps a readable name: only its picture fades. A style left out is struck through and dimmed.
+        Color titleColor = Struck ? Theme.Sub : Theme.Text;
+        if (Compact)
+        {
+            int ph = Height - 2 * pad, pw = ph * 4 / 3;
+            var small = new Rectangle(pad, pad, pw, ph);
+            Thumbs.DrawCover(g, Thumbs.Get(ImagePath), small, Theme.Px(4), Faded ? 120 : 255);
+            var cr = new Rectangle(small.Right + Theme.Px(8), 0, Width - small.Right - Theme.Px(14), Height);
+            // a long name wraps to a second line rather than being cut off
+            var flags = TextFormatFlags.Left | TextFormatFlags.NoPrefix | TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis;
+            var need = TextRenderer.MeasureText(g, Title ?? "", Font, new Size(cr.Width, int.MaxValue), flags);
+            int th = Math.Min(need.Height, cr.Height);
+            cr = new Rectangle(cr.X, (Height - th) / 2, cr.Width, th);
+            TextRenderer.DrawText(g, Title ?? "", Font, cr, titleColor, flags);
+            return;
+        }
+        int textH = TitleH + (Note != null ? NoteH : 0);
+        var pic = new Rectangle(pad, pad, Width - 2 * pad, Height - 2 * pad - textH);
+        Thumbs.DrawCover(g, Thumbs.Get(ImagePath), pic, Theme.Px(5), Faded ? 120 : 255);
+        if (Swatches != null && Swatches.Length > 0)
+        {
+            int d = Theme.Px(14), gap = Theme.Px(4);
+            int x = pic.Right - Theme.Px(6) - Swatches.Length * (d + gap) + gap, y = pic.Bottom - d - Theme.Px(6);
+            foreach (string s in Swatches)
+            {
+                using (var b = new SolidBrush(Theme.Parse(s))) g.FillEllipse(b, x, y, d, d);
+                using (var pen = new Pen(Color.FromArgb(160, 255, 255, 255), Theme.Px(1))) g.DrawEllipse(pen, x, y, d, d);
+                x += d + gap;
+            }
+        }
+        if (Badge != null)
+        {
+            var sz = TextRenderer.MeasureText(Badge, Theme.Small);
+            var br = new Rectangle(pic.X + Theme.Px(6), pic.Y + Theme.Px(6), sz.Width + Theme.Px(6), sz.Height + Theme.Px(2));
+            using (var p = Theme.Round(br, Theme.Px(4)))
+            using (var b = new SolidBrush(Color.FromArgb(200, 15, 16, 20))) g.FillPath(b, p);
+            TextRenderer.DrawText(g, Badge, Theme.Small, br, Theme.Text, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+        }
+        var tr = new Rectangle(pad + Theme.Px(2), pic.Bottom + Theme.Px(4), Width - 2 * pad - Theme.Px(4), TitleH - Theme.Px(6));
+        Font f = Struck ? new Font(Font, FontStyle.Strikeout) : Font;
+        TextRenderer.DrawText(g, Title ?? "", f, tr, titleColor,
+                              TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+        if (Struck) f.Dispose();
+        if (Note != null)
+        {
+            var nr = new Rectangle(tr.X, tr.Bottom - Theme.Px(2), tr.Width, NoteH);
+            TextRenderer.DrawText(g, Note, Theme.Small, nr, Selected ? Theme.SubOnSelected : Theme.Sub,
+                                  TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+        }
+    }
+    protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+    protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
+    protected override bool IsInputKey(Keys k) { return k == Keys.Enter || k == Keys.Space || base.IsInputKey(k); }
+    protected override void OnKeyUp(KeyEventArgs e)
+    {
+        if (e.KeyCode == Keys.Enter || e.KeyCode == Keys.Space) OnClick(EventArgs.Empty);
+        else if (e.KeyCode == Keys.Apps && ContextMenuStrip != null) ContextMenuStrip.Show(this, new Point(Width / 2, Height / 2));
+        base.OnKeyUp(e);
+    }
+}
+
+// A colour chip (one of a style's custom colours) with its name under it
+class Chip : Drawn
+{
+    public Color Color = Color.Gray;
+    public string Caption;
+    public Chip() { Size = new Size(Theme.Px(56), Theme.Px(64)); TabStop = true; Font = Theme.Small; }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        Theme.Smooth(g);
+        int d = Theme.Px(40);
+        var r = new Rectangle((Width - d) / 2, Theme.Px(2), d, d);
+        using (var b = new SolidBrush(Color)) g.FillEllipse(b, r);
+        using (var pen = new Pen(hot || (Focused && ShowFocusCues) ? Color.White : Color.FromArgb(110, 255, 255, 255), Theme.Px(hot ? 2.5f : 1.5f))) g.DrawEllipse(pen, r);
+        TextRenderer.DrawText(g, Caption ?? "", Font, new Rectangle(0, r.Bottom + Theme.Px(3), Width, Theme.Px(18)), Theme.Sub,
+                              TextFormatFlags.HorizontalCenter | TextFormatFlags.Top | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+    }
+    protected override bool IsInputKey(Keys k) { return k == Keys.Enter || k == Keys.Space || base.IsInputKey(k); }
+    protected override void OnKeyUp(KeyEventArgs e) { if (e.KeyCode == Keys.Enter || e.KeyCode == Keys.Space) OnClick(EventArgs.Empty); base.OnKeyUp(e); }
+    protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+    protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
+}
+
+// A drop-down list in the dark colours
+class Choice : ComboBox
+{
+    public Choice()
+    {
+        DropDownStyle = ComboBoxStyle.DropDownList;
+        FlatStyle = FlatStyle.Flat;
+        BackColor = Theme.Card;
+        ForeColor = Theme.Text;
+        Font = Theme.Body;
+        DrawMode = DrawMode.OwnerDrawFixed;
+        ItemHeight = Theme.Px(26);
+        IntegralHeight = false;
+        MaxDropDownItems = 10;
+    }
+
+    // Windows draws a flat list's frame and arrow box in light colours: draw them again over it, dark, with a
+    // chevron, an outline that shows where the field is (3:1), and the accent colour while it has the focus
+    bool over;
+    protected override void OnMouseEnter(EventArgs e) { over = true; Invalidate(); base.OnMouseEnter(e); }
+    protected override void OnMouseLeave(EventArgs e) { over = false; Invalidate(); base.OnMouseLeave(e); }
+    protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+    protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
+    // The closed field is drawn here, all of it, off screen and then shown in one go (Windows' own drawing of it is
+    // light and would flash before the dark one went over it)
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    struct PAINTSTRUCT { public IntPtr hdc; public int fErase, l, t, r, b, fRestore, fIncUpdate; [System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.ByValArray, SizeConst = 32)] public byte[] reserved; }
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr BeginPaint(IntPtr hwnd, ref PAINTSTRUCT ps);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool EndPaint(IntPtr hwnd, ref PAINTSTRUCT ps);
+    protected override void WndProc(ref Message m)
+    {
+        bool paint = m.Msg == 0x000F, print = m.Msg == 0x0318;   // WM_PAINT, WM_PRINTCLIENT
+        if (!(paint || print) || !IsHandleCreated || Width <= 0 || Height <= 0) { base.WndProc(ref m); return; }
+        if (m.WParam != IntPtr.Zero)   // asked to draw into a given picture (a print, a screenshot): the same, into that
+        {
+            try { using (var g = Graphics.FromHdc(m.WParam)) DrawClosed(g); } catch { }
+            m.Result = IntPtr.Zero;
+            return;
+        }
+        if (print) { base.WndProc(ref m); return; }
+        var ps = new PAINTSTRUCT();
+        IntPtr dc = BeginPaint(Handle, ref ps);
+        try
+        {
+            using (var screen = Graphics.FromHdc(dc))
+            using (var buf = BufferedGraphicsManager.Current.Allocate(screen, new Rectangle(0, 0, Width, Height)))
+            {
+                DrawClosed(buf.Graphics);
+                buf.Render(screen);
+            }
+        }
+        catch { }
+        finally { EndPaint(Handle, ref ps); }
+        m.Result = IntPtr.Zero;
+    }
+    void DrawClosed(Graphics g)
+    {
+        int bw = Theme.Px(28);
+        using (var b = new SolidBrush(Theme.Card)) g.FillRectangle(b, 0, 0, Width, Height);
+        string text = SelectedIndex >= 0 && SelectedIndex < Items.Count ? Items[SelectedIndex].ToString() : Text;
+        TextRenderer.DrawText(g, text ?? "", Font, new Rectangle(Theme.Px(6) + 1, 0, Width - bw - Theme.Px(6), Height), Enabled ? Theme.Text : Theme.Faint,
+                              TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+        PaintFrame(g);
+    }
+    void PaintFrame()
+    {
+        try { using (var g = Graphics.FromHwnd(Handle)) PaintFrame(g); }
+        catch { }
+    }
+    void PaintFrame(Graphics g)
+    {
+        try
+        {
+            {
+                int w = Width, h = Height, bw = Theme.Px(28);
+                var box = new Rectangle(w - bw, 1, bw - 1, h - 2);
+                if (!Enabled)
+                {
+                    // Windows draws a disabled list with light 3D edges inside it: paint the whole field instead
+                    using (var b = new SolidBrush(Theme.Card)) g.FillRectangle(b, 0, 0, w, h);
+                    TextRenderer.DrawText(g, Text ?? "", Font, new Rectangle(Theme.Px(6) + 1, 0, w - bw - Theme.Px(6), h), Theme.Faint,
+                                          TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+                }
+                using (var b = new SolidBrush(over && Enabled ? Theme.Hover : Theme.Card)) g.FillRectangle(b, box);
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                int cx = box.X + box.Width / 2, cy = h / 2, a = Theme.Px(4);
+                using (var pen = new Pen(Enabled ? Theme.Text : Theme.Faint, Theme.Px(1.5f)))
+                    g.DrawLines(pen, new[] { new Point(cx - a, cy - a / 2), new Point(cx, cy + a / 2), new Point(cx + a, cy - a / 2) });
+                g.SmoothingMode = SmoothingMode.None;
+                Color edge = !Enabled ? Theme.Line : Focused ? Theme.Accent : over ? Theme.StrokeHot : Theme.Stroke;
+                using (var pen = new Pen(edge)) g.DrawRectangle(pen, 0, 0, w - 1, h - 1);
+            }
+        }
+        catch { }
+    }
+    // A picture beside each choice in the open list (Text boost shows what each level looks like): drawn by
+    // Preview(g, box, index), in taller rows; the closed field shows the name only
+    Action<Graphics, Rectangle, int> preview;
+    public Action<Graphics, Rectangle, int> Preview
+    {
+        get { return preview; }
+        set { preview = value; int h = ItemHeight; DrawMode = value != null ? DrawMode.OwnerDrawVariable : DrawMode.OwnerDrawFixed; ItemHeight = h; }
+    }
+    public static int PreviewW { get { return Theme.Px(104); } }
+    protected override void OnMeasureItem(MeasureItemEventArgs e)
+    {
+        if (preview != null) e.ItemHeight = Theme.Px(44);
+        base.OnMeasureItem(e);
+    }
+    protected override void OnDrawItem(DrawItemEventArgs e)
+    {
+        bool edit = (e.State & DrawItemState.ComboBoxEdit) != 0;
+        if (edit) { Invalidate(); return; }   // (the closed field: drawn with the rest of it, in WndProc)
+        if (e.Index < 0) return;
+        bool sel = (e.State & DrawItemState.Selected) != 0 && !edit;
+        using (var b = new SolidBrush(sel ? Theme.Selected : Theme.Card)) e.Graphics.FillRectangle(b, e.Bounds);
+        var r = e.Bounds;
+        if (preview != null && !edit && r.Height >= Theme.Px(30))
+        {
+            var box = new Rectangle(r.Right - PreviewW - Theme.Px(6), r.Y + Theme.Px(4), PreviewW, r.Height - Theme.Px(8));
+            var state = e.Graphics.Save();
+            try { preview(e.Graphics, box, e.Index); } catch { }
+            e.Graphics.Restore(state);
+            r.Width -= PreviewW + Theme.Px(12);
+        }
+        r.X += Theme.Px(6);
+        TextRenderer.DrawText(e.Graphics, Items[e.Index].ToString(), Font, r, Enabled ? Theme.Text : Theme.Faint,
+                              TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+    }
+}
+
+// A slider in the window's colours: a thin rail filled in the accent colour up to the knob. Drag or click it, turn
+// the mouse wheel over it, or use the arrow keys, Page Up/Down, Home and End. Scroll fires on each change.
+class Slider : Drawn
+{
+    int min = 0, max = 100, val;
+    bool held;
+    public int SmallChange = 1, LargeChange = 10;
+    public event EventHandler Scroll;
+    public Slider() { Size = new Size(Theme.Px(260), Theme.Px(30)); TabStop = true; AccessibleRole = AccessibleRole.Slider; }
+    public int Minimum { get { return min; } set { min = value; if (max < min) max = min; Value = val; } }
+    public int Maximum { get { return max; } set { max = Math.Max(min, value); Value = val; } }
+    public int Value
+    {
+        get { return val; }
+        set { val = Math.Max(min, Math.Min(max, value)); AccessibleValue(); Invalidate(); }
+    }
+    void AccessibleValue() { AccessibilityNotifyClients(AccessibleEvents.ValueChange, -1); }
+    protected override AccessibleObject CreateAccessibilityInstance() { return new SliderAccess(this); }
+    class SliderAccess : ControlAccessibleObject
+    {
+        readonly Slider s;
+        public SliderAccess(Slider s) : base(s) { this.s = s; }
+        public override string Value
+        {
+            get { return s.Value.ToString(System.Globalization.CultureInfo.CurrentCulture); }
+            // a screen reader setting the value moves it as the keys do, so it's previewed and saved the same way
+            set
+            {
+                int v;
+                if (s.Enabled && int.TryParse(value, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.CurrentCulture, out v))
+                    s.BeginInvoke((MethodInvoker)delegate { s.MoveTo(v); s.OnKeyUp(new KeyEventArgs(Keys.None)); });
+            }
+        }
+    }
+
+    void MoveTo(int to)
+    {
+        to = Math.Max(min, Math.Min(max, to));
+        if (to == val) return;
+        Value = to;
+        if (Scroll != null) Scroll(this, EventArgs.Empty);
+    }
+    int Knob { get { return Theme.Px(18); } }
+    int Edge { get { return Theme.Px(3); } }   // room for the focus ring at either end
+    int ValueAt(int x)
+    {
+        int left = Edge + Knob / 2, span = Math.Max(1, Width - Knob - 2 * Edge);
+        double f = Math.Max(0, Math.Min(1, (x - left) / (double)span));
+        int raw = min + (int)Math.Round(f * (max - min));
+        // to the nearest small step, as the keys move it
+        return SmallChange > 1 ? min + (int)Math.Round((raw - min) / (double)SmallChange) * SmallChange : raw;
+    }
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        if (e.Button == MouseButtons.Left && Enabled) { Focus(); held = true; Capture = true; MoveTo(ValueAt(e.X)); }
+        base.OnMouseDown(e);
+    }
+    protected override void OnMouseMove(MouseEventArgs e) { if (held) MoveTo(ValueAt(e.X)); base.OnMouseMove(e); }
+    protected override void OnMouseUp(MouseEventArgs e) { held = false; Capture = false; Invalidate(); base.OnMouseUp(e); }
+    // the drag ends when the mouse is taken away (Alt+Tab, a dialog) too, and saves as a release would
+    protected override void OnMouseCaptureChanged(EventArgs e)
+    {
+        if (held && !Capture) OnMouseUp(new MouseEventArgs(MouseButtons.Left, 1, 0, 0, 0));
+        base.OnMouseCaptureChanged(e);
+    }
+    protected override void OnMouseWheel(MouseEventArgs e)
+    {
+        var he = e as HandledMouseEventArgs;
+        if (he != null) he.Handled = true;   // the page doesn't scroll under it
+        if (Enabled) MoveTo(val + Math.Sign(e.Delta) * SmallChange);
+    }
+    protected override bool IsInputKey(Keys k)
+    {
+        return k == Keys.Left || k == Keys.Right || k == Keys.Up || k == Keys.Down || base.IsInputKey(k);
+    }
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        switch (e.KeyCode)
+        {
+            case Keys.Left: case Keys.Down: MoveTo(val - SmallChange); e.Handled = true; break;
+            case Keys.Right: case Keys.Up: MoveTo(val + SmallChange); e.Handled = true; break;
+            case Keys.PageDown: MoveTo(val - LargeChange); e.Handled = true; break;
+            case Keys.PageUp: MoveTo(val + LargeChange); e.Handled = true; break;
+            case Keys.Home: MoveTo(min); e.Handled = true; break;
+            case Keys.End: MoveTo(max); e.Handled = true; break;
+        }
+        base.OnKeyDown(e);
+    }
+    protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+    protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        Theme.Smooth(g);
+        int k = Knob, rail = Theme.Px(4), cy = Height / 2;
+        int span = Math.Max(1, Width - k - 2 * Edge);
+        int kx = Edge + (int)Math.Round((val - min) / (double)Math.Max(1, max - min) * span);
+        var all = new Rectangle(Edge + k / 2, cy - rail / 2, span, rail);
+        using (var p = Theme.Round(all, rail / 2))
+        using (var b = new SolidBrush(Theme.Stroke)) g.FillPath(b, p);
+        if (kx > Edge)
+            using (var p = Theme.Round(new Rectangle(Edge + k / 2, cy - rail / 2, kx - Edge, rail), rail / 2))
+            using (var b = new SolidBrush(Enabled ? Theme.Accent : Theme.Faint)) g.FillPath(b, p);
+        var knob = new Rectangle(kx, cy - k / 2, k, k);
+        using (var b = new SolidBrush(Theme.Card)) g.FillEllipse(b, knob);
+        using (var pen = new Pen(Theme.Stroke, Theme.Px(1))) g.DrawEllipse(pen, knob);
+        int dot = Theme.Px(held ? 8 : hot ? 12 : 10);
+        using (var b = new SolidBrush(Enabled ? Theme.Accent : Theme.Faint))
+            g.FillEllipse(b, knob.X + (k - dot) / 2f, knob.Y + (k - dot) / 2f, dot, dot);
+        if (Focused && ShowFocusCues)
+            using (var pen = new Pen(Color.White, Theme.Px(1.5f)))
+                g.DrawEllipse(pen, knob.X - Theme.Px(2), knob.Y - Theme.Px(2), k + Theme.Px(4), k + Theme.Px(4));
+    }
+}
+
+// A menu in the dark colours
+class DarkMenu : ContextMenuStrip
+{
+    public DarkMenu()
+    {
+        Renderer = new ToolStripProfessionalRenderer(new DarkColors());
+        BackColor = Theme.Card;
+        ForeColor = Theme.Text;
+        Font = Theme.Body;
+        ShowImageMargin = true;
+    }
+    public ToolStripMenuItem Add(string text, EventHandler click)
+    {
+        var i = new ToolStripMenuItem(text);
+        i.ForeColor = Theme.Text;
+        if (click != null) i.Click += click;
+        Items.Add(i);
+        return i;
+    }
+    class DarkColors : ProfessionalColorTable
+    {
+        public override Color ToolStripDropDownBackground { get { return Theme.Card; } }
+        public override Color MenuItemSelected { get { return Theme.Hover; } }
+        public override Color MenuItemBorder { get { return Theme.Hover; } }
+        public override Color MenuBorder { get { return Theme.Line; } }
+        public override Color ImageMarginGradientBegin { get { return Theme.Card; } }
+        public override Color ImageMarginGradientMiddle { get { return Theme.Card; } }
+        public override Color ImageMarginGradientEnd { get { return Theme.Card; } }
+        public override Color SeparatorDark { get { return Theme.Line; } }
+        public override Color SeparatorLight { get { return Theme.Card; } }
+    }
+    // A small image of colour dots, for a menu item
+    public static Image Dots(string[] hex)
+    {
+        int d = Theme.Px(12);
+        var bmp = new Bitmap(Math.Max(1, hex.Length * (d + 2)), d + 2);
+        using (var g = Graphics.FromImage(bmp))
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            for (int i = 0; i < hex.Length; i++)
+                using (var b = new SolidBrush(Theme.Parse(hex[i]))) g.FillEllipse(b, i * (d + 2), 1, d, d);
+        }
+        return bmp;
+    }
+}
+
+// Asks for one line of text (a name, a city, a colour code)
+static class Ask
+{
+    public static string Text(IWin32Window owner, string title, string prompt, string start, int maxLength)
+    {
+        using (var f = new Form())
+        {
+            f.Text = title;
+            f.FormBorderStyle = FormBorderStyle.FixedDialog;
+            f.MaximizeBox = f.MinimizeBox = false;
+            f.ShowInTaskbar = false;
+            f.StartPosition = FormStartPosition.CenterParent;
+            f.BackColor = Theme.Back;
+            f.ForeColor = Theme.Text;
+            f.Font = Theme.Body;
+            f.AutoScaleMode = AutoScaleMode.None;
+            Theme.DarkTitle(f);
+            int w = Theme.Px(380), pad = Theme.Px(16);
+            var l = new Label { Text = prompt, AutoSize = true, MaximumSize = new Size(w - 2 * pad, 0), Location = new Point(pad, pad), ForeColor = Theme.Text };
+            f.Controls.Add(l);
+            var box = new TextBox
+            {
+                Text = start ?? "", MaxLength = maxLength, BorderStyle = BorderStyle.FixedSingle,
+                BackColor = Theme.Card, ForeColor = Theme.Text, Font = Theme.Body,
+                Location = new Point(pad, l.Bottom + Theme.Px(10)), Width = w - 2 * pad
+            };
+            f.Controls.Add(box);
+            var ok = new FlatButton("OK") { Primary = true };
+            var cancel = new FlatButton("Cancel");
+            ok.Location = new Point(w - pad - ok.Width - cancel.Width - Theme.Px(8), box.Bottom + Theme.Px(16));
+            cancel.Location = new Point(w - pad - cancel.Width, ok.Top);
+            ok.Click += delegate { f.DialogResult = DialogResult.OK; };
+            cancel.Click += delegate { f.DialogResult = DialogResult.Cancel; };
+            f.Controls.Add(ok);
+            f.Controls.Add(cancel);
+            f.ClientSize = new Size(w, ok.Bottom + pad);
+            box.KeyDown += (s, e) =>
+            {
+                if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; f.DialogResult = DialogResult.OK; }
+                else if (e.KeyCode == Keys.Escape) { e.SuppressKeyPress = true; f.DialogResult = DialogResult.Cancel; }
+            };
+            f.Shown += delegate { box.Focus(); box.SelectAll(); };
+            return f.ShowDialog(owner) == DialogResult.OK ? box.Text.Trim() : null;
+        }
+    }
+
+    public static bool Yes(IWin32Window owner, string title, string question)
+    {
+        return MessageBox.Show(owner, question, title, MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
+    }
+}

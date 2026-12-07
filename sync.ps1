@@ -45,6 +45,7 @@ $staleWf = Test-Stale $wfExe (Join-Path $root 'rainmeter\WeatherFetch.cs')
 $staleWi = Test-Stale $wiExe (Join-Path $root 'rainmeter\WifiInfo.cs')
 # the settings templates are compiled into Loopscape.exe too
 $staleLw = $RebuildLoopscape -or (Test-Stale $lwExe @((Join-Path $root 'wallpaper\Loopscape\*.cs'), (Join-Path $root 'wallpaper\Loopscape.ini'),
+                                                     (Join-Path $root 'wallpaper\Settings\*.cs'),
                                                      (Join-Path $skinSrc '@Resources\Settings.inc')))
 if ($staleWf -or $staleWi -or $staleLw) {
   Say 'building (build\build.ps1)'
@@ -84,17 +85,37 @@ foreach ($f in $files) {
 }
 
 # ---- 3. Loopscape ----
-if ($staleLw) {
-  $changed.Add('Loopscape.exe (rebuilt, restarted)')
+# The live renderer (built separately: live\renderer\build.ps1) and the live styles' data (tracked files only), as
+# build\stage.ps1 lays them out; any that differ from the installed copies are replaced while Loopscape is stopped
+$liveFiles = @()
+$liveExe = Join-Path $root 'live\renderer\out\loopscape-live.exe'
+if (Test-Path $liveExe) {
+  $liveDir = Join-Path (Split-Path $lwExe) 'live'
+  $liveFiles += @{ Src = $liveExe; Dst = Join-Path $liveDir 'loopscape-live.exe' }
+  foreach ($t in @(git -C $root ls-files -- 'live/styles')) {
+    $liveFiles += @{ Src = Join-Path $root ($t -replace '/', '\'); Dst = Join-Path $liveDir ($t.Substring('live/'.Length) -replace '/', '\') }
+  }
+  $liveFiles = @($liveFiles | Where-Object { -not (Test-Path $_.Dst) -or (Get-FileHash $_.Src).Hash -ne (Get-FileHash $_.Dst).Hash })
+  if ($liveFiles.Count -gt 0) { $changed.Add("live renderer and styles ($($liveFiles.Count) files)") }
+}
+if ($staleLw -or $liveFiles.Count -gt 0) {
+  if ($staleLw) { $changed.Add('Loopscape.exe (rebuilt, restarted)') }
   if (-not $DryRun) {
     New-Item -ItemType Directory -Force $lwDir | Out-Null
     # ask the running copy to quit (it stops its mpv); stop it if it doesn't
     if (Test-Path $lwExe) { Start-Process $lwExe '--quit' -Wait -ErrorAction SilentlyContinue }
     Get-OurLoopscape | Stop-Process -Force
+    # the settings window too, or its exe can't be replaced (it saves as you go, so closing it loses nothing)
+    @(Get-Process LoopscapeSettings -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $session }) | ForEach-Object {
+      $_.CloseMainWindow() | Out-Null; if (-not $_.WaitForExit(2000)) { Stop-Process -Id $_.Id -Force } }
     # this session's wallpaper mpv only (its pipe is loopscape-<session>, or loopscape before that was added)
     Get-CimInstance Win32_Process -Filter "Name='mpv.exe' AND SessionId=$session" | Where-Object { $_.CommandLine -like '*pipe\loopscape*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
     Start-Sleep -Milliseconds 500
-    Copy-Item (Join-Path $built 'Loopscape.exe') $lwExe -Force
+    if ($staleLw) {
+      Copy-Item (Join-Path $built 'Loopscape.exe') $lwExe -Force
+      Copy-Item (Join-Path $built 'LoopscapeSettings.exe') (Join-Path (Split-Path $lwExe) 'LoopscapeSettings.exe') -Force
+    }
+    foreach ($f in $liveFiles) { New-Item -ItemType Directory -Force (Split-Path $f.Dst) | Out-Null; Copy-Item $f.Src $f.Dst -Force }
   }
 }
 # The settings this version introduced, before the widgets are refreshed (Loopscape adds them at start too)

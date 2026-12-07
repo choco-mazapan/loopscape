@@ -275,17 +275,40 @@ static partial class Loopscape
     // Replaces key=value in a simple ini file (adds it if missing), keeping its encoding style
     static void SetLine(string path, string key, string value, bool bom)
     {
-        try
+        string err = SetLineChecked(path, key, value, bom);
+        if (err != null) Log("could not update " + path + ": " + err);
+    }
+
+    // Every change to Loopscape.ini and Settings.inc goes through here, one at a time (the main loop, the tray menu
+    // and the settings pipe all write them), so two changes can't undo each other. The file is written whole to a
+    // temporary file first and then swapped in, so a reader (or a crash) never sees half of it. Null when done, else why not.
+    static readonly object SettingsFileGate = new object();
+    static string SetLineChecked(string path, string key, string value, bool bom)
+    {
+        lock (SettingsFileGate)
         {
-            if (!File.Exists(path)) return;
-            var lines = new List<string>(File.ReadAllLines(path));
-            bool done = false;
-            for (int i = 0; i < lines.Count; i++)
-                if (lines[i].TrimStart('﻿').StartsWith(key + "=", StringComparison.OrdinalIgnoreCase)) { lines[i] = key + "=" + value; done = true; }
-            if (!done) lines.Add(key + "=" + value);
-            File.WriteAllText(path, string.Join("\r\n", lines.ToArray()) + "\r\n", new UTF8Encoding(bom));
+            try
+            {
+                if (!File.Exists(path)) return "the file isn't there";
+                var lines = new List<string>(File.ReadAllLines(path));
+                bool done = false;
+                for (int i = 0; i < lines.Count; i++)
+                    if (lines[i].TrimStart('\uFEFF').StartsWith(key + "=", StringComparison.OrdinalIgnoreCase)) { lines[i] = key + "=" + value; done = true; }
+                if (!done) lines.Add(key + "=" + value);
+                WriteWhole(path, string.Join("\r\n", lines.ToArray()) + "\r\n", new UTF8Encoding(bom));
+                return null;
+            }
+            catch (Exception e) { return e.Message; }
         }
-        catch (Exception e) { Log("could not update " + path + ": " + e.Message); }
+    }
+
+    // Writes a settings file in one step: a temporary file beside it, then swapped in
+    static void WriteWhole(string path, string text, Encoding enc)
+    {
+        string tmp = path + ".new";
+        File.WriteAllText(tmp, text, enc);
+        if (File.Exists(path)) File.Replace(tmp, path, null, true);
+        else File.Move(tmp, path);
     }
 
     // State\wallstatus.txt for the Settings panel's "Playing now"
@@ -352,8 +375,8 @@ static partial class Loopscape
     }
 
     // ----- commands from the widgets (Now Showing's buttons): State\wallcmd.txt, one per line, appended by the
-    // widget and deleted once read: next, prev, pause, play, pick <style|rotate>, update (from the Settings panel) and
-    // settings (the panel loaded: give it a taskbar button). Pausing (also from the tray) freezes the video until play is
+    // widget and deleted once read: next, prev, pause, play, pick <style|rotate>, update (from the Settings panel),
+    // settings (the old panel loaded: give it a taskbar button) and window (open the settings window). Pausing (also from the tray) freezes the video until play is
     // pressed or Loopscape restarts; the rotation still moves on, as a frozen frame.
     static volatile bool userPaused;
     static string CmdFile { get { return Path.Combine(State, "wallcmd.txt"); } }
@@ -371,7 +394,8 @@ static partial class Loopscape
             if (c == "next" || c == "prev") { Step(c == "next" ? 1 : -1); changed = true; }
             else if (c == "pause" || c == "play") { userPaused = c == "pause"; Log("widget: " + c); }
             else if (c == "update") StartUpdate("widget");
-            else if (c == "settings") ShowSettingsInTaskbar();   // the Settings panel loaded (SettingsTaskbar.cs)
+            else if (c == "settings") ShowSettingsInTaskbar();   // the old Settings panel loaded (SettingsTaskbar.cs)
+            else if (c == "window") OpenSettingsWindow();        // a widget's Settings... (snap.lua OpenSettings)
             else if (c.StartsWith("pick "))
             {
                 string name = c.Substring(5).Trim();

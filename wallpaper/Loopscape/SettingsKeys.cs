@@ -113,11 +113,11 @@ static partial class Loopscape
     }
 
     // Runs a bang in Rainmeter the way Rainmeter.exe "[!Bang]" does, without starting a process for each key press:
-    // WM_COPYDATA to Rainmeter's message window, with the bang as text and dwData 1
-    static void RainmeterBang(string bang)
+    // WM_COPYDATA to Rainmeter's message window, with the bang as text and dwData 1. False if there's no such window.
+    static bool RainmeterBang(string bang)
     {
         IntPtr rm = FindWindow("DummyRainWClass", null);
-        if (rm == IntPtr.Zero) return;
+        if (rm == IntPtr.Zero) return false;
         IntPtr text = Marshal.StringToHGlobalUni(bang);
         try
         {
@@ -128,6 +128,7 @@ static partial class Loopscape
             IntPtr result;
             const uint WM_COPYDATA = 0x004A, SMTO_ABORTIFHUNG = 0x2;
             SendCopyDataTimeout(rm, WM_COPYDATA, IntPtr.Zero, ref data, SMTO_ABORTIFHUNG, 1000, out result);
+            return true;
         }
         finally { Marshal.FreeHGlobal(text); }
     }

@@ -73,11 +73,16 @@ static partial class Loopscape
         return u;
     }
 
-    // The rectangles that get their own wallpaper player. For now one surface covers every monitor, as the single
-    // mpv inside WorkerW always did; the monitor modes (one surface per monitor) build on this.
+    // The rectangles that get their own wallpaper player: one per monitor, the main monitor first, so every monitor
+    // shows the whole style at its own resolution (Mpv.cs VideoFor picks the closest size the style comes in).
+    // spanMonitors=true in Loopscape.ini instead stretches one video across all monitors, as earlier versions did: with
+    // monitors side by side that blows a 1080p video up to the full width of all of them and cuts off top and bottom.
     static List<RECT> SurfaceLayout(List<Display> displays)
     {
-        return new List<RECT> { Union(displays) };
+        if (displays.Count == 1 || GetBool("spanMonitors", false)) return new List<RECT> { Union(displays) };
+        var list = new List<RECT>();
+        foreach (var d in displays) list.Add(d.Bounds);
+        return list;
     }
 
     static string Describe(RECT r) { return (r.R - r.L) + "x" + (r.B - r.T) + " at " + r.L + "," + r.T; }
@@ -92,6 +97,7 @@ static partial class Loopscape
     {
         Interlocked.Exchange(ref displaysChangedAt, displayClock.ElapsedMilliseconds);
         displaysChanged = true;
+        LiveRecheckDevice();
         Wake.Set();
     }
     static bool DisplaysSettled()

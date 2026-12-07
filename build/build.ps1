@@ -1,6 +1,6 @@
 # Compiles the project's programs with the C# compiler that ships with Windows (.NET Framework 4.x).
 # Used by sync.ps1 (development) and the release workflow; end users get these prebuilt in the installer.
-#   .\build\build.ps1                 -> build\out\Loopscape.exe, WeatherFetch.exe, WifiInfo.exe, Render.exe
+#   .\build\build.ps1                 -> build\out\Loopscape.exe, LoopscapeSettings.exe, WeatherFetch.exe, WifiInfo.exe, Render.exe
 #   .\build\build.ps1 -OutDir C:\x
 param([string]$OutDir = (Join-Path $PSScriptRoot 'out'))
 $ErrorActionPreference = 'Stop'
@@ -26,6 +26,7 @@ $templates = @("/resource:$(Join-Path $root 'wallpaper\Loopscape.ini'),Loopscape
                "/resource:$buildIdFile,BuildId.txt")
 $targets = @(
   @('Loopscape.exe',     'wallpaper\Loopscape\*.cs',     (@('/target:winexe', '/optimize+', '/r:System.Drawing.dll', '/r:System.Windows.Forms.dll', '/r:System.Web.Extensions.dll', "/win32icon:$icon") + $templates)),
+  @('LoopscapeSettings.exe', 'wallpaper\Settings\*.cs', @('/target:winexe', '/optimize+', '/r:System.Drawing.dll', '/r:System.Windows.Forms.dll', "/win32icon:$icon")),
   @('WeatherFetch.exe', 'rainmeter\WeatherFetch.cs',    @('/target:exe', '/r:System.Device.dll', '/r:System.Windows.Forms.dll', "/win32icon:$icon")),
   @('WifiInfo.exe',     'rainmeter\WifiInfo.cs',        @('/target:exe', "/win32icon:$icon")),
   @('Render.exe',       'wallpaper\styles\Render.cs',   @('/target:exe', '/optimize+'))
