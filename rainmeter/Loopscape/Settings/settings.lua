@@ -433,7 +433,7 @@ local function showNow(force)
   local key = (s.style or '') .. '|' .. (s.reason or '') .. '|' .. (s.next or '') .. '|' .. (s.state or '')
   if key == lastStatus and not force then return end
   lastStatus = key
-  setText('MeterNowHead', 'PLAYING NOW')
+  setText('MeterNowHead', 'Playing now')
   setText('MeterNowName', NAMES[s.style or ''] or (s.style ~= '' and s.style) or 'Nothing playing')
   -- the lines under the name, packed together so a missing one leaves no gap. "One style" isn't shown: the
   -- highlighted tile already says the rotation is off.
@@ -460,7 +460,7 @@ function Hover(i)
   if i == 0 then showNow(true); return end
   local id = TILES[i]
   local ex = excluded()
-  setText('MeterNowHead', 'PREVIEW')
+  setText('MeterNowHead', 'Preview')
   setText('MeterNowName', NAMES[id] or id)
   if id == 'rotate' then
     setText('MeterNowReason', 'Day styles by day, night ones after dark')

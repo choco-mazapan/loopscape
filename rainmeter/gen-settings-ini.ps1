@@ -257,7 +257,7 @@ A '[MeterPreviewFrame]'; A 'Meter=Shape'; A 'Group=TabWallpaper'
 A 'Shape=Rectangle (#Left#-1),(#Y0#-1),(#PrevW#+2),(#PrevH#+2),3 | Fill Color 0,0,0,255 | StrokeWidth 1 | Stroke Color 255,255,255,50'; A ''
 A '[MeterPreview]'; A 'Meter=Image'; A 'Group=TabWallpaper'; A 'X=#Left#'; A 'Y=#Y0#'; A 'W=#PrevW#'; A 'H=#PrevH#'
 A 'PreserveAspectRatio=2'; A 'ImageName='; A ''
-foreach ($m in @(@('MeterNowHead', 'PLAYING NOW', '(#Y0#+2)', 'StyleHint', 'FontWeight=600'),
+foreach ($m in @(@('MeterNowHead', 'Playing now', '(#Y0#+2)', 'StyleHint', 'FontWeight=600'),
                  @('MeterNowName', '...', '(#Y0#+19)', 'StyleLabel', 'FontSize=16'),
                  @('MeterNowReason', '', '(#Y0#+48)', 'StyleHint', ''),
                  @('MeterNowNext', '', '(#Y0#+66)', 'StyleHint', ''),
@@ -310,10 +310,10 @@ $rows = @(
 )
 # Headings of the groups of rows, by tab, in group order
 $heads = @{
-  'Rotation' = @('CHOOSING STYLES', 'BATTERY AND PAUSING', 'SKIP');
-  'Config'   = @('CLOCK', 'WEATHER', 'PLACEMENT');
-  'Look'     = @('READABILITY', 'SIZE AND MOTION', 'UPDATES');
-  'Credits'  = @('SOFTWARE', 'PHOTOS USED')
+  'Rotation' = @('Choosing styles', 'Battery and pausing', 'Skip');
+  'Config'   = @('Clock', 'Weather', 'Placement');
+  'Look'     = @('Readability', 'Size and motion', 'Updates');
+  'Credits'  = @('Software', 'Photos used')
 }
 $started = @{}   # tab and group whose line and heading are written
 foreach ($r in $rows) {
@@ -332,7 +332,7 @@ foreach ($r in $rows) {
       A "[MeterRule$tab$g]"; A 'Meter=Shape'; A "Group=Tab$tab"; A 'Container=MeterScrollView'; if ($hid) { A $hid }
       A "Shape=Line #Left#,($top-13),(#PanelWidth#-#Pad#),($top-13) | StrokeWidth 1 | Stroke Color #ColorRule#"; A ''
     }
-    # the group's heading, styled like the panel's other headings (PLAYING NOW, DAY STYLES)
+    # the group's heading, styled like the panel's other headings (Playing now, Day styles)
     if ($headed) {
       A "; --- $tab : heading of group $g ---"
       A "[MeterGroupHead$tab$g]"; A 'Meter=String'; A 'MeterStyle=StyleText | StyleHint'; A "Group=Tab$tab"; A 'Container=MeterScrollView'; if ($hid) { A $hid }
@@ -394,7 +394,7 @@ function Heading($name, $text, $y) {
   A "[$name]"; A 'Meter=String'; A 'MeterStyle=StyleText | StyleHint'; A 'Group=TabWallpaper'
   A "Text=$text"; A "Y=$y"; A 'FontWeight=600'; A ''
 }
-Heading 'MeterDayHead' 'DAY STYLES' "($G+100)"
+Heading 'MeterDayHead' 'Day styles' "($G+100)"
 A '[MeterExcludeHint]'; A 'Meter=String'; A 'MeterStyle=StyleText | StyleHint'; A 'Group=TabWallpaper'
 A 'Text=Right-click a style to skip it'; A 'X=(#PanelWidth#-#Pad#)'; A 'W=260'; A 'StringAlign=Right'; A "Y=($G+100)"; A ''
 $day   = 'Spectrum', 'Halftone', 'Blue sky', 'Pixel clouds', 'Sunset strata', 'Riso waves', 'Dunes', 'Lake', 'Pastel aurora', 'CRT test card', 'Shore', 'Gradient'
@@ -404,7 +404,7 @@ for ($i = 0; $i -lt $day.Count; $i++) {
   $c = $i % 3; $rw = [math]::Floor($i / 3)
   Tile $n $day[$i] "(#Left#+#TileW#/2+$c*(#TileW#+#TileGap#))" "($G+122+#TileH#/2+$rw*(#TileH#+8))" $null; $n++
 }
-Heading 'MeterNightHead' 'NIGHT STYLES' "($G+282)"
+Heading 'MeterNightHead' 'Night styles' "($G+282)"
 for ($i = 0; $i -lt $night.Count; $i++) {
   $c = $i % 3; $rw = [math]::Floor($i / 3)
   Tile $n $night[$i] "(#Left#+#TileW#/2+$c*(#TileW#+#TileGap#))" "($G+304+#TileH#/2+$rw*(#TileH#+8))" $null; $n++
@@ -427,7 +427,7 @@ A '[MeterColorNote]'; A 'Meter=String'; A 'MeterStyle=StyleText | StyleHint'; A 
 A 'Text='; A "Y=(#Y0#+$CH+29)"; A "W=$CW"; A ''
 $CY = "(#Y0#+$CH+60)"   # top of the style tiles' heading
 A '[MeterColorStyleHead]'; A 'Meter=String'; A 'MeterStyle=StyleText | StyleHint'; A 'Group=TabColors'; A 'Hidden=1'
-A 'Text=STYLE'; A "Y=$CY"; A 'FontWeight=600'; A ''
+A 'Text=Style'; A "Y=$CY"; A 'FontWeight=600'; A ''
 for ($i = 1; $i -le $colorStyles.Count; $i++) {
   A "[MeterCSTile$i]"; A 'Meter=String'; A 'MeterStyle=StyleText | StyleTile'; A 'Group=TabColors'; A 'Hidden=1'
   A "Text=$($colorStyles[$i-1])"; A 'W=#CSTileW#'; A "X=(#Left#+#CSTileW#/2+$($i-1)*(#CSTileW#+#CSTileGap#))"; A "Y=($CY+22+#TileH#/2)"
@@ -438,7 +438,7 @@ for ($i = 1; $i -le $colorStyles.Count; $i++) {
   A ''
 }
 A '[MeterColorOptHead]'; A 'Meter=String'; A 'MeterStyle=StyleText | StyleHint'; A 'Group=TabColors'; A 'Hidden=1'
-A 'Text=COLOURS'; A "Y=($CY+66)"; A 'FontWeight=600'; A ''
+A 'Text=Colours'; A "Y=($CY+66)"; A 'FontWeight=600'; A ''
 A '[MeterColorOptHint]'; A 'Meter=String'; A 'MeterStyle=StyleText | StyleHint'; A 'Group=TabColors'; A 'Hidden=1'
 A 'Text=Hover to preview, click to use'; A 'X=(#PanelWidth#-#Pad#)'; A 'W=260'; A 'StringAlign=Right'; A "Y=($CY+66)"; A ''
 # a colour tile: a rounded box with three overlapping swatches, and its name. The box has the mouse actions (settings.lua
@@ -490,7 +490,7 @@ A 'Text=Saved colours'; A 'X=8R'; A 'Y=r'; A 'FontSize=12'; A 'Padding=12,5,12,5
 A 'MouseOverAction=[!SetOption MeterColorSaved SolidColor #ColorPillHover#][!UpdateMeter MeterColorSaved][!Redraw]'
 A 'MouseLeaveAction=[!SetOption MeterColorSaved SolidColor #ColorPill#][!UpdateMeter MeterColorSaved][!Redraw]'
 A 'LeftMouseUpAction=[!CommandMeasure MeasureSettings "ColorSaved()"]'; A ''
-# an (i) after the COLOURS heading; its tooltip says how the recolouring works. One meter with fixed text: Rainmeter
+# an (i) after the Colours heading; its tooltip says how the recolouring works. One meter with fixed text: Rainmeter
 # leaves tooltip windows behind when ToolTipText changes at runtime or when two tooltip meters overlap. The circle is
 # filled at alpha 1 so the mouse is over it (not through it) anywhere inside.
 A '[MeterColorInfo]'; A 'Meter=Shape'; A 'Group=TabColors'; A 'Hidden=1'; A 'X=(#Left#+64)'; A "Y=($CY+66)"
@@ -506,7 +506,7 @@ A '; ----- widget cards: click one to show / hide that widget. MeterWCardN is th
 A '; invisible layer over the whole card, on top of its picture and text, that takes the click and lights the card while'
 A '; the mouse is over it (a meter on top swallows clicks even with no mouse actions of its own) -----'
 A '[MeterWidgetsHead]'; A 'Meter=String'; A 'MeterStyle=StyleText | StyleHint'; A 'Group=TabWidgets'; A 'Container=MeterScrollView'; A 'Hidden=1'
-A 'Text=WIDGETS ON SCREEN'; A 'Y=(#Y0#-4)'; A 'FontWeight=600'; A ''
+A 'Text=Widgets on screen'; A 'Y=(#Y0#-4)'; A 'FontWeight=600'; A ''
 A '[MeterWidgetsHint]'; A 'Meter=String'; A 'MeterStyle=StyleText | StyleHint'; A 'Group=TabWidgets'; A 'Container=MeterScrollView'; A 'Hidden=1'
 A 'Text=Click one to show or hide it'; A 'X=(#PanelWidth#-#Pad#)'; A 'W=260'; A 'StringAlign=Right'; A 'Y=(#Y0#-4)'; A ''
 # display name, config name (= picture name; same order as WIDGET_TILES in settings.lua)
