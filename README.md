@@ -1,6 +1,6 @@
 # Loopscape
 
-Loopscape is a live wallpaper for Windows 10 and 11. It plays looping animated landscapes (shores, pixel clouds, auroras, nebulas and more) behind your desktop icons and switches to dark styles at night. It comes with a set of desktop widgets, drawn by [Rainmeter](https://www.rainmeter.net/), that show the time, weather, battery, network and more, and also move to a quiet spot on each wallpaper.
+Loopscape is a live wallpaper for Windows 10 and 11. It plays looping animated landscapes (shores, pixel clouds, auroras, nebulas and more) behind your desktop icons and switches to dark styles at night. It comes with a set of desktop widgets, drawn by [Rainmeter](https://www.rainmeter.net/), that show the time, weather, battery, network and more, and can move to a quiet spot on each wallpaper.
 
 Inspired by [this post](https://x.com/morrre_dsgn/status/2123935510276288717).
 
@@ -129,7 +129,12 @@ This month with today circled. Scroll over it to see other months. The week star
 
 ### Placement, views and looks
 
-**Placement.** Each wallpaper style suggests a calm spot for the widgets. Turn on Settings → Wallpaper → *Arrange widgets per wallpaper* and they move there when the style changes (it's off by default). Drop a widget near a screen spot, or next to another widget's edge or corners, and it snaps there; anywhere else it lines up on a grid. Widgets stacked on each other move together and share one width. The calendar stacks only in its Simple view; its full month stands on its own. On the right side of the screen, the widgets line up with the right edge: Sun & Moon and Rain right-align their text, the calendar right-aligns its heading and details (the grid of days stays as it is), and the clock and Now Showing mirror their layout. Settings → Options sets how close a drop has to land to snap, a grid for drops that land elsewhere, matching widths, the height of the bottom snap spots (above the taskbar, over it, at the screen edge, or any number of pixels), and room for a bar at the top of the screen so widgets stay below it.
+**Placement.** Each wallpaper style suggests a calm spot for the widgets. Turn on Settings → Wallpaper → *Arrange widgets per wallpaper* and they move there when the style changes (it's off by default).
+
+- **Snapping:** drop a widget near a screen spot, or next to another widget's edge or corners, and it snaps there. Anywhere else, it lines up on a grid.
+- **Stacks:** widgets stacked on each other move together and share one width. The calendar stacks only in its Simple view; its full month stands on its own.
+- **Right side of the screen:** widgets line up with the right edge. Sun & Moon and Rain right-align their text, the calendar right-aligns its heading and details (the grid of days stays as it is), and the Clock and Now Showing mirror their layout.
+- **Settings → Options** sets how close a drop has to land to snap, the grid for drops that land elsewhere, matching widths, the height of the bottom snap spots (above the taskbar, over it, at the screen edge, or any number of pixels), and room for a bar at the top of the screen so widgets stay below it.
 
 **Views.** Middle-click a widget, or right-click it, to pick a view. Every widget has Full and Simple; the Clock also has Compact and Time only, and Network has Speeds.
 
@@ -161,8 +166,9 @@ Click the Loopscape tray icon to open the settings window, or right-click it for
 
 - **Weather location:** Settings → Options → *Weather*. Type a city and press Enter, or use Windows location.
 - **Clock format, date format and temperature unit:** Settings → Options.
-- **The settings window's own font:** Settings → Options → *Window* → *Font*. *Readable (Atkinson)*, the default, or *Retro (Departure Mono)*, with pixel text and dotted Doto headings. *Logo* sets how the sidebar's name moves. When the window opens, the name arrives as falling pixels that settle into the letters, then fades into the chosen look: *Wallpaper ink* (the default) fills it with the playing wallpaper's colours, *Sky window* shows a little sky through it that follows the time of day, or *Still*. After the arrival, it moves only while the window is in front.
-- **Live styles (new, off by default):** Settings → Playback → *Live-drawn styles* lets styles that support it be drawn live by the graphics chip instead of played from their video: sharp at any size, and the loop never shows a seam. Each live style has a speed slider that changes it as you drag. Its colour options work as they do for the video.
+- **The settings window's font:** Settings → Options → *Window* → *Font*. Choose *Readable (Atkinson)*, the default, or *Retro (Departure Mono)*, with pixel text and dotted Doto headings.
+- **The settings window's logo:** Settings → Options → *Window* → *Logo*. When the window opens, the name in the sidebar arrives as falling pixels that settle into the letters, then fades into the look you choose: *Wallpaper ink* (the default) fills it with the playing wallpaper's colours, *Sky window* shows a little sky through it that follows the time of day, and *Still* stays plain. After that, it moves only while the window is in front.
+- **Live styles (off by default):** Settings → Playback → *Live-drawn styles* lets styles that support it be drawn live by the graphics chip instead of played from their video: sharp at any size, and the loop never shows a seam. Each live style has a speed slider that changes it as you drag. Its colour options work as they do for the video.
 - **Start with Windows:** a checkbox in the tray menu (also in Task Manager → Startup apps).
 - **Advanced settings:** `%USERPROFILE%\Loopscape\Loopscape.ini`. It's commented, and changes apply on their own.
 
@@ -170,19 +176,34 @@ Click the Loopscape tray icon to open the settings window, or right-click it for
 
 *Update Loopscape* is in the tray menu and in Settings → About.
 
-It opens a window that asks GitHub for the newest published release and compares it with your version. Press **Update** to download its installer. That's `Loopscape-Update-<version>.exe` when the release has one: the program and widgets without the videos, so a much smaller download. Older releases only have the full `Loopscape-Setup-<version>.exe`. Loopscape checks the file against the release's `SHA256SUMS.txt` and the size and version GitHub lists, then runs it. Setup shows only its progress bar and starts the new Loopscape, which then says it was updated. It keeps your settings, where each widget is and which view it shows, your styles and videos (including a `loop.mp4` you replaced) and *Start with Windows*, and adds any settings the new version introduced. Versions 1.0.0 and older open the [newest release](https://github.com/choco-mazapan/loopscape/releases/latest) instead, so install the next version from there once.
+It opens a window that asks GitHub for the newest published release and compares it with your version. If there's a newer one:
+
+1. Press **Update**. Loopscape downloads the release's update installer, `Loopscape-Update-<version>.exe`, which leaves out the videos and is much smaller. Older releases only have the full `Loopscape-Setup-<version>.exe`.
+2. Loopscape checks the file against the release's `SHA256SUMS.txt` and the size and version GitHub lists, then runs it. Setup shows only its progress bar.
+3. The new Loopscape starts and says it was updated.
+
+The update keeps your settings, where each widget is and which view it shows, your styles and videos (including a `loop.mp4` you replaced) and *Start with Windows*. It adds any settings the new version introduced.
+
+Versions 1.0.0 and older open the [newest release](https://github.com/choco-mazapan/loopscape/releases/latest) instead, so install the next version from there once.
 
 A copy that wasn't installed with the setup program, such as one built from a clone (see [Building from source](#building-from-source)), can't update itself. *Update Loopscape* says so and offers the releases page. If a development build was copied over an installed one, the update window shows its build next to the version.
 
 #### If an update goes wrong
 
-If setup stops partway, it puts the previous program files back and starts the Loopscape that was running again. Before it changes anything, it saves a copy of your settings and widget layout in `%LOCALAPPDATA%\Loopscape\upgrade-backup`: `Loopscape.ini`, `Rainmeter.ini`, the widgets' `Settings.inc`, the files in `@Resources\Layout` and each widget's `.ini`. Each upgrade replaces the previous copy. To repair an installation, run the newest setup program again without uninstalling first; it keeps your settings and layout. If a widget's place or settings are still wrong, quit Rainmeter, copy the files back from `upgrade-backup` and start Rainmeter again.
+If setup stops partway, it puts the previous program files back and starts the Loopscape that was running again.
+
+Before it changes anything, setup saves a copy of your settings and widget layout in `%LOCALAPPDATA%\Loopscape\upgrade-backup`: `Loopscape.ini`, `Rainmeter.ini`, the widgets' `Settings.inc`, the files in `@Resources\Layout` and each widget's `.ini`. Each upgrade replaces the previous copy.
+
+To repair an installation:
+
+1. Run the newest setup program again, without uninstalling first. It keeps your settings and layout.
+2. If a widget's place or settings are still wrong, quit Rainmeter, copy the files back from `upgrade-backup` and start Rainmeter again.
 
 After it has checked once, the tray menu and Settings → About show the result: *Loopscape is up to date* with this PC's version, or what's waiting. The result is from the last time you chose *Update Loopscape*; Loopscape doesn't check by itself.
 
 ## Make your own style with Claude
 
-[`skills/loopscape-style`](skills/loopscape-style) is a [Claude skill](https://docs.claude.com/en/docs/agents-and-tools/agent-skills/overview) that turns your own photo or video into a Loopscape style: LED dots, halftone, dither, duotone or pixel art, as a 1920×1080 video that loops without a jump. Ask Claude something like *"make this photo into a Loopscape wallpaper"*. It shows you a few looks, then makes the video and adds it to the tray menu's *Change wallpaper*. I recommend a landscape picture that isn't too detailed, will make for a better loop.
+[`skills/loopscape-style`](skills/loopscape-style) is a [Claude skill](https://docs.claude.com/en/docs/agents-and-tools/agent-skills/overview) that turns your own photo or video into a Loopscape style: LED dots, halftone, dither, duotone or pixel art, as a 1920×1080 video that loops without a jump. Ask Claude something like *"make this photo into a Loopscape wallpaper"*. It shows you a few looks, then makes the video and adds it to the tray menu's *Change wallpaper*. I recommend a landscape picture that isn't too detailed, because it makes a better loop.
 
 - **Claude Code** (or the Code tab of the Claude desktop app): copy the `skills\loopscape-style` folder to `%USERPROFILE%\.claude\skills\`. Claude installs what it needs (Python's Pillow and NumPy, and FFmpeg) if they're missing.
 - **Claude.ai**: zip the folder and add it under Settings → Capabilities → Skills. It runs in the cloud, so Claude gives you the video and a still image to put in `%USERPROFILE%\Loopscape\styles` yourself.
