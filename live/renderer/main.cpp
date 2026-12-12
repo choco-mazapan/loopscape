@@ -15,6 +15,7 @@
 //            --pipe NAME (take commands from the tray app, see Control)   --parent PID (exit when that process ends)
 //            --hang-after S (test only: freeze S seconds in, to test the tray app's fallback)
 //            --lose-device-after S (test only: end S seconds in as if the graphics device were lost, exit code 5)
+//            --no-frames-after S (test only: S seconds in, stop showing frames but keep answering the tray app)
 //            --lut FILE.cube (recolour through a colour table, as mpv's --image-lut; Loopscape's colour options)
 //            --fade-from IMAGE (start showing that picture over the rain, until a "fade" command fades it away: the
 //              tray app passes a still of what the window showed before, so a switch to live is a crossfade)
@@ -82,6 +83,7 @@ struct Options {
     DWORD parent = 0;           // process id of the tray app: exit when it is gone
     double hangAfter = -1;      // test only: stop drawing and answering S seconds in, as a frozen renderer would
     double loseAfter = -1;      // test only: end S seconds in as a lost graphics device would (exit 5)
+    double noFramesAfter = -1;  // test only: S seconds in, stop showing frames but keep answering (a screen gone stale)
     std::wstring lut;           // colour table (.cube)
     std::wstring fadeFrom;      // a picture shown over the rain until it is faded away
 };
@@ -133,6 +135,7 @@ static bool ParseArgs(Options& o)
         else if (!wcscmp(a, L"--parent") && v) { o.parent = DWORD(wcstoul(v, nullptr, 10)); ok = o.parent != 0; i++; }
         else if (!wcscmp(a, L"--hang-after") && v) { o.hangAfter = _wtof(v); i++; }
         else if (!wcscmp(a, L"--lose-device-after") && v) { o.loseAfter = _wtof(v); i++; }
+        else if (!wcscmp(a, L"--no-frames-after") && v) { o.noFramesAfter = _wtof(v); i++; }
         else if (!wcscmp(a, L"--lut") && v) { o.lut = v; i++; }
         else if (!wcscmp(a, L"--fade-from") && v) { o.fadeFrom = v; i++; }
         else ok = false;
@@ -677,8 +680,11 @@ struct Renderer {
 // Only the user running the renderer can open the pipe, only from this PC, and the name must be new (a pipe of that
 // name already open elsewhere makes the renderer exit with code 7). The tray app makes a fresh name for each launch.
 //
-//   {"id":1,"cmd":"ping"}    -> {"id":1,"ok":true,"presented":96,"paused":false,"frame":123.4,"speed":1}
-//                               presented = frames shown so far; 0 means nothing is on screen yet
+//   {"id":1,"cmd":"ping"}    -> {"id":1,"ok":true,"presented":96,"paused":false,"frame":123.4,"speed":1,
+//                                "sincePresent":0.1,"waitTimeouts":0}
+//                               presented = frames shown so far; 0 means nothing is on screen yet. sincePresent =
+//                               seconds since the last frame was presented (grows while paused); waitTimeouts = times
+//                               the swap chain wasn't ready for a frame within a second (that frame was skipped)
 //   {"id":2,"cmd":"pause"}   -> {"id":2,"ok":true}   paused: no frames, no GPU work (after the first frame is shown)
 //   {"id":3,"cmd":"resume"}  -> {"id":3,"ok":true}
 //   {"id":4,"cmd":"set","name":"speed","value":2} -> {"id":4,"ok":true}   (speed 0.05-8)
@@ -894,7 +900,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
     if (!ParseArgs(o)) {
         fprintf(stderr, "usage: loopscape-live.exe (--hwnd N | --window) [--style DIR] [--fps 1-60] [--seconds S] "
                         "[--stats] [--speed X] [--speed-change-at S X] [--snapshot-at S FILE.bmp]\n"
-                        "       [--require-level 11_0|11_1|12_0|12_1|12_2] [--pipe NAME] [--parent PID] [--hang-after S] [--lose-device-after S]\n"
+                        "       [--require-level 11_0|11_1|12_0|12_1|12_2] [--pipe NAME] [--parent PID] [--hang-after S] [--lose-device-after S] [--no-frames-after S]\n"
                         "       [--lut FILE.cube] [--fade-from IMAGE]\n"
                         "       loopscape-live.exe --style DIR --capture OUT --frames 0,1,960\n");
         return 2;
@@ -941,7 +947,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
     if (!timer) timer = CreateWaitableTimerW(nullptr, TRUE, nullptr);
     const double period = 1.0 / o.fps;
     double next = Now(), firstPresent = 0;
-    long long frames = 0, missed = 0, resizes = 0;
+    long long frames = 0, missed = 0, resizes = 0, waitTimeouts = 0;
     std::vector<double> intervals;
     double last = 0;
     int exitCode = 0;
@@ -978,8 +984,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
             std::string cmd = JsonWord(c->line, "cmd").value_or("");
             char extra[160];
             if (cmd == "ping") {
-                snprintf(extra, sizeof extra, ",\"presented\":%lld,\"paused\":%s,\"frame\":%.2f,\"speed\":%.3f",
-                         frames, paused ? "true" : "false", clock, speed);
+                // sincePresent: seconds since the last frame went to the screen (0 before the first)
+                snprintf(extra, sizeof extra, ",\"presented\":%lld,\"paused\":%s,\"frame\":%.2f,\"speed\":%.3f,"
+                         "\"sincePresent\":%.1f,\"waitTimeouts\":%lld",
+                         frames, paused ? "true" : "false", clock, speed, frames > 0 ? Now() - last : 0.0, waitTimeouts);
                 Control::Answer(c, head + "\"ok\":true" + extra + "}");
             } else if (cmd == "pause") {
                 paused = true;
@@ -1040,8 +1048,12 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
             resizes++;
         }
 
-        // wait until the swap chain can take a frame, then until this frame's moment
-        WaitForSingleObjectEx(r.waitable, 1000, TRUE);
+        // wait until the swap chain can take a frame, then until this frame's moment. Not ready within a second: the
+        // screen isn't taking frames (seen once after unlocking the PC, for two minutes). Skip the frame and carry on
+        // answering commands; the ping's "sincePresent" lets the tray app see it and start a fresh renderer.
+        DWORD ready = WaitForSingleObjectEx(r.waitable, 1000, FALSE);
+        if (ready == WAIT_TIMEOUT) { waitTimeouts++; continue; }
+        if (o.noFramesAfter >= 0 && Now() - start >= o.noFramesAfter) { Sleep(100); continue; }   // test: no frames
         double now = Now();
         if (now < next) {
             LARGE_INTEGER due; due.QuadPart = -LONGLONG((next - now) * 1e7);   // 100 ns units, relative

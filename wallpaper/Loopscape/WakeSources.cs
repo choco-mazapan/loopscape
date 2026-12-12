@@ -25,6 +25,51 @@ static partial class Loopscape
     static readonly HashSet<string> WakeFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
         "Loopscape.ini", "force-power.txt", "Settings.inc", "wallnext.txt", "wallcmd.txt" };
 
+    // A sleep or wake Windows told us about (two ways: SystemEvents' window message, and the direct callback below,
+    // which doesn't depend on a window or a message thread). Live renderers get more time around them
+    // (LiveLaunch.WaitAwake), and each one is logged with the awake-time clock, so a renderer ended across a sleep can
+    // be lined up with them.
+    static void NotePowerEvent(string what, string how)
+    {
+        Interlocked.Increment(ref livePowerEvents);
+        Interlocked.Exchange(ref liveLastStallAt, AwakeMs());
+        if (what == "going to sleep") Interlocked.Exchange(ref liveSleepNoticeAt, AwakeMs());
+        else Interlocked.Exchange(ref liveWokeAt, AwakeMs());
+        Log("power: " + what + " (" + how + ", awake clock " + AwakeMs() + " ms)");
+    }
+
+    // PowerRegisterSuspendResumeNotification (Windows 8+): Windows calls this before it suspends and after it resumes.
+    // (The subscribe parameters, {callback, context}, go in memory that is never freed: Windows may keep a pointer to them.)
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    delegate uint DeviceNotifyCallback(IntPtr context, uint type, IntPtr setting);
+    [DllImport("powrprof.dll")]
+    static extern uint PowerRegisterSuspendResumeNotification(uint flags, IntPtr recipient, out IntPtr handle);
+    static DeviceNotifyCallback powerCallback;   // kept in a field so the garbage collector doesn't free it
+    static IntPtr powerRegistration;
+    const uint PbtApmSuspend = 4, PbtApmResumeSuspend = 7, PbtApmResumeAutomatic = 0x12;
+    static void StartPowerCallback()
+    {
+        try
+        {
+            powerCallback = delegate (IntPtr context, uint type, IntPtr setting)
+            {
+                try
+                {
+                    if (type == PbtApmSuspend) NotePowerEvent("going to sleep", "callback");
+                    else if (type == PbtApmResumeAutomatic || type == PbtApmResumeSuspend) NotePowerEvent("woke", "callback " + type);
+                }
+                catch { }
+                return 0;
+            };
+            IntPtr p = Marshal.AllocHGlobal(2 * IntPtr.Size);
+            Marshal.WriteIntPtr(p, 0, Marshal.GetFunctionPointerForDelegate(powerCallback));
+            Marshal.WriteIntPtr(p, IntPtr.Size, IntPtr.Zero);
+            uint err = PowerRegisterSuspendResumeNotification(2 /* DEVICE_NOTIFY_CALLBACK */, p, out powerRegistration);
+            if (err != 0) Log("power callback: not registered (error " + err + ")");
+        }
+        catch (Exception e) { Log("power callback: " + e.Message); }
+    }
+
     static void StartWakeSources()
     {
         foreach (string dir in new[] { Dir, Res, State }) WatchFolder(dir);
@@ -37,6 +82,9 @@ static partial class Loopscape
             {
                 Microsoft.Win32.SystemEvents.PowerModeChanged += delegate (object o, Microsoft.Win32.PowerModeChangedEventArgs e)
                 {
+                    // going to sleep or waking: a renderer that is slow to answer now isn't frozen (LiveLaunch.WaitAwake)
+                    if (e.Mode == Microsoft.Win32.PowerModes.Suspend || e.Mode == Microsoft.Win32.PowerModes.Resume)
+                        NotePowerEvent(e.Mode == Microsoft.Win32.PowerModes.Suspend ? "going to sleep" : "woke", "window message");
                     if (e.Mode == Microsoft.Win32.PowerModes.Resume) LiveRecheckDevice();   // woke from sleep
                     Wake.Set();
                 };
@@ -49,6 +97,7 @@ static partial class Loopscape
         power.IsBackground = true;
         power.Start();
         power.Join();
+        StartPowerCallback();
 
         // Windows: another window becoming active, being minimized or restored, finishing a move or resize, or
         // moving to another virtual desktop (cloaked) may cover or uncover the wallpaper. Only those events are
