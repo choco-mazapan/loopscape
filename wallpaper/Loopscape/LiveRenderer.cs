@@ -64,6 +64,21 @@ static partial class Loopscape
         long t;
         return QueryUnbiasedInterruptTime(out t) ? t / 10000 : Environment.TickCount & int.MaxValue;
     }
+    // Sleeps and wakes Windows announced (WakeSources), and when a watcher last found itself stopped or saw one of
+    // those (AwakeMs): renderers get more time around them (LiveLaunch.WaitAwake, the no-frames check)
+    static int livePowerEvents;
+    static long liveLastStallAt;
+    static long liveSleepNoticeAt, liveWokeAt;   // when Windows last said it is going to sleep, and that it woke (AwakeMs)
+
+    // The PC is going to sleep or just woke, or a watcher was just stopped itself: renderers can't be judged now.
+    // Asleep from the "going to sleep" notice until the "woke" one (at most 30 s of awake time, should it never come),
+    // then WakeGraceMs more from the wake or the stall.
+    static bool PowerSettling()
+    {
+        long now = AwakeMs(), asleepAt = Interlocked.Read(ref liveSleepNoticeAt), stall = Interlocked.Read(ref liveLastStallAt);
+        bool sleeping = asleepAt != 0 && asleepAt > Interlocked.Read(ref liveWokeAt) && now - asleepAt < 30000;
+        return sleeping || (stall != 0 && now - stall < LiveLaunch.WakeGraceMs);
+    }
     // When the PC last woke or the displays last changed (AwakeMs; 0 = not yet): a renderer that fails soon after
     // most likely failed because of that, not because of its style (NoteLiveEnd)
     static long liveOutsideEventAt;
@@ -133,8 +148,9 @@ static partial class Loopscape
         readonly AutoResetEvent kick = new AutoResetEvent(false);
 
         // first frame due within this long after the start; a reply within ReplyMs of each command; a ping every
-        // PingMs. Worst case from a freeze to the MP4 on screen: PingMs + ReplyMs (+ ThawGraceMs once it draws) + mpv's start.
-        const int StartupMs = 3000, ReplyMs = 2000, PingMs = 1000, ThawGraceMs = 3000;
+        // PingMs. Worst case from a freeze to the MP4 on screen: PingMs + ReplyMs (+ ThawGraceMs once it draws) + mpv's start
+        // (after a sleep, WakeGraceMs from the wake: WaitAwake).
+        const int StartupMs = 3000, ReplyMs = 2000, PingMs = 1000, ThawGraceMs = 3000, NoFramesMs = 3000;
 
         LiveLaunch(Process proc, string style, string pipe, int epoch) { Proc = proc; Style = style; pipeName = pipe; Epoch = epoch; }
 
@@ -303,11 +319,12 @@ static partial class Loopscape
                         try { pipe.Connect(100); break; }
                         catch (TimeoutException) { }
                         catch (IOException) { Thread.Sleep(50); }
-                        if (since.ElapsedMilliseconds > StartupMs) { Fail("never opened its control pipe"); return; }
+                        if (since.ElapsedMilliseconds > StartupMs && !PowerSettling()) { Fail("never opened its control pipe"); return; }
                     }
                     var w = new StreamWriter(pipe); w.AutoFlush = true;
                     var r = new StreamReader(pipe);
                     bool? sentPaused = null;
+                    long resumedAt = 0;
                     bool drawing = false;
                     long id = 0;
                     while (!Exited)
@@ -322,7 +339,7 @@ static partial class Loopscape
                             var answer = r.ReadLineAsync();
                             // a freeze is answered after one more frame and a save: allow a little longer than a ping
                             long allow = drawing ? ReplyMs + 1000 : Math.Max(200, StartupMs + ReplyMs - since.ElapsedMilliseconds);
-                            if (!WaitAwake(answer, allow) && !(drawing && WaitAwake(answer, ThawGraceMs))) { Answer(q, null); Fail("stopped answering (frozen?)"); return; }
+                            if (!WaitAwake(answer, allow) && !(drawing && WaitAwake(answer, ThawGraceMs))) { Answer(q, null); Fail("stopped answering (frozen?) [" + waitNote + "]"); return; }
                             // a freeze leaves it paused: noted before the answer goes back, so a resume asked for right
                             // after it isn't lost
                             if (answer.Result != null && q.Body.Contains("\"freeze\"") && answer.Result.Contains("\"ok\":true"))
@@ -341,7 +358,7 @@ static partial class Loopscape
                         // standby, Windows thaws its apps one by one, and this one can still be frozen when we are not
                         if (!WaitAwake(read, wait) && !(drawing && WaitAwake(read, ThawGraceMs)))
                         {
-                            Fail(drawing ? "stopped answering (frozen?)" : "didn't start drawing");
+                            Fail((drawing ? "stopped answering (frozen?)" : "didn't start drawing") + " [" + waitNote + "]");
                             return;
                         }
                         string reply = read.Result;
@@ -353,14 +370,29 @@ static partial class Loopscape
                             return;
                         }
                         if (!reply.Contains("\"ok\":true")) { Fail("refused " + cmd + ": " + reply); return; }
-                        if (cmd != "ping") { sentPaused = paused; continue; }
+                        if (cmd != "ping") { sentPaused = paused; if (cmd == "resume") resumedAt = AwakeMs(); continue; }
                         if (!drawing && LongAfter(reply, "\"presented\":") > 0)
                         {
                             drawing = true;
                             Interlocked.Exchange(ref drewAt, DateTime.Now.Ticks);
                             Log("live: " + Style + " drawing after " + since.ElapsedMilliseconds + " ms");
                         }
-                        if (!drawing && since.ElapsedMilliseconds > StartupMs) { Fail("showed nothing within " + StartupMs / 1000 + " s"); return; }
+                        if (!drawing && since.ElapsedMilliseconds > StartupMs && !PowerSettling()) { Fail("showed nothing within " + StartupMs / 1000 + " s"); return; }
+                        // Drawing and not paused, yet no frame has gone to the screen for NoFramesMs: the screen stopped
+                        // taking its frames (seen once after unlocking the PC: a still wallpaper for two minutes while
+                        // it kept answering). Not soon after a sleep, a wake, a display change or a stall of our own: those settle by themselves.
+                        if (drawing && sentPaused == false && !wantPaused)
+                        {
+                            // (a pause just ended counts from the resume: sincePresent includes the pause)
+                            long awake = AwakeMs();
+                            double idle = Math.Min(DoubleAfter(reply, "\"sincePresent\":"), (awake - resumedAt) / 1000.0);
+                            if (idle * 1000 > NoFramesMs && awake - Interlocked.Read(ref liveLastStallAt) > 15000 &&
+                                awake - Interlocked.Read(ref liveOutsideEventAt) > 15000)
+                            {
+                                Fail("showed no new frame for " + (int)idle + " s (" + LongAfter(reply, "\"waitTimeouts\":") + " times the screen wasn't ready)");
+                                return;
+                            }
+                        }
                         kick.WaitOne(drawing ? PingMs : 100);
                     }
                 }
@@ -372,13 +404,44 @@ static partial class Loopscape
         }
 
         // Task.Wait with a timeout that counts only time the PC is awake (a sleep would otherwise use it all up, and
-        // a renderer that answers a moment after the wake would look frozen)
-        static bool WaitAwake(System.Threading.Tasks.Task t, long ms)
+        // a renderer that answers a moment after the wake would look frozen).
+        // Going into and out of sleep also takes awake time. Measured on an S3 desktop: from Windows' "going to sleep"
+        // notice to its "woke" notice ~9 s of awake time pass, the renderer stuck the whole time (its graphics card
+        // powering down and up) while we run on; the clocks that include sleep are only corrected seconds after the
+        // wake, too late to tell. So when time is up while PowerSettling (asleep, just woken, or this loop itself didn't
+        // run for over 1.5 s: whatever stopped us may have stopped the renderer), no verdict yet. At most 30 s more,
+        // so a renderer that is really frozen is still caught whatever else happens.
+        bool WaitAwake(System.Threading.Tasks.Task t, long ms)
         {
-            long start = AwakeMs();
+            long start = AwakeMs(), last = start, gap = 0;
+            int power = Thread.VolatileRead(ref livePowerEvents);
             while (!t.Wait(100))
-                if (AwakeMs() - start >= ms) return false;
+            {
+                long now = AwakeMs();
+                gap = Math.Max(gap, now - last);
+                if (now - last > 1500) Interlocked.Exchange(ref liveLastStallAt, now);   // we were stopped ourselves
+                last = now;
+                if (now - start < ms || (now - start < ms + 30000 && PowerSettling())) continue;
+                // (for the log: what this wait saw)
+                waitNote = "waited " + (now - start) + " ms awake, own longest pause " + gap + " ms, sleep/wake notices " +
+                           (Thread.VolatileRead(ref livePowerEvents) - power);
+                return t.Wait(0);
+            }
             return true;
+        }
+        internal const int WakeGraceMs = 8000;
+        string waitNote = "";
+
+        // A plain non-negative number after key ("12.5"), or -1 (an older renderer that doesn't send it)
+        static double DoubleAfter(string s, string key)
+        {
+            int i = s.IndexOf(key, StringComparison.Ordinal);
+            if (i < 0) return -1;
+            i += key.Length;
+            int e = i;
+            while (e < s.Length && (char.IsDigit(s[e]) || s[e] == '.')) e++;
+            double v;
+            return double.TryParse(s.Substring(i, e - i), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out v) ? v : -1;
         }
 
         static long LongAfter(string s, string key)

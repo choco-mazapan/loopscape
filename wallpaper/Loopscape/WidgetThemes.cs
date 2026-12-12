@@ -105,10 +105,32 @@ static class WidgetThemes
     {
         var t = new Thread(delegate ()
         {
+            // The screen can't be read while the PC is locked (or on the sign-in screen after a wake), and each try then
+            // fails the same way every few seconds: log the first of a run of identical errors, and once when it works
+            // again, instead of a line per try (a night locked would add thousands)
+            string lastError = null;
+            int repeats = 0;
             while (true)
             {
                 int wait = 3000;
-                try { wait = Update(); } catch (Exception e) { Loopscape.LogLine("theme error: " + e.Message); }
+                try
+                {
+                    wait = Update();
+                    if (lastError != null)
+                    {
+                        Loopscape.LogLine("theme: working again" + (repeats > 0 ? " (the same error " + repeats + " more times)" : ""));
+                        lastError = null; repeats = 0;
+                    }
+                }
+                catch (Exception e)
+                {
+                    if (e.Message == lastError) repeats++;
+                    else
+                    {
+                        Loopscape.LogLine("theme error: " + e.Message + (lastError != null && repeats > 0 ? " (the previous error " + repeats + " more times)" : ""));
+                        lastError = e.Message; repeats = 0;
+                    }
+                }
                 if (Bursting) wait = 50;
                 wake.WaitOne(wait);
             }
