@@ -142,6 +142,20 @@ foreach ($set in $sets) {
     }
   }
 }
+# The pin crossed out after the city when Windows can't give a position and the typed city is used (weather.lua):
+# a solid shape, not dots (it shows at the city text's size, where a dot grid would smudge). White, tinted by the skin.
+$s = 64; $bmp = New-Object System.Drawing.Bitmap $s, $s
+$g = [System.Drawing.Graphics]::FromImage($bmp); $g.SmoothingMode = 'AntiAlias'
+$pin = New-Object System.Drawing.Drawing2D.GraphicsPath
+$pin.AddArc(14, 4, 36, 36, 135, 270); $pin.AddLine(45, 34, 32, 60); $pin.AddLine(32, 60, 19, 34); $pin.CloseFigure()
+$pin.AddEllipse(24, 14, 16, 16)   # the hole (alternate fill)
+$g.FillPath((Brush 'FFFFFF' 250), $pin)
+$cut = New-Object System.Drawing.Pen ([System.Drawing.Color]::Transparent), 11
+$g.CompositingMode = 'SourceCopy'; $g.DrawLine($cut, 8, 6, 58, 56); $g.CompositingMode = 'SourceOver'
+$line = New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(250, 255, 255, 255)), 5
+$line.StartCap = $line.EndCap = 'Round'; $g.DrawLine($line, 8, 6, 58, 56)
+$bmp.Save("$OutDir\location-off.png", [System.Drawing.Imaging.ImageFormat]::Png); $g.Dispose(); $bmp.Dispose()
+
 "Icons written to $OutDir"
 
 if ($Preview) {
