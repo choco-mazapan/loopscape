@@ -1654,7 +1654,10 @@ class SettingsForm : Form
         try { if (Clipboard.ContainsText()) text = Clipboard.GetText(); } catch { }
         if (text == null || text.Length > 2000 || ReadCodes(text, colors, Pasted) == null)
         {
-            Say("No " + colors.Length + " colour codes on the clipboard", true);
+            // (how many are missing: all of them, or the rest when only some were copied)
+            int found = text == null || text.Length > 2000 ? 0 : Regex.Matches(text, @"#?[0-9a-fA-F]{6}\b").Count;
+            Say(found > colors.Length ? "Only " + colors.Length + " colour codes fit, the clipboard has " + found
+                : "Missing " + (colors.Length - found) + " colour code" + (colors.Length - found == 1 ? "" : "s") + " from the clipboard", true);
             return;
         }
         codeFor = Pasted; codeText = text; codeFrom = "btn:Colors:Paste codes"; codeStyle = colorStyle; codeOpened = true;
