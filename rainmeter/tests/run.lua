@@ -3,6 +3,8 @@
 --
 --   lua5.1 rainmeter/tests/run.lua
 --
+-- On Windows (Lua for Windows) the shell commands go through Git for Windows' bash, which has the same tools.
+--
 -- It copies rainmeter/Loopscape into a temporary folder and works there, so the scripts' file writes (Settings.inc,
 -- profiles, wallcmd.txt) never touch the repository. For each skin it:
 --   1. loads the .ini and its includes, runs each script's Initialize and Update, and evaluates every meter's
@@ -15,17 +17,25 @@ local here = (arg and arg[0] or ''):match('^(.*)[/\\]') or '.'
 package.path = here .. '/?.lua;' .. package.path
 local fake = require('fake_rainmeter')
 
+local windows = package.config:sub(1, 1) == '\\'
+local function shell(cmd)
+  if not windows then return cmd end
+  local bash = (os.getenv('ProgramW6432') or os.getenv('ProgramFiles') or 'C:\\Program Files') .. '\\Git\\bin\\bash.exe'
+  -- cmd.exe drops the outer pair of quotes
+  return '""' .. bash .. '" -c "' .. cmd:gsub('"', '\\"') .. '""'
+end
 local function sh(cmd)
-  local ok = os.execute(cmd)
+  local ok = os.execute(shell(cmd))
   return ok == 0 or ok == true
 end
 local function readAll(cmd)
-  local p = io.popen(cmd); local s = p:read('*a'); p:close(); return s
+  local p = io.popen(shell(cmd)); local s = p:read('*a'); p:close(); return s
 end
 
 -- ---------- the sandbox ----------
-local sandbox = readAll('mktemp -d'):gsub('%s+$', '')
-assert(sandbox ~= '' and sandbox:match('^/'), 'mktemp failed')
+-- (on Windows as C:/..., which both Lua and bash open)
+local sandbox = readAll(windows and 'cygpath -m "$(mktemp -d)"' or 'mktemp -d'):gsub('%s+$', '')
+assert(sandbox ~= '' and (sandbox:match('^/') or (windows and sandbox:match('^%a:/'))), 'mktemp failed')
 local skins = sandbox .. '/Skins/'
 local source = here .. '/../Loopscape'
 assert(sh(string.format("mkdir -p '%s/Local/Loopscape' '%s/Home/Loopscape/styles' '%s/Roaming/Rainmeter' '%s'",
