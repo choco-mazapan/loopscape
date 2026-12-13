@@ -46,6 +46,14 @@
     { "name": "spectrum", "format": "hevc", "file": "spectrum.hevc.mp4", "size": 18436846, "sha256": "c02af87b4e172b2216a48c9520019a2d3bcf28ce53ec20081e5c7c2271bbcb68" },
     { "name": "sunset", "format": "av1", "file": "sunset.av1.mp4", "size": 7451525, "sha256": "a77a3135b7a0131782baa0c817a776660c96b1bc1ec0e790ac8abf36394696f5" },
     { "name": "sunset", "format": "h264", "file": "sunset.h264.mp4", "size": 31692262, "sha256": "c0a5d16d6f2441a8f426ee8a5c5c65cfa4ab072e5f36d2518413a5a62be97aa5" },
-    { "name": "sunset", "format": "hevc", "file": "sunset.hevc.mp4", "size": 24502708, "sha256": "fced7ec81721d9b519e5573795837a934133b6627edb7e733de89699aa28620b" }
+    { "name": "sunset", "format": "hevc", "file": "sunset.hevc.mp4", "size": 24502708, "sha256": "fced7ec81721d9b519e5573795837a934133b6627edb7e733de89699aa28620b" },
+    { "retired": "crt", "size": 2310980, "sha256": "867541a529ae3d6cf48824445a1402fb4aca52d229a9ea3120e1f376ca9c116a" },
+    { "retired": "crt", "size": 13636099, "sha256": "2e8f835b17a5cd0e345efd371e3916de43d9ea0a0cdc2a2b8b2e5380ae0f45dd" },
+    { "retired": "crt", "size": 6917047, "sha256": "985681ee7d07d98afddfa1c3f33bdabea0558d01106d16ea57415ae11b986ced" },
+    { "retired": "dunes", "size": 5518834, "sha256": "8dac29e99af12a21c911be93cd22b06d96582e9c2acb435ebcd9e2afaee9e486" },
+    { "retired": "dunes", "size": 11056934, "sha256": "ec74df9fa1559bb530d73c70c6624e685d302b57fa05b84a8635d0b81c410038" },
+    { "retired": "moon", "size": 4818949, "sha256": "7902c5a54e474352298e503b388eef4be92bd444b536118cc7bdd1a9a548203b" },
+    { "retired": "moon", "size": 20528537, "sha256": "0c9e3fa944ca48d70a61e0c5bd5409aca182e4ed3d6ced73dd62150300603d5b" },
+    { "retired": "moon", "size": 15479207, "sha256": "5d5f61b2d7b3d8754f8c3e7348b3926fc1949d1dd5690410a6ef1671839fefcf" }
   ]
 }

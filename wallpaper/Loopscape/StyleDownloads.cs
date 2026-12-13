@@ -21,11 +21,16 @@ static partial class Loopscape
     // size and SHA-256, and only then replaces the file.
     // Format: videoFormat= in Loopscape.ini (auto, av1, hevc, h264). auto = the smallest one the graphics chip decodes in
     // hardware (GpuDecode), so playing the wallpaper costs next to no CPU. A style on disk in another listed format is
-    // replaced in the background (e.g. after the setting changes); files that match no listed entry are left alone.
+    // replaced in the background (e.g. after the setting changes); files that match no listed entry are left alone,
+    // except a style's video from an earlier styles release: styles.json lists those as { "retired": <style>, "size",
+    // "sha256" } (build\make-styles-release.ps1), and one found on disk is replaced by the current version. (Older
+    // copies of Loopscape skip those entries: they have no file to fetch.)
     static class StyleDownloads
     {
         class Entry { public string Name = "", Format = "", File = "", Sha256 = ""; public long Size; }
         static Dictionary<string, Dictionary<string, Entry>> manifest;   // style -> format -> entry
+        static Dictionary<string, List<Entry>> retired;                   // style -> its videos from earlier releases
+        static readonly Dictionary<string, string> hashed = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);   // path|size|time -> sha256
         static string baseUrl = "";
         static readonly object gate = new object();
         static readonly Queue<string> queue = new Queue<string>();
@@ -48,6 +53,7 @@ static partial class Loopscape
             {
                 if (manifest != null) return manifest;
                 var m = new Dictionary<string, Dictionary<string, Entry>>(StringComparer.OrdinalIgnoreCase);
+                var old = new Dictionary<string, List<Entry>>(StringComparer.OrdinalIgnoreCase);
                 try
                 {
                     string path = Path.Combine(ExeDir, "styles.json");
@@ -61,6 +67,15 @@ static partial class Loopscape
                                                 File = Field(o.Value, "file"), Sha256 = Field(o.Value, "sha256").ToLowerInvariant() };
                             if (e.Format.Length == 0) e.Format = "h264";
                             long.TryParse(Field(o.Value, "size"), out e.Size);
+                            string gone = Field(o.Value, "retired");
+                            if (gone.Length > 0)
+                            {
+                                if (e.Sha256.Length != 64 || e.Size <= 0 || gone.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) continue;
+                                List<Entry> list;
+                                if (!old.TryGetValue(gone, out list)) old[gone] = list = new List<Entry>();
+                                list.Add(new Entry { Name = gone, Size = e.Size, Sha256 = e.Sha256 });
+                                continue;
+                            }
                             if (e.Name.Length == 0 || !e.File.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase) || e.Sha256.Length != 64
                                 || e.File.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || e.Name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
                                 continue;
@@ -72,6 +87,7 @@ static partial class Loopscape
                 }
                 catch (Exception ex) { Log("styles.json: " + ex.Message); }
                 manifest = m;
+                retired = old;
                 return m;
             }
         }
@@ -113,7 +129,39 @@ static partial class Loopscape
             if (want == null) return false;
             if (!System.IO.File.Exists(Target(name))) return true;
             string have = LocalFormat(name);
-            return have.Length > 0 && have != want.Format;
+            if (have.Length > 0) return have != want.Format;
+            return IsRetired(name);
+        }
+
+        // The style's video on disk is one an earlier styles release had (same size, then same SHA-256): a newer version
+        // is listed now. A file of your own under that name never matches, so it stays.
+        static bool IsRetired(string name)
+        {
+            Manifest();
+            List<Entry> old;
+            if (retired == null || !retired.TryGetValue(name, out old)) return false;
+            try
+            {
+                var fi = new FileInfo(Target(name));
+                if (!fi.Exists || !old.Exists(e => e.Size == fi.Length)) return false;
+                string key = fi.FullName + "|" + fi.Length + "|" + fi.LastWriteTimeUtc.Ticks, sha;
+                lock (hashed)
+                    if (!hashed.TryGetValue(key, out sha))
+                    {
+                        // (mpv may be playing it: share it for reading and writing)
+                        using (var f = new FileStream(fi.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                        using (var h = SHA256.Create())
+                            sha = BitConverter.ToString(h.ComputeHash(f)).Replace("-", "").ToLowerInvariant();
+                        hashed[key] = sha;
+                    }
+                if (old.Exists(e => e.Size == fi.Length && e.Sha256 == sha))
+                {
+                    Log("style " + name + ": an older version is on disk; getting the current one");
+                    return true;
+                }
+            }
+            catch (Exception e) { Log("style " + name + ": couldn't check its video: " + e.Message); }
+            return false;
         }
 
         // Styles that styles.json can fetch and that aren't on disk yet
@@ -244,6 +292,9 @@ static partial class Loopscape
             }
             // Replacing a style in another format: mpv may be playing the old file. Windows lets us rename it while it's
             // open; mpv keeps playing it until it next loads a file, and the renamed copy is deleted then (or at start).
+            // (only if what's there is still Loopscape's own: a video you put there during the download stays)
+            if (System.IO.File.Exists(dest) && LocalFormat(e.Name).Length == 0 && !IsRetired(e.Name))
+                throw new Exception("the video on disk changed during the download; it was left as it is");
             if (System.IO.File.Exists(dest))
             {
                 string old = dest + ".old";

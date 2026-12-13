@@ -55,6 +55,15 @@ static partial class Loopscape
                     if (e.Button == System.Windows.Forms.MouseButtons.Left) OpenSettingsWindow();
                 };
                 tray.MouseMove += delegate { UpdateTrayTip(); };
+                // a notice about a new version opens Update Loopscape when clicked (ShowTrayNotice)
+                tray.BalloonTipClicked += delegate
+                {
+                    if (!noticeOpensUpdate) return;
+                    noticeOpensUpdate = false;
+                    ThreadPool.QueueUserWorkItem(delegate { StartUpdate("update notice"); });
+                };
+                tray.BalloonTipClosed += delegate { noticeOpensUpdate = false; };
+                trayUi = SynchronizationContext.Current;   // (the menu, a control, has set up the tray thread's message loop context)
                 tray.Visible = true;
                 FinishInstallerUpdate(tray);
                 AppDomain.CurrentDomain.ProcessExit += delegate { try { tray.Visible = false; tray.Dispose(); } catch { } };
@@ -66,6 +75,25 @@ static partial class Loopscape
         t.IsBackground = true;
         t.SetApartmentState(ApartmentState.STA);
         t.Start();
+    }
+    static SynchronizationContext trayUi;
+    static volatile bool noticeOpensUpdate;
+    // A notice from the tray icon, shown from the tray's own thread. opensUpdate: clicking it opens Update Loopscape.
+    // False if there's no tray icon to show it from.
+    static bool ShowTrayNotice(string title, string text, bool opensUpdate)
+    {
+        var ui = trayUi;
+        if (ui == null || tray == null) return false;
+        ui.Post(delegate
+        {
+            try
+            {
+                noticeOpensUpdate = opensUpdate;
+                tray.ShowBalloonTip(10000, title, text, System.Windows.Forms.ToolTipIcon.Info);
+            }
+            catch (Exception e) { Log("tray notice: " + e.Message); }
+        }, null);
+        return true;
     }
     static UpdateInfo tipStatus;
     static DateTime tipStatusRead = DateTime.MinValue;

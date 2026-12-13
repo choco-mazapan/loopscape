@@ -89,4 +89,4 @@ if ($RainmeterSetup) { Copy-Item $RainmeterSetup (Join-Path $redist 'Rainmeter-s
 else { Write-Warning 'no -RainmeterSetup given: this installer will not offer to install Rainmeter' }
 
 $size = (Get-ChildItem $Out -Recurse -File | Measure-Object Length -Sum).Sum
-"Staged $([math]::Round($size / 1MB)) MB in $Out ($(@($styles.name | Sort-Object -Unique).Count) styles in styles.json, $($Bundled.Count) bundled)"
+"Staged $([math]::Round($size / 1MB)) MB in $Out ($(@($styles | Where-Object { $_.name } | ForEach-Object { $_.name } | Sort-Object -Unique).Count) styles in styles.json, $($Bundled.Count) bundled)"

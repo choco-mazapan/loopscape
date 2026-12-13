@@ -124,6 +124,7 @@ static partial class Loopscape
             StartHotkey();
             StartSettingsKeys();
             StartTray();
+            StartAutoUpdateCheck();   // does nothing unless checkUpdates=true
             StartSettingsPipe();
             CloseOldSettingsPanel();
             StartWakeSources();

@@ -1,6 +1,7 @@
 // Update Loopscape for a copy installed with the setup program (Loopscape-Setup-<version>.exe). Other copies can't
 // update themselves (see StartUpdate in Updates.cs); a clone is updated with git pull and sync.ps1.
-// Runs only when asked (tray menu, Settings panel > Look); nothing checks GitHub in the background. It opens a window
+// Runs when asked (tray menu, Settings > About). In the background only with checkUpdates=true in Loopscape.ini, which
+// is off unless you turn it on (AutoUpdateCheck below): that only asks which version is newest. Update opens a window
 // that:
 //   1. asks the GitHub API for this project's releases and picks the newest published one tagged v<version> that has
 //      an installer and SHA256SUMS.txt. Drafts and pre-releases are skipped: the release workflow makes a draft, and
@@ -223,8 +224,10 @@ static partial class Loopscape
     }
 
     // Saves what was found for the tray menu and the Settings panel
+    static readonly object statusLock = new object();   // (the weekly check and Update Loopscape both write the file)
     static void SaveUpdateStatus(string state, Version here, Version latest)
     {
+        lock (statusLock)
         try
         {
             Directory.CreateDirectory(State);
@@ -267,6 +270,65 @@ static partial class Loopscape
                     try { File.Delete(f); } catch { }
         }
         catch (Exception e) { Log("update: " + e.Message); }
+    }
+
+    // ---------------- automatic check (opt-in) ----------------
+    // checkUpdates=true in Loopscape.ini (Settings > About > Check for updates every week): at most once a week, a
+    // background thread asks GitHub the same question Update Loopscape asks and saves the answer in updatestatus.txt,
+    // where the tray menu and Settings show it. A new version is announced once, from the tray icon; clicking the notice
+    // opens Update Loopscape. Nothing is downloaded or installed until you press Update there.
+    static readonly TimeSpan AutoCheckEvery = TimeSpan.FromDays(7);
+    static string AnnouncedFile { get { return Path.Combine(State, "updateannounced.txt"); } }
+
+    internal static void StartAutoUpdateCheck()
+    {
+        var t = new Thread(delegate ()
+        {
+            Thread.Sleep(TimeSpan.FromMinutes(2));   // not while the wallpaper and widgets are starting
+            while (true)
+            {
+                try { AutoUpdateCheck(); }
+                catch (UpdateProblem e) { Log("update check: " + e.Message); }
+                catch (Exception e) { Log("update check failed: " + e.Message); }
+                Thread.Sleep(TimeSpan.FromHours(6));   // checkUpdates may have been turned on since; a failed check is tried again then
+            }
+        });
+        t.IsBackground = true;
+        t.Priority = ThreadPriority.BelowNormal;
+        t.Start();
+    }
+
+    static void AutoUpdateCheck()
+    {
+        if (!GetBool("checkUpdates", false)) return;
+        Version here = InstalledVersion();
+        if (here == null) return;   // not the copy the setup program installed: there's nothing it could update
+        var d = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        ReadIni(Path.Combine(State, "updatestatus.txt"), d);
+        string st, stamp;
+        if (d.TryGetValue("state", out st) && st == "installing") return;   // an update is going on, or just went
+        DateTime last;
+        if (d.TryGetValue("checked", out stamp) && DateTime.TryParseExact(stamp, "yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture,
+                DateTimeStyles.None, out last) && last <= DateTime.Now && DateTime.Now - last < AutoCheckEvery)
+            return;   // checked this week, here or with Update Loopscape
+        Release r = LatestRelease();
+        bool newer = r != null && CompareVersions(r.Version, here) > 0;
+        lock (statusLock)
+        {
+            // an update may have started while GitHub was asked: its "installing" stays, for the next start to find
+            d.Clear();
+            ReadIni(Path.Combine(State, "updatestatus.txt"), d);
+            if (d.TryGetValue("state", out st) && st == "installing") return;
+            SaveUpdateStatus(newer ? "available" : "uptodate", here, newer ? r.Version : here);
+        }
+        if (!newer) { Log("update check: up to date (" + Short(here) + ")"); return; }
+        string v = Short(r.Version);
+        Log("update check: version " + v + " is available (this PC: " + Short(here) + ")");
+        string told = "";
+        try { if (File.Exists(AnnouncedFile)) told = File.ReadAllText(AnnouncedFile).Trim(); } catch { }
+        if (told == v) return;   // said once; the tray menu and Settings keep showing it
+        if (ShowTrayNotice("Loopscape " + v + " is available", "Click here, or Update Loopscape in the tray menu, to see what's new and install it.", true))
+            try { File.WriteAllText(AnnouncedFile, v); } catch { }   // (no tray icon yet: said at the next check)
     }
 
     // ---------------- window ----------------

@@ -29,16 +29,34 @@ if ($noStill.Count) { throw "missing stills: $($noStill -join ', ')" }
 Compress-Archive -Path $stills -DestinationPath (Join-Path $Out 'stills.zip') -CompressionLevel Optimal
 
 $baseUrl = "https://github.com/choco-mazapan/loopscape/releases/download/$Tag/"
+$hashes = @{}
 $entries = foreach ($m in $mp4s) {
   $h = (Get-FileHash $m.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
   $name, $format = $m.BaseName -split '\.'
+  $hashes["$name $h"] = $true
   "    { `"name`": `"$name`", `"format`": `"$format`", `"file`": `"$($m.Name)`", `"size`": $($m.Length), `"sha256`": `"$h`" }"
 }
-$json = "{`r`n  `"baseUrl`": `"$baseUrl`",`r`n  `"styles`": [`r`n" + ($entries -join ",`r`n") + "`r`n  ]`r`n}`r`n"
+# Videos of earlier releases that this one replaces: every one the installer\styles.json being replaced listed (as a
+# current file or already as retired) that isn't in this release. Loopscape that finds one on disk downloads the current
+# version (StyleDownloads.cs IsRetired); older copies of Loopscape skip these entries.
+$manifest = Join-Path $root 'installer\styles.json'
+$seen = @{}
+$retired = @()
+if (Test-Path $manifest) {
+  foreach ($o in @((Get-Content $manifest -Raw | ConvertFrom-Json).styles)) {
+    $style = if ($o.retired) { $o.retired } else { $o.name }
+    $key = "$style $($o.sha256)"   # (Loopscape matches a style's own file: by style and hash)
+    if (-not $style -or -not $o.sha256 -or $hashes.ContainsKey($key) -or $seen.ContainsKey($key)) { continue }
+    $seen[$key] = $true
+    $retired += "    { `"retired`": `"$style`", `"size`": $($o.size), `"sha256`": `"$($o.sha256)`" }"
+  }
+}
+$json = "{`r`n  `"baseUrl`": `"$baseUrl`",`r`n  `"styles`": [`r`n" + (@($entries) + $retired -join ",`r`n") + "`r`n  ]`r`n}`r`n"
 $utf8 = New-Object Text.UTF8Encoding $false
-[IO.File]::WriteAllText((Join-Path $root 'installer\styles.json'), $json, $utf8)
+[IO.File]::WriteAllText($manifest, $json, $utf8)
 $sums = Get-ChildItem $Out -File | Sort-Object Name | ForEach-Object { "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $($_.Name)" }
 [IO.File]::WriteAllText((Join-Path $root 'installer\styles-SHA256SUMS.txt'), "# $Tag`n" + ($sums -join "`n") + "`n", $utf8)
 $size = (Get-ChildItem $Out -File | Measure-Object Length -Sum).Sum
 "$($mp4s.Count + 2) files ($([math]::Round($size / 1MB)) MB) in $Out - upload them to the '$Tag' release"
+"$($retired.Count) older videos listed as replaced"
 "Wrote installer\styles.json and installer\styles-SHA256SUMS.txt - commit them"
