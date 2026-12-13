@@ -429,7 +429,6 @@ def sunbeams_prepare(src, pad, opt):
     yy, xx = np.mgrid[0:sh, 0:sw].astype(np.float32) * q
     band = np.zeros((sh, sw), np.float32)
     acrosses, weights = [], []     # each shaft's own across-coordinate (1080p pixels) and soft mask, for the rays
-    shafts = []
     for x0, y0, x1, y1 in opt["shafts"]:
         ax, ay = _screen_xy(x0, y0)
         bx, by = _screen_xy(x1, y1)
@@ -444,7 +443,6 @@ def sunbeams_prepare(src, pad, opt):
         acrosses.append(t / _k())
         weights.append(here)
         band = np.maximum(band, here)
-        shafts.append((ax, ay, ux, uy, length))
     def up(a, how=Image.BICUBIC):
         return np.asarray(Image.fromarray(a.astype(np.float32), "F").resize((sw * q, sh * q), how), np.float32)[:ph, :pw]
     band = up(band)

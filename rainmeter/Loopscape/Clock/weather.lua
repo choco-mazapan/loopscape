@@ -157,7 +157,6 @@ function Update()
   setTip('MeterWeatherTip', desc .. ' - ' .. where .. 'via ' .. via)
 
   -- 3-day forecast: fcN=Day|code|max|min
-  local shown = 0
   for i = 1, 3 do
     local day, code, hi, lo = (t['fc' .. i] or ''):match('^([^|]+)|(%d+)|([^|]+)|([^|]+)$')
     if day then
@@ -166,7 +165,6 @@ function Update()
       SKIN:Bang('!SetOption', 'MeterFcDay' .. i, 'Text', day)
       SKIN:Bang('!SetOption', 'MeterFcTemp' .. i, 'Text', hi .. '[\\x00B0] ' .. lo .. '[\\x00B0]')
       setTip('MeterFcTip' .. i, day .. ': ' .. fdesc .. ', high ' .. hi .. ' / low ' .. lo)
-      shown = shown + 1
     end
   end
   -- (visibility per view is handled by each meter's Hidden=(#View#>=n) option)

@@ -199,13 +199,13 @@ static class WifiInfo
                         try
                         {
                             int n = Marshal.ReadInt32(bss, 4);
+                            var b = new byte[6];
                             for (int i = 0; i < n; i++)
                             {
                                 long e = bss.ToInt64() + 8 + (long)i * BssSize;
-                                var b = new byte[6];
                                 Marshal.Copy(new IntPtr(e + BeBssid), b, 0, 6);
                                 bool same = true;
-                                for (int k = 0; k < 6; k++) if (b[k] != bssid[k]) same = false;
+                                for (int k = 0; k < 6 && same; k++) same = b[k] == bssid[k];
                                 if (!same) continue;
                                 int mhz = Marshal.ReadInt32(new IntPtr(e + BeFreq)) / 1000;
                                 string band; int ch;

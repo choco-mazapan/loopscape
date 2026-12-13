@@ -201,20 +201,22 @@ local function peerRects(includeFollowers)
     if not r and recheck and recheck.old then r = recheck.old[p] end
     if r then all[p] = r end
   end
+  if includeFollowers then return all end
   -- widgets stacked on us, directly or on one that is, follow us: they are not obstacles or targets (unless
   -- includeFollowers). Stacking on one of them would make a ring that follows itself forever.
   for p, r in pairs(all) do
     local q, n = r[5], 0
     while q and q ~= '' and q ~= me and all[q] and n < 8 do q, n = all[q][5], n + 1 end
-    if includeFollowers or q ~= me then out[p] = r end
+    if q ~= me then out[p] = r end
   end
   return out
 end
 
 -- true if following the stack from peer p leads back to us (p sits on us, directly or not); also returns the
--- widgets on the way
-local function followsMe(p)
-  local rects, n, path = peerRects(true), 0, {}
+-- widgets on the way. rects: peerRects(true) when the caller has just read it (they don't change within one update)
+local function followsMe(p, rects)
+  local n, path = 0, {}
+  rects = rects or peerRects(true)
   while p and p ~= '' and n < 8 do
     if p == me then return true, path end
     path[#path + 1] = p
@@ -825,7 +827,7 @@ function stackFallback()
   local rects = peerRects(true)
   for _, p in ipairs(peers) do
     local r = rects[p]
-    if r and not r[9] and (attach == nil or p ~= attach.peer) and not followsMe(p) then
+    if r and not r[9] and (attach == nil or p ~= attach.peer) and not followsMe(p, rects) then
       local taken = false
       for q, r2 in pairs(rects) do if q ~= p and r2[5] == p then taken = true end end
       if not taken then return p end
@@ -989,10 +991,11 @@ local function followTarget(x, y, w, h)
   local tx, ty
   dbg('attached to ' .. attach.peer .. ' ' .. attach.rel .. ' peerVar=' .. SKIN:GetVariable('Peer_' .. key(attach.peer), '(none)'))
   local rects = peerRects(true)
+  local all = rects   -- (rects may be emptied below)
   -- a ring (saved by an older version, or both dropped at once): the widget we sit on follows us, so we stand
   -- free. Only once it has lasted a while: right after a widget loads, the others' stack info can be out of date.
   -- The widget first in SnapPeers order lets go, and snaps to a free spot.
-  local ring, path = followsMe(attach.peer)
+  local ring, path = followsMe(attach.peer, all)
   if ring then ringTicks = ringTicks + 1 else ringTicks = 0 end
   if ringTicks > 20 then
     ringTicks = 0
@@ -1027,7 +1030,7 @@ local function followTarget(x, y, w, h)
       local fx, fy = stackPos(r, rel, w, h)
       if fy < top or fy + h > bottom or fx < sx or fx + w > sx + sw then return false, fx, fy end
       for p2, r2 in pairs(rects) do
-        if r2 ~= r and not followsMe(p2) and hits(fx, fy, w, h, r2) then return false, fx, fy, p2 end
+        if r2 ~= r and not followsMe(p2, all) and hits(fx, fy, w, h, r2) then return false, fx, fy, p2 end
       end
       return true, fx, fy
     end
@@ -1422,7 +1425,6 @@ local function parseEntry(rest)
   if not (e.text and e.pill and e.shadow) then return nil end
   return e
 end
-local function copy(e) return { text = { unpack(e.text) }, pill = { unpack(e.pill) }, shadow = { unpack(e.shadow) } } end
 local function lerp(a, b, t) local o = {}; for i = 1, #b do o[i] = math.floor((a[i] or b[i]) + ((b[i] - (a[i] or b[i])) * t) + 0.5) end; return o end
 local function col(t, alpha) return t[1] .. ',' .. t[2] .. ',' .. t[3] .. (alpha and (',' .. alpha) or (t[4] and (',' .. t[4]) or '')) end
 
@@ -1542,13 +1544,15 @@ end
 -- bgtheme.txt is read about once a second by every widget and usually hasn't changed since the last read: parse it
 -- only when its text differs. The parsed tables are never changed afterwards, so handing out the same ones is safe.
 local lastThemeText, lastThemeFor, lastThemeMode, lastThemeSet
+local NO_THEME = {}   -- (never changed)
+local OFF_SET         -- { W = DEFAULT }, made once (checkTheme)
 local function readTheme()
-  local set, mode = {}, 'off'
   local f = io.open(STATE .. 'bgtheme.txt', 'r')
-  if not f then lastThemeText = nil; return mode, set end
+  if not f then lastThemeText = nil; return 'off', NO_THEME end
   local text = f:read('*a') or ''
   f:close()
   if text == lastThemeText and me == lastThemeFor then return lastThemeMode, lastThemeSet end
+  local set, mode = {}, 'off'
   for line in text:gmatch('[^\r\n]+') do
     local m = line:match('^mode=(%a+)')
     if m then mode = m
@@ -1565,14 +1569,17 @@ local function readTheme()
   return mode, set
 end
 
+local SET_PARTS = { 'text', 'pill', 'shadow', 'tend', 'ang' }
 local function sameSet(a, b)
   if not a or not b then return false end
+  if a == b then return true end   -- readTheme hands out the same tables while bgtheme.txt is unchanged
   for k, e in pairs(b) do
     local o = a[k]
     if not o then return false end
-    for _, part in ipairs({ 'text', 'pill', 'shadow', 'tend', 'ang' }) do
-      if (e[part] == nil) ~= (o[part] == nil) then return false end
-      for i = 1, #(e[part] or {}) do if o[part][i] ~= e[part][i] then return false end end
+    for _, part in ipairs(SET_PARTS) do
+      local ep, op = e[part], o[part]
+      if (ep == nil) ~= (op == nil) then return false end
+      if ep then for i = 1, #ep do if op[i] ~= ep[i] then return false end end end
     end
   end
   for k in pairs(a) do if not b[k] then return false end end
@@ -1631,7 +1638,7 @@ function checkTheme(instant)
   local mode, set = readTheme()
   if mode ~= themeMode then themeMode = mode; lastLinesText = nil end
   writeLines()
-  if mode == 'off' or not set.W then set = { W = DEFAULT } end
+  if mode == 'off' or not set.W then OFF_SET = OFF_SET or { W = DEFAULT }; set = OFF_SET end   -- (one table: sameSet's quick check)
   -- fading out for a wallpaper crossfade: colours for where we're going wait until we're invisible (stepWallFade)
   local at = set.W and set.W.at
   if wallFade and not wallFade.moved and at and not (at[1] == SKIN:GetX() and at[2] == SKIN:GetY()) then
