@@ -249,10 +249,11 @@ class SettingsForm : Form
                 e.Handled = e.SuppressKeyPress = true;
                 return;
             }
-            // Esc: a profile row asking something stops asking (wherever the focus is, but the search box)
-            if (e.KeyCode == Keys.Escape && askRow != 0 && ActiveControl != searchBox)
+            // Esc: a profile row or the colour code row stops asking (wherever the focus is, but the search box)
+            if (e.KeyCode == Keys.Escape && (askRow != 0 || codeFor != NoCode) && ActiveControl != searchBox)
             {
-                StopAsking();
+                if (askRow != 0) StopAsking();
+                StopCode();
                 e.Handled = e.SuppressKeyPress = true;
                 return;
             }
@@ -799,7 +800,7 @@ class SettingsForm : Form
 
     void ShowPage(string name)
     {
-        if (page != name) { SaveSpeeds(); askRow = 0; askKind = askText = null; }
+        if (page != name) { SaveSpeeds(); askRow = 0; askKind = askText = null; codeFor = NoCode; codeText = codeFrom = null; }
         bool other = page != name;
         page = name;
         foreach (var kv in navs) { ((NavButton)kv.Value).Current = kv.Key == name; kv.Value.Invalidate(); }
@@ -1538,7 +1539,7 @@ class SettingsForm : Form
         }
         Grid(tiles);
 
-        if (!isCustom || !Custom.ContainsKey(colorStyle)) return;
+        if (!isCustom || !Custom.ContainsKey(colorStyle)) { codeFor = NoCode; codeText = codeFrom = null; return; }   // (no draft to come back to)
 
         // ---- the custom colours ----
         Heading("Your colours");
@@ -1548,14 +1549,15 @@ class SettingsForm : Form
         string inkNote = LightInkNote(colorStyle, colors);
         if (inkNote != null) AddText(inkNote, Theme.Warn);
         int cx = x0;
+        var chips = new Chip[colors.Length];
         for (int i = 0; i < colors.Length; i++)
         {
             int k = i;
-            var chip = new Chip { Name = "chip:" + i, Color = Theme.Parse(colors[i]), Caption = info.Names[i], Location = new Point(cx, y) };
+            var chip = chips[i] = new Chip { Name = "chip:" + i, Color = Theme.Parse(colors[i]), Caption = info.Names[i], Location = new Point(cx, y) };
             chip.Click += delegate { EditChip(colors, k); };
             var menu = new DarkMenu();
             menu.Add("Pick a colour...", delegate { EditChip(colors, k); });
-            menu.Add("Type a code...", delegate { TypeChip(colors, k); });
+            menu.Add("Type a code...", delegate { StartCode(k, "chip:" + k); });
             menu.Opening += delegate { modal++; };
             menu.Closed += delegate { modal--; };
             chip.ContextMenuStrip = menu;
@@ -1564,8 +1566,11 @@ class SettingsForm : Form
         }
         y += Theme.Px(70);
 
+        if (codeFor != NoCode && codeStyle != colorStyle) { codeFor = NoCode; codeText = codeFrom = null; }   // (another style since)
+        if (codeFor != NoCode && codeFor < colors.Length && !indexing) CodeRow(colors, chips);
+
         int bx = x0;
-        var type = Button("Type a code...", delegate { TypeChip(colors, -1); });
+        var type = Button("Type a code...", delegate { StartCode(-1, "btn:Colors:Type a code..."); });
         var grad = Button("Gradients  ▾", null);
         var sets = Button("Saved colours  ▾", null);
         grad.Click += delegate { ShowMenu(GradientMenu(), grad); };
@@ -1618,31 +1623,116 @@ class SettingsForm : Form
         }
     }
 
-    // A typed colour (k = which chip, -1: ask which)
-    void TypeChip(string[] colors, int k)
+    // ---- a typed colour code, asked in the page under the colours (as the Profiles page asks in its rows) ----
+    // codeFor: which colour (0..), AllCodes for all of them in one line, NoCode when not asking. codeText keeps what
+    // was typed across a rebuild; codeFrom is the control that asked, focused again afterwards.
+    const int NoCode = -2, AllCodes = -1;
+    int codeFor = NoCode;
+    string codeText, codeFrom, codeStyle;
+
+    void StartCode(int k, string from)
     {
-        var info = Custom[colorStyle];
-        modal++;
-        string text = Ask.Text(this, "Type a colour",
-            k >= 0 ? "A colour code for " + (info.Names[k].Length <= 1 ? "colour " + info.Names[k] : info.Names[k]) + ", like #FF8800, #f80 or 255, 136, 0:"
-                   : "Colour codes for all " + colors.Length + " colours, in order, like #1a0b2e #9c2a5b #ffd38a:",
-            k >= 0 ? "#" + colors[k] : string.Join(" ", colors.Select(c => "#" + c).ToArray()), 120);
-        modal--;
-        if (text == null) return;
-        var list = (string[])colors.Clone();
+        codeFor = k; codeText = null; codeFrom = from; codeStyle = colorStyle;
+        focusNext = "color:code";
+        RebuildSoon();
+    }
+    void StopCode()
+    {
+        if (codeFor == NoCode) return;
+        focusNext = codeFrom;
+        codeFor = NoCode; codeText = codeFrom = null;
+        RebuildSoon();
+    }
+
+    // The typed text as colours: one code for one colour, or all of them in order (null if it isn't that)
+    static string[] ReadCodes(string text, string[] colors, int k)
+    {
         if (k >= 0)
         {
             string h = ParseColor(text);
-            if (h == null) { Say("Not a colour code (like #FF8800)", true); return; }
+            if (h == null) return null;
+            var list = (string[])colors.Clone();
             list[k] = h;
+            return list;
         }
-        else
+        var parts = Regex.Matches(text, @"#?[0-9a-fA-F]{6}\b").Cast<Match>().Select(m => m.Value.TrimStart('#').ToLowerInvariant()).ToArray();
+        return parts.Length == colors.Length ? parts : null;
+    }
+
+    // The row: what to type, the box, Apply and Cancel, on the lighter band. The colours above show what's typed as
+    // soon as it reads as a colour, so it can be seen before it's applied.
+    void CodeRow(string[] colors, Chip[] chips)
+    {
+        var info = Custom[colorStyle];
+        int k = codeFor;
+        string what = k >= 0 ? (info.Names[k].Length <= 1 ? "colour " + info.Names[k] : info.Names[k]) : null;
+        string label = k >= 0 ? "Colour code for " + what : "All " + colors.Length + " codes, in order";
+        string hint = k >= 0 ? "Like #FF8800, #f80 or 255, 136, 0" : "Separated by spaces";
+        var box = new Panel { BackColor = Theme.Back, Height = Theme.Px(32) };
+        var tb = new TextBox
         {
-            var parts = Regex.Matches(text, @"#?[0-9a-fA-F]{6}\b").Cast<Match>().Select(m => m.Value.TrimStart('#').ToLowerInvariant()).ToArray();
-            if (parts.Length != colors.Length) { Say("Needs " + colors.Length + " colour codes", true); return; }
-            list = parts;
+            Name = "color:code", Width = Theme.Px(k >= 0 ? 150 : 8 + 54 * colors.Length), MaxLength = 120,
+            Text = codeText ?? (k >= 0 ? "#" + colors[k] : string.Join(" ", colors.Select(c => "#" + c).ToArray())),
+            BorderStyle = BorderStyle.FixedSingle, BackColor = Theme.Card, ForeColor = Theme.Text, Font = Theme.Body
+        };
+        tb.Top = (box.Height - tb.Height) / 2;
+        tb.AccessibleName = label;
+        if (codeText == null) tb.SelectAll(); else tb.SelectionStart = tb.Text.Length;   // (a draft kept over a rebuild)
+        Action preview = () =>
+        {
+            var shown = ReadCodes(tb.Text, colors, k) ?? colors;   // (back to the colours in use while it isn't one)
+            for (int i = 0; i < chips.Length; i++)
+            {
+                var c = Theme.Parse(shown[i]);
+                if (chips[i].Color != c) { chips[i].Color = c; chips[i].Invalidate(); }
+            }
+        };
+        preview();
+        tb.TextChanged += delegate { codeText = tb.Text; preview(); };
+        Action apply = () =>
+        {
+            var list = ReadCodes(tb.Text, colors, k);
+            if (list == null) { Say(k >= 0 ? "Not a colour code (like #FF8800)" : "Needs " + colors.Length + " colour codes", true); tb.Focus(); return; }
+            codeFor = NoCode; codeText = null; focusNext = codeFrom; codeFrom = null;
+            if (!list.SequenceEqual(colors)) ChooseCustom(colorStyle, list);
+            RebuildSoon();
+        };
+        // Enter acts on key-up: on key-down, the focus would be back on the chip or button that asked by key-up,
+        // which clicks on key-up and would ask again
+        tb.KeyDown += (s, e) =>
+        {
+            if (e.KeyCode == Keys.Enter) e.SuppressKeyPress = true;
+            else if (e.KeyCode == Keys.Escape) { e.SuppressKeyPress = true; StopCode(); }
+        };
+        tb.KeyUp += (s, e) => { if (e.KeyCode == Keys.Enter) apply(); };
+        var ok = Button("Apply", delegate { apply(); });
+        ok.Primary = true;
+        ok.Name = "color:code:apply";
+        ok.AccessibleName = "Apply " + (k >= 0 ? "the code for " + what : "the colour codes");
+        var no = Button("Cancel", delegate { StopCode(); });
+        no.Name = "color:code:cancel";
+        // (in a narrow window the box gives way, so the label keeps at least 150 px)
+        tb.Width = Math.Max(Theme.Px(120), Math.Min(tb.Width, width - Theme.Px(150 + 16 + 16) - ok.Width - no.Width));
+        int bx = 0;
+        foreach (Control c in new Control[] { tb, ok, no }) { c.Left = bx; if (c != tb) c.Top = 0; box.Controls.Add(c); bx += c.Width + Theme.Px(8); }
+        box.Width = bx - Theme.Px(8);
+        int first = content.Controls.Count;
+        var band = AskBand();
+        Row(label, hint, box, null);
+        for (int i = first; i < content.Controls.Count; i++)
+            if (content.Controls[i] is Label || content.Controls[i] == box) content.Controls[i].BackColor = Theme.Hover;
+        band.SendToBack();
+        y += Theme.Px(8);
+        if (codeText == null)
+        {
+            var b = band;
+            BeginInvoke((Action)delegate
+            {
+                if (b.IsDisposed) return;
+                int below = b.Bottom + Theme.Px(12) - content.ClientSize.Height;
+                if (below > 0) content.AutoScrollPosition = new Point(0, -content.AutoScrollPosition.Y + below);
+            });
         }
-        if (ChooseCustom(colorStyle, list)) RebuildSoon();
     }
 
     // "#FF8800", "ff8800", "#f80" or "255, 136, 0" as 6 hex digits, or null
@@ -2230,11 +2320,14 @@ class SettingsForm : Form
                     if (rename) { if (Command("profile rename " + n + " " + nm, true, "Loopscape isn't running").Ok) Say("Renamed to " + nm, false); }
                     else if (Command("profile save " + n + " " + nm, true, "Loopscape isn't running").Ok) Say("Saved " + nm, false);
                 };
+                // Enter acts on key-up (as in CodeRow): the focus goes back to the Save or Rename button, which clicks on
+                // key-up and would ask again
                 tb.KeyDown += (s, e) =>
                 {
-                    if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; done(); }
+                    if (e.KeyCode == Keys.Enter) e.SuppressKeyPress = true;
                     else if (e.KeyCode == Keys.Escape) { e.SuppressKeyPress = true; StopAsking(); }
                 };
+                tb.KeyUp += (s, e) => { if (e.KeyCode == Keys.Enter) done(); };
                 var ok = Button(rename ? "Rename" : "Save", delegate { if (unchecked(Environment.TickCount - askAt) >= 400) done(); });
                 ok.Primary = true;
                 ok.Name = "profile:" + n + ":name:yes";
