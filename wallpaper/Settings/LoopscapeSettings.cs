@@ -365,7 +365,7 @@ class SettingsForm : Form
     {
         return watched ?? (watched = new[] {
             Files.Inc, Files.Ini, Path.Combine(Files.State, "wallstatus.txt"), Path.Combine(Files.State, "updatestatus.txt"),
-            Path.Combine(Files.State, "weathernow.txt"),
+            Path.Combine(Files.State, "weathernow.txt"), Path.Combine(Files.State, "weatherdns.txt"),
             Path.Combine(Files.Res, "Profile1.ini"), Path.Combine(Files.Res, "Profile2.ini"), Path.Combine(Files.Res, "Profile3.ini"),
             Path.Combine(Files.Res, "ColorSets.txt"), Path.Combine(Files.Colors, "colors.txt"), Files.Styles });
     }
@@ -1921,6 +1921,36 @@ class SettingsForm : Form
 
     // ================= Options (clock, weather, placement) =================
 
+    // The last weather fetch found names blocked by a DNS filter (WeatherFetch writes them into weatherdns.txt, and
+    // removes it when nothing is blocked): say which to allow, with a button that copies them
+    void WeatherDnsNote()
+    {
+        string p = Path.Combine(Files.State, "weatherdns.txt");
+        string[] names;
+        try
+        {
+            // (only from a recent fetch: the widget itself stops showing a reading that is 6 hours old)
+            if (!File.Exists(p) || (DateTime.Now - File.GetLastWriteTime(p)).TotalHours >= 6) return;
+            bool windows = Inc("WeatherLocation", "city") == "windows";
+            // (the location server and the city name service only matter for Windows location)
+            names = File.ReadAllLines(p).Select(l => l.Trim()).Where(l => Regex.IsMatch(l, @"^[a-z0-9.\-]{1,100}$"))
+                        .Where(l => windows || (l != "inference.location.live.net" && l != "api.bigdatacloud.net")).ToArray();
+        }
+        catch { return; }
+        if (names.Length == 0) return;
+        AddText("Your DNS filter or ad blocker (such as NextDNS, Pi-hole or AdGuard) blocks what the weather needs. " +
+                "Add " + (names.Length == 1 ? "this" : "these") + " to its allowlist:", Theme.Warn);
+        AddText(string.Join("\n", names), Theme.Text);
+        var copy = Button(names.Length == 1 ? "Copy address" : "Copy addresses", delegate
+        {
+            try { Clipboard.SetText(string.Join("\r\n", names)); Say("Copied", false); } catch { Say("Couldn't copy", true); }
+        });
+        copy.Name = "weather:dns:copy";
+        copy.Location = new Point(x0, y);
+        content.Controls.Add(copy);
+        y = copy.Bottom + Theme.Px(12);
+    }
+
     void BuildOptions()
     {
         PageTitle("Options");
@@ -1948,11 +1978,11 @@ class SettingsForm : Form
             {
                 used = now.ContainsKey("city") && now["city"].Length > 0 ? now["city"] : "your typed city";
                 AddText(why == "off" ? "Windows location is off in Windows Settings, so the weather is for " + used + "."
-                      : why == "blocked" ? "Windows location isn't working: a DNS filter or ad blocker is blocking Microsoft's location server " +
-                                           "(inference.location.live.net). Until it's allowed, the weather is for " + used + "."
+                      : why == "blocked" ? "Windows location is blocked (see below), so the weather is for " + used + "."
                       : "Windows couldn't find where this PC is, so the weather is for " + used + " for now.", Theme.Warn);
             }
         }
+        WeatherDnsNote();
         var city = new TextBox
         {
             Name = "set:WeatherCity", Text = Inc("WeatherCity", ""), Width = Theme.Px(230), MaxLength = 80,

@@ -95,6 +95,21 @@ Every weather icon, shown here at 3× size:
 
 The sun icon also changes colour with the temperature: red-orange from 29 °C, amber in between and pale below 13 °C. The overcast icon is the only one that stays still.
 
+#### Weather location and DNS filters
+
+With **Settings → Options → *Weather location*** set to *Windows location*, the weather follows where your PC is. When Windows can't find it, the weather is for the city you typed instead, and a small crossed-out pin appears after the city name.
+
+If you use a DNS filter or ad blocker (NextDNS, Pi-hole, AdGuard, a router's blocklist), it may block what the weather needs. The Options page then lists the blocked addresses, with a button to copy them. Add them to your filter's allowlist:
+
+| Address | What it's for |
+|---|---|
+| `inference.location.live.net` | Microsoft's location server: Windows uses it to find a PC that has no GPS |
+| `api.bigdatacloud.net` | The city name for a Windows location |
+| `api.open-meteo.com` | The weather |
+| `geocoding-api.open-meteo.com` | Looking up a city you type |
+
+After you allow them, Windows can take a few minutes to stop using the old blocked answer. Then choose *Refresh weather now* in the Clock widget's right-click menu.
+
 ### Network
 
 On Wi‑Fi, the network name and signal, band, channel, link speed, Wi‑Fi standard and security. On Ethernet, the adapter, link speed, gateway, DNS server and MAC address. Both show the local IP address, live ping and download and upload speed. Simple keeps just the connection's name and status; a third view, Speeds, shows only the ping and the download and upload speed.
