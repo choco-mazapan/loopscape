@@ -14,7 +14,7 @@ using System.Collections.Generic;
 static partial class Loopscape
 {
     // ---------------- Update ----------------
-    // "Update Loopscape" (tray menu, Settings panel > Look, or "update" in wallcmd.txt). Runs only when asked: nothing
+    // "Update Loopscape" (tray menu, settings window > Look, or "update" in wallcmd.txt). Runs only when asked: nothing
     // checks for updates in the background.
     // A copy installed with the setup program gets the update window in InstallerUpdate.cs, which downloads, checks and
     // runs the newest installer. Any other copy (one built from a clone with sync.ps1, or copied by hand) can't update
@@ -106,25 +106,8 @@ static partial class Loopscape
         catch (Exception e) { Log(from + ": update: " + e.Message); }
     }
 
-    // Is the Settings panel open? (Rainmeter.ini: [Loopscape\Settings] Active=1)
-    static bool SettingsPanelOpen()
-    {
-        try
-        {
-            string f = RainmeterIniPath();
-            bool inSection = false;
-            foreach (string raw in File.ReadAllLines(f))
-            {
-                string l = raw.Trim();
-                if (l.StartsWith("[")) inSection = l.Equals(@"[Loopscape\Settings]", StringComparison.OrdinalIgnoreCase);
-                else if (inSection && l.StartsWith("Active=", StringComparison.OrdinalIgnoreCase)) return l.Substring(7).Trim() != "0";
-            }
-        }
-        catch { }
-        return false;
-    }
-    // Same as a tile in the Settings panel: the choice goes into Settings.inc (WallpaperMode), which Loopscape watches and
-    // which the panel shows. Without the widgets installed it goes into Loopscape.ini instead.
+    // Same as a tile in the settings window: the choice goes into Settings.inc (WallpaperMode), which Loopscape watches and
+    // which the window shows. Without the widgets installed it goes into Loopscape.ini instead.
     static void PickStyle(string name)
     {
         ThreadPool.QueueUserWorkItem(delegate { PickStyleNow(name); });   // keep the menu thread free
@@ -139,10 +122,6 @@ static partial class Loopscape
             string err = SaveWallpaperModeInIni(name);
             if (err != null) Log("tray: couldn't save wallpaper: " + err);
         }
-        // an open panel shows the new pick after a refresh
-        string rm = RainmeterExe();
-        if (rm != null && SettingsPanelOpen())
-            try { Process.Start(rm, "!Refresh \"Loopscape\\Settings\""); } catch { }
     }
 
     // Without Settings.inc, the tray and settings window both pick a wallpaper through the video and rotation keys.

@@ -403,7 +403,7 @@ function Skin:call(script, fn, what)
   self.context = what
   local ok, err = pcall(fn)
   if not ok then
-    -- "…/Skins/Loopscape/Settings/settings.lua:12: …" -> "rainmeter/Loopscape/Settings/settings.lua:12: …"
+    -- "…/Skins/Loopscape/Clock/weather.lua:12: …" -> "rainmeter/Loopscape/Clock/weather.lua:12: …"
     local msg = tostring(err):gsub('[^%s]*/Skins/Loopscape/', 'rainmeter/Loopscape/')
     self:problem('Lua error: ' .. msg)
   end

@@ -223,7 +223,7 @@ static partial class Loopscape
         throw new UpdateProblem("SHA256SUMS.txt has no checksum for " + rel.SetupName);
     }
 
-    // Saves what was found for the tray menu and the Settings panel
+    // Saves what was found for the tray menu and the settings window
     static readonly object statusLock = new object();   // (the weekly check and Update Loopscape both write the file)
     static void SaveUpdateStatus(string state, Version here, Version latest)
     {

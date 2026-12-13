@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -11,7 +12,7 @@ static partial class Loopscape
     // The settings window (LoopscapeSettings.exe) sends each change here over the settings pipe (SettingsPipe.cs). We
     // write it (one writer, so two changes can't undo each other) and show it: the wallpaper settings reach the players
     // through the usual reload (Settings.inc and Loopscape.ini are watched); the widgets' settings are passed to the
-    // running widgets with Rainmeter bangs, as the old Rainmeter Settings panel did (its settings.lua apply()).
+    // running widgets with Rainmeter bangs, as the old Rainmeter settings window did (its settings.lua apply()).
 
     // The Settings.inc keys the window may set (Rainmeter variables the widgets and Loopscape read)
     static readonly HashSet<string> PanelSettingKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
@@ -95,13 +96,6 @@ static partial class Loopscape
     // Rainmeter's log. If Rainmeter.ini can't be read, every widget counts as on.
     static HashSet<string> RunningWidgets()
     {
-        var on = RunningWidgetsRaw();
-        if (on == null) { on = new HashSet<string>(StringComparer.OrdinalIgnoreCase); foreach (string w in WidgetNames) on.Add("Loopscape\\" + w); }
-        return on;
-    }
-    // The configs Rainmeter.ini says are active, or null when it can't be read
-    static HashSet<string> RunningWidgetsRaw()
-    {
         var on = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         try
         {
@@ -114,8 +108,38 @@ static partial class Loopscape
                 if (section != null && m.Success && m.Groups[1].Value != "0") on.Add(section);
             }
         }
-        catch { return null; }
+        catch
+        {
+            on.Clear();
+            foreach (string w in WidgetNames) on.Add("Loopscape\\" + w);
+        }
         return on;
+    }
+
+    // Runs a bang in Rainmeter the way Rainmeter.exe "[!Bang]" does, without starting a process for each one:
+    // WM_COPYDATA to Rainmeter's message window, with the bang as text and dwData 1. Rainmeter queues the bang and
+    // answers at once. False if Rainmeter isn't running.
+    [StructLayout(LayoutKind.Sequential)] struct COPYDATASTRUCT { public IntPtr dwData; public int cbData; public IntPtr lpData; }
+    [DllImport("user32.dll", EntryPoint = "SendMessageTimeout")]
+    static extern IntPtr SendCopyDataTimeout(IntPtr h, uint m, IntPtr w, ref COPYDATASTRUCT l, uint f, uint t, out IntPtr r);
+    internal static bool RainmeterBang(string bang)
+    {
+        IntPtr rm = FindWindow("DummyRainWClass", null);
+        if (rm == IntPtr.Zero) return false;
+        IntPtr text = Marshal.StringToHGlobalUni(bang);
+        try
+        {
+            var data = new COPYDATASTRUCT();
+            data.dwData = (IntPtr)1;
+            data.cbData = (bang.Length + 1) * 2;
+            data.lpData = text;
+            IntPtr result;
+            const uint WM_COPYDATA = 0x004A, SMTO_ABORTIFHUNG = 0x2;
+            if (SendCopyDataTimeout(rm, WM_COPYDATA, IntPtr.Zero, ref data, SMTO_ABORTIFHUNG, 1000, out result) == IntPtr.Zero)
+                Log("Rainmeter didn't answer a bang in time (busy or hung)");
+            return true;
+        }
+        finally { Marshal.FreeHGlobal(text); }
     }
 
     static void AppendWidgetVisibility(StringBuilder b, string widget, bool show, bool isOn)

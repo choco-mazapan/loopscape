@@ -49,7 +49,7 @@ static partial class Loopscape
         catch { }
     }
 
-    // Settings panel keys (Settings.inc) that override Loopscape.ini keys when set
+    // settings window keys (Settings.inc) that override Loopscape.ini keys when set
     static readonly string[][] PanelKeys = {
         new[] { "WallExclude", "exclude" }, new[] { "WallRotateMinutes", "rotateMinutes" }, new[] { "WallNight", "nightMode" },
         new[] { "WallWeather", "weatherMode" }, new[] { "WallOnBattery", "onBattery" }, new[] { "WallPauseCovered", "pauseWhenCovered" },

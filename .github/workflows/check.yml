@@ -4,7 +4,6 @@
 #   - compiles installer\Loopscape.iss (its [Code] included), full and update-only, against a stand-in for the
 #     staged files
 #   - parses every PowerShell script, so a syntax error fails here instead of in the middle of a build or sync
-#   - checks that rainmeter\Loopscape\Settings\Settings.ini matches what rainmeter\gen-settings-ini.ps1 generates
 #   - parses every Lua script with Lua 5.1 (the version Rainmeter runs) and every Python script in the skill
 #   - checks that every #Variable# in the Rainmeter skins is defined, and defined before [Variables] uses it
 #   - runs every skin's Lua scripts and actions against a stand-in for Rainmeter (rainmeter\tests), and the tests there
@@ -64,19 +63,6 @@ jobs:
           }
           if ($bad) { throw "$bad PowerShell syntax error(s)" }
           'All PowerShell scripts parse.'
-
-      - name: Settings panel is regenerated
-        shell: pwsh
-        run: |
-          $tmp = Join-Path $env:RUNNER_TEMP 'Settings.ini'
-          ./rainmeter/gen-settings-ini.ps1 -Out $tmp | Out-Null
-          $want = (Get-Content -Raw $tmp) -replace "`r", ''
-          $have = (Get-Content -Raw rainmeter/Loopscape/Settings/Settings.ini) -replace "`r", ''
-          if ($want -ne $have) {
-            '::error file=rainmeter/Loopscape/Settings/Settings.ini::Settings.ini is out of date. Run rainmeter\gen-settings-ini.ps1 and commit the result.'
-            exit 1
-          }
-          'Settings.ini matches gen-settings-ini.ps1.'
 
   scripts:
     name: Lua and Python

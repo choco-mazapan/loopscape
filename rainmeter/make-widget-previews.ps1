@@ -1,8 +1,6 @@
-# Makes the pictures on the Settings panel's Widgets tab (Loopscape\@Resources\WidgetPreviews\<Widget>[-<view>].png)
+# Makes the pictures on the settings window's Widgets page (Loopscape\@Resources\WidgetPreviews\<Widget>[-<view>].png)
 # from the installed widgets, filled with the same sample data every time instead of what's on this computer: 12:00 on
-# Thursday 31 December 2026, cloudy at 18 degrees, "Home Wi-Fi", and so on. Prints the PIC_GEOMETRY lines for
-# Settings\settings.lua (where each widget window's top-left sits in its picture, before the picture is scaled to the
-# card).
+# Thursday 31 December 2026, cloudy at 18 degrees, "Home Wi-Fi", and so on.
 #
 # For each widget: switches it on if it's off, swaps its data sources for sample ones (in the widget's own Lua
 # scripts, so the widget lays the samples out itself), takes a picture of each view on black (PrintWindow), then puts
@@ -251,8 +249,6 @@ try {
 
 # Pictures: trim, make see-through, centre on a 190:98 canvas, scale to the card's 190 x 98
 Add-Type -AssemblyName System.Drawing
-''
-'PIC_GEOMETRY:'
 foreach ($name in $shots) {
   $bmp = [System.Drawing.Bitmap]::FromFile("$Work\$name.png")
   $b = [PreviewCap]::Bounds($bmp)
@@ -273,6 +269,4 @@ foreach ($name in $shots) {
   $g.DrawImage($keyed, [single]($ox * 190 / $cw), [single]($oy * 98 / $ch), [single]($keyed.Width * 190 / $cw), [single]($keyed.Height * 98 / $ch))
   $g.Dispose(); $keyed.Dispose()
   $small.Save("$Out\$name.png", [System.Drawing.Imaging.ImageFormat]::Png); $small.Dispose()
-  $key = if ($name -match '-') { "['$name']" } else { $name }
-  "  $key = { $($r.X - $ox), $($r.Y - $oy), $cw, $ch },"
 }

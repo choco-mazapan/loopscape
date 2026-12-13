@@ -15,7 +15,7 @@ static partial class Loopscape
 {
     // ---------------- mpv ----------------
     // The wallpaper players, one per surface (see SurfaceLayout). The first one is the main player: the widgets, the
-    // tray and the Settings panel show what it plays.
+    // tray and the settings window show what it plays.
     static readonly List<MpvPlayer> Players = new List<MpvPlayer>();
     static bool AnyPlayerRunning { get { foreach (var p in Players) if (p.Running) return true; return false; } }
     // Players and Surfaces are only created, moved and removed on the main loop's thread. Other threads (Quit, the

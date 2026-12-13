@@ -17,7 +17,7 @@ using System.Threading;
 //   - mpv applies the table on the graphics chip as it draws each frame (--image-lut, Mpv.cs): no CPU cost while
 //     playing.
 //   - During a crossfade both videos are mixed on the CPU anyway, so the tables are applied there too (ffmpeg's lut3d).
-//   - The Settings panel's Colors tab shows previews made with the same tables (colors\<style>-<option>.png), and
+//   - The settings window's Colors tab shows previews made with the same tables (colors\<style>-<option>.png), and
 //     colors\colors.txt lists the options for it.
 // The choice is WallColors in the panel's Settings.inc (or colors= in Loopscape.ini): "halftone:ember,riso:mint".
 // Besides the presets, each style takes colours of the user's own: "custom-" and the style's colours as hex codes, in its
@@ -366,7 +366,7 @@ static class ColorVariants
         File.Move(tmp, path);
     }
 
-    // Preview width for the Settings panel's Colors tab (its picture is 416 px wide; a little more stays sharp at 125%)
+    // Preview width for the settings window's Colors tab (its picture is 416 px wide; a little more stays sharp at 125%)
     const int PreviewW = 640, PreviewH = 360;
     static Bitmap Scaled(Image src, int w, int h)
     {
@@ -410,7 +410,7 @@ static class ColorVariants
         catch { return null; }
     }
 
-    // The colours picked in the Settings panel ("halftone:ember,..."), set by Loopscape: Prepare also makes their
+    // The colours picked in the settings window ("halftone:ember,..."), set by Loopscape: Prepare also makes their
     // full-size stills, so a crossfade or the battery still never has to wait for one
     public static volatile string Selected = "";
 
@@ -561,13 +561,13 @@ static class ColorVariants
         }
     }
 
-    // colors\colors.txt, read by the Settings panel's Colors tab: one line per option,
+    // colors\colors.txt, read by the settings window's Colors tab: one line per option,
     //   <style>|<option>|<label>|<swatch colours>|<all its colours, in its Model's order>
     // with "original" first for each style. The panel starts custom colours from all the colours of an option.
     // Returns true if the file changed.
     static bool WriteList()
     {
-        var sb = new StringBuilder("; Colour options for the Settings panel's Colors tab, written by Loopscape (ColorVariants.cs)\r\n");
+        var sb = new StringBuilder("; Colour options for the settings window's Colors tab, written by Loopscape (ColorVariants.cs)\r\n");
         foreach (var s in Styles)
         {
             sb.Append(s.Name).Append("|original|Original|").Append(SwatchText(s, s.Original)).Append('|').Append(AllText(s.Original)).Append("\r\n");

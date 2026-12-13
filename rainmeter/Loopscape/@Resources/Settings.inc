@@ -1,4 +1,4 @@
-; Shared preferences for the Loopscape widgets. The Settings panel (right-click a widget > Settings...) edits
+; Shared preferences for the Loopscape widgets. The settings window (right-click a widget > Settings...) edits
 ; this file; both widgets include it with @Include2=#@#Settings.inc.
 [Variables]
 ; Stacked widgets take the width of the widest one (1 = on)
@@ -13,7 +13,7 @@ SnapGrid=1
 SnapGridSize=24
 ; Height of the bottom-left / bottom-centre / bottom-right snap spots above the bottom of the screen, in pixels:
 ; 76 clears the taskbar, 28 sits over a transparent taskbar (same margin as the other edges), 8 hugs the bottom of
-; the screen. The Settings panel also takes any number from 0 to 400.
+; the screen. The settings window also takes any number from 0 to 400.
 SnapBottomMargin=76
 ; Room for a bar along the top of the screen (1 = on): the top snap spots move down below it, and dragged widgets
 ; stay under it. The room is the height the bar reserves from the desktop, or TopBarHeight (px) for a bar that
@@ -47,7 +47,7 @@ TextPills=1
 ; Animate the clock's weather icon: falling rain and snow, twinkling stars, flashing lightning (1 = on)
 AnimateWeather=0
 ; Adaptive text colour when the panel is off: smooth (white or dark text to suit the wallpaper, checked every second,
-; fades between them) or off. The Settings panel offers only these two; Loopscape also still reads the older modes
+; fades between them) or off. The settings window offers only these two; Loopscape also still reads the older modes
 ; contrast, tinted, smoothtinted and perline, and the panel shows them as On
 TextColorMode=smooth
 ; Clock widget shown (1) or hidden (0)

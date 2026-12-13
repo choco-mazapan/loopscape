@@ -229,7 +229,7 @@ begin
 end;
 
 // The widgets (config = folder = ini name) and whether each is on when Settings.inc doesn't say (the newer ones
-// start hidden; the Settings panel turns them on)
+// start hidden; the settings window turns them on)
 function Widgets: TArrayOfString;
 begin
   Result := ['Clock', 'WiFi', 'NowShowing', 'SunMoon', 'Rain', 'System', 'Calendar'];
@@ -240,13 +240,13 @@ begin
   if (name = 'Clock') or (name = 'WiFi') or (name = 'NowShowing') then Result := '1' else Result := '0';
 end;
 
-// Shown unless the Settings panel hid it
+// Shown unless the settings window hid it
 function WidgetShown(name: String): Boolean;
 begin
   Result := GetIniString('Variables', 'Show' + name, WidgetDefault(name), SettingsInc) <> '0';
 end;
 
-// Versions 1.1 and older saved each widget's view and place (and the Settings panel's last tab) in the widget's own
+// Versions 1.1 and older saved each widget's view and place in the widget's own
 // .ini, which this setup replaces. Copy them from the skin folder fromDir (Skins\Loopscape, or Skins\LaptopInfo before
 // 1.1) to the widget's layout file in Skins\Loopscape, unless it already has one.
 procedure MigrateLayouts(fromDir: String);
@@ -256,9 +256,7 @@ var
   ini, layout: String;
 begin
   names := Widgets;
-  SetArrayLength(names, GetArrayLength(names) + 1);
-  names[GetArrayLength(names) - 1] := 'Settings';
-  keys := ['View', 'SnapAttach', 'SnapPlace', 'SnapSize', 'Tab'];
+  keys := ['View', 'SnapAttach', 'SnapPlace', 'SnapSize'];
   for i := 0 to GetArrayLength(names) - 1 do
   begin
     ini := fromDir + '\' + names[i] + '\' + names[i] + '.ini';
@@ -334,7 +332,7 @@ begin
   newDir := skins + '\Loopscape';
   if not DirExists(oldDir) or DirExists(newDir) then Exit;
 
-  configs := ['Clock', 'WiFi', 'NowShowing', 'Settings', 'SnapGuides', 'ViewMenu'];
+  configs := ['Clock', 'WiFi', 'NowShowing', 'SnapGuides', 'ViewMenu'];
   // Rainmeter's per-skin keys
   keys := ['Active', 'WindowX', 'WindowY', 'AnchorX', 'AnchorY', 'ClickThrough', 'Draggable', 'SnapEdges',
            'KeepOnScreen', 'AutoSelectScreen', 'SavePosition', 'AlwaysOnTop', 'AlphaValue', 'FadeDuration',
@@ -374,8 +372,56 @@ begin
           end;
         DeleteIniSection('LaptopInfo\' + configs[i], ini);
       end;
+  // the old settings panel isn't installed any more (RemoveOldSettingsPanel)
+  if FileExists(ini) then DeleteIniSection('LaptopInfo\Settings', ini);
 
   DelTree(oldDir, True, True, True);
+end;
+
+// Versions before 1.3.1 installed the old settings panel (Skins\Loopscape\Settings, a Rainmeter skin), which the
+// settings window replaced in 1.2. Remove it, once Rainmeter has it closed: an open panel could write old values over
+// new ones, and deleting a skin Rainmeter has open makes it complain at its next refresh. Runs after the new files are
+// in place (a failed update rolls back to a version that still has the panel) and before Rainmeter is refreshed.
+procedure RemoveOldSettingsPanel;
+var
+  i, rc: Integer;
+  ini, rm, dir: String;
+  closed: Boolean;
+begin
+  ini := RainmeterIni;
+  rm := RainmeterExe;
+  dir := SkinDir + '\Settings';
+  closed := True;
+  if RainmeterRunning then
+  begin
+    // a running Rainmeter writes Active=0 to Rainmeter.ini once it has closed the panel
+    if FileExists(ini) and (GetIniString('Loopscape\Settings', 'Active', '0', ini) <> '0') then
+    begin
+      closed := False;
+      if rm <> '' then
+      begin
+        Exec(rm, '!DeactivateConfig "Loopscape\Settings"', '', SW_HIDE, ewWaitUntilTerminated, rc);
+        for i := 1 to 25 do
+        begin
+          if GetIniString('Loopscape\Settings', 'Active', '0', ini) = '0' then
+          begin
+            closed := True;
+            Break;
+          end;
+          Sleep(200);
+        end;
+      end;
+    end;
+  end
+  else if FileExists(ini) then
+    DeleteIniSection('Loopscape\Settings', ini);   // so Rainmeter doesn't try to open it at its next start
+  if not closed then
+  begin
+    Log('The old settings panel is still open; leaving it for the next update');
+    Exit;
+  end;
+  if DirExists(dir) and not DelTree(dir, True, True, True) then Log('Couldn''t remove the old settings panel: ' + dir);
+  DeleteFile(SkinDir + '\@Resources\Layout\Settings.inc');
 end;
 
 #ifdef UpdateOnly
@@ -421,7 +467,7 @@ begin
     ExecAsOriginalUser(rm, '', '', SW_SHOWNORMAL, ewNoWait, rc);
 end;
 
-// Rainmeter.ini: the widgets the Settings panel has on, active. Written before Rainmeter first runs, so a fresh
+// Rainmeter.ini: the widgets the settings window has on, active. Written before Rainmeter first runs, so a fresh
 // Rainmeter starts with these widgets instead of its sample skins.
 procedure ActivateWidgetsInIni;
 var
@@ -497,6 +543,7 @@ begin
              'get Rainmeter from rainmeter.net for the widgets.', mbInformation, MB_OK);
   end;
 #endif
+  RemoveOldSettingsPanel;
   rm := RainmeterExe;
   if rm <> '' then
   begin

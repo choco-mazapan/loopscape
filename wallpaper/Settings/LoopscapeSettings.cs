@@ -13,7 +13,7 @@ using System.Threading;
 using System.Windows.Forms;
 
 // LoopscapeSettings.exe: Loopscape's settings window. The tray icon, its menu and each widget's "Settings..." open it
-// (Loopscape.exe starts it: SettingsPipe.cs OpenSettingsWindow). It replaces the old Rainmeter Settings panel and holds
+// (Loopscape.exe starts it: SettingsPipe.cs OpenSettingsWindow). It replaces the old Rainmeter settings window and holds
 // every setting: the wallpaper (any style on this PC, including your own, like the postcards), its colours, the
 // rotation, the live styles, the widgets and how they look, profiles, and updates.
 // It reads the settings files itself and sends each change to Loopscape (LoopscapeLink, Link.cs), which saves it and

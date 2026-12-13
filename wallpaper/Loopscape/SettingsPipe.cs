@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.IO.Pipes;
+using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
@@ -193,6 +194,8 @@ static partial class Loopscape
     // Opens the settings window, or brings it forward if it is open
     static Process settingsWindow;
     static readonly object settingsWindowGate = new object();
+    [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
     static void OpenSettingsWindow()
     {
         lock (settingsWindowGate)
@@ -221,20 +224,5 @@ static partial class Loopscape
             }
             catch (Exception e) { Log("settings window: " + e.Message); }
         }
-    }
-
-    // The old settings panel (a Rainmeter skin) is replaced by the window: close it if it is still open from before an
-    // update, so it can't write old values over new ones
-    static void CloseOldSettingsPanel()
-    {
-        try
-        {
-            if (RunningWidgetsRaw().Contains("Loopscape\\Settings"))
-            {
-                RainmeterBang("[!DeactivateConfig \"Loopscape\\Settings\"]");
-                Log("closed the old Rainmeter settings panel (the settings window replaces it)");
-            }
-        }
-        catch { }
     }
 }

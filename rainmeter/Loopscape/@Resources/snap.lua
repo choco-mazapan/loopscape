@@ -613,7 +613,7 @@ end
 function Closing()
   if not me then return end
   for _, p in ipairs(livePeers()) do SKIN:Bang('!CommandMeasure', 'MeasureSnap', 'PeerGone(' .. quoted(me) .. ')', p) end
-  -- (the Settings panel calls this just before switching us off: stay quiet until we're gone)
+  -- (the settings window calls this just before switching us off: stay quiet until we're gone)
   live, helloPending, closed = {}, false, true
 end
 
@@ -653,7 +653,7 @@ function PeerChanged(from)
   inPeerChanged = false
 end
 
--- Called by the Settings panel after a margin changed: re-snap to the nearest spot as if just parked.
+-- Called by the settings window after a margin changed: re-snap to the nearest spot as if just parked.
 function Resnap()
   if dragging or carried or not enabled then return end
   still = STILL_TICKS - 1
@@ -1100,7 +1100,7 @@ function Update()
   local x, y = SKIN:GetX(), SKIN:GetY()
   local w, h = size()
   if w <= 1 or h <= 1 then return 0 end
-  -- can be changed live from the Settings panel; once it's back on, the place is worked out again from where we are
+  -- can be changed live from the settings window; once it's back on, the place is worked out again from where we are
   local nowEnabled = num('SnapEnabled', 1) == 1
   if nowEnabled and not enabled then place = nil end
   enabled = nowEnabled
@@ -1619,7 +1619,7 @@ function checkTheme(instant)
     if t >= 1 then fadeStart = nil; shown = target end
     return
   end
-  -- the Settings panel changed Text boost / Text effect: re-apply the current colours with the new effects
+  -- the settings window changed Text boost / Text effect: re-apply the current colours with the new effects
   local fx = SKIN:GetVariable('TextBoost', '0') .. '|' .. SKIN:GetVariable('TextEffect', '')
   if fx ~= lastFx then
     local first = lastFx == nil
@@ -1684,14 +1684,6 @@ function SetView(n)
   SKIN:Bang('!UpdateMeter', '*')
   SKIN:Bang('!Redraw')
   Update()
-end
-
--- The Settings panel's Widgets tab asks where we are and which view we show, to match its card to us (settings.lua
--- WidgetAt). Our window's top-left, in screen pixels.
-function TellPanel()
-  local name = (me or ''):match('([^\\]+)$') or ''
-  SKIN:Bang('!CommandMeasure', 'MeasureSettings', string.format("WidgetAt('%s', %d, %d, %d)", name, SKIN:GetX(),
-    SKIN:GetY(), tonumber(SKIN:GetVariable('View', '0')) or 0), 'Loopscape\\Settings')
 end
 
 function CycleView()

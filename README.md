@@ -150,7 +150,7 @@ This month with today circled. Scroll over it to see other months. The week star
 
 ## Using Loopscape
 
-Click the Loopscape tray icon to open the settings window, or right-click it for the menu (its *Settings* item, and each widget's right-click menu, open the same window). Every setting is there, on pages down the left side: Wallpaper, Colors, Playback, Widgets, Options, Look, Profiles and About. Changes apply as you make them; there's no Save button. If Loopscape isn't running, the window still saves your choices, and you see them when it starts. Earlier versions had these settings in a panel drawn by Rainmeter.
+Click the Loopscape tray icon to open the settings window, or right-click it for the menu (its *Settings* item, and each widget's right-click menu, open the same window). Every setting is there, on pages down the left side: Wallpaper, Colors, Playback, Widgets, Options, Look, Profiles and About. Changes apply as you make them; there's no Save button. If Loopscape isn't running, the window still saves your choices, and you see them when it starts. Earlier versions had these settings in a panel drawn by Rainmeter; updating removes it.
 
 To find a setting, type in the **Search settings** box above the pages (or press Ctrl+F). Each page shows how many things on it match, pages with none are dimmed, and every match is marked in yellow; a list with a matching choice inside gets a yellow edge. Enter goes to the next page with a match, and Esc clears the search.
 
@@ -251,9 +251,8 @@ This section is for developers. You don't need any of it to use Loopscape.
 | Path | Contents |
 |---|---|
 | `wallpaper/` | The Loopscape launcher (`Loopscape/`, one C# file per part: `Program.cs` holds the main loop, `InstallerUpdate.cs` updates an installed copy) and the video and still renderers (`make-loop.ps1`, `styles/`). |
-| `rainmeter/Loopscape/` | The Rainmeter skin: Clock, WiFi (the Network widget), NowShowing, SunMoon, Rain, System, Calendar, Settings (the old settings panel, no longer opened), ViewMenu and SnapGuides, with shared code in `@Resources` (`snap.lua` handles placement and snapping). Versions before 1.1 installed it as `Skins\LaptopInfo`; the installer moves it. |
+| `rainmeter/Loopscape/` | The Rainmeter skin: Clock, WiFi (the Network widget), NowShowing, SunMoon, Rain, System, Calendar, ViewMenu and SnapGuides, with shared code in `@Resources` (`snap.lua` handles placement and snapping). Versions before 1.1 installed it as `Skins\LaptopInfo`; the installer moves it. Versions before 1.3.1 also installed the old settings panel (`Settings`), which the installer and `sync.ps1` remove. |
 | `rainmeter/WeatherFetch.cs`, `rainmeter/WifiInfo.cs` | Helpers the skin calls. |
-| `rainmeter/gen-settings-ini.ps1` | Generates `Settings/Settings.ini`. Edit the script, not the generated file. |
 | `build/` | `build.ps1` compiles everything with the C# compiler built into Windows (.NET Framework 4.x). `stage.ps1` and `make-styles-release.ps1` prepare a release. |
 | `installer/` | The [Inno Setup](https://jrsoftware.org/isinfo.php) script (`Loopscape.iss`) and the list of downloadable styles with their checksums. |
 | `skills/loopscape-style/` | The Claude skill for making your own styles (`make_style.py`, with dotfx's `dotfx.py`). |
@@ -275,11 +274,11 @@ Clone the repository and run `.\sync.ps1`. To update, run `git pull` and then `.
 The skin ships defaults; your choices live in files that installs and `sync.ps1` never replace:
 
 - `@Resources\Settings.inc` holds the widget choices made in the settings window (`wallpaper\Settings`, built as `LoopscapeSettings.exe`). The window sends each change to Loopscape, which writes the file; it writes the file itself only while Loopscape isn't running. `Loopscape.exe` adds the keys a newer version introduced, with their comments, and never changes a value: at every start, and when the installer or `sync.ps1` runs `Loopscape.exe --merge-settings`. The templates it adds them from (`wallpaper\Loopscape.ini` and `rainmeter\Loopscape\@Resources\Settings.inc`) are compiled into it (`DefaultSettings.cs`).
-- `@Resources\Layout\<widget>.inc` holds each widget's view and place (`View`, `SnapAttach`, `SnapPlace`, `SnapSize`; `Tab` for the Settings panel). Each skin includes its layout file at the end of `[Variables]`, so the saved values override the defaults in its `.ini`, and `snap.lua` and `settings.lua` write there. Versions 1.1 and older kept these values in each widget's `.ini`; the installer and `sync.ps1` move them over once.
+- `@Resources\Layout\<widget>.inc` holds each widget's view and place (`View`, `SnapAttach`, `SnapPlace`, `SnapSize`). Each skin includes its layout file at the end of `[Variables]`, so the saved values override the defaults in its `.ini`, and `snap.lua` writes there. Versions 1.1 and older kept these values in each widget's `.ini`; the installer and `sync.ps1` move them over once.
 
 ### Checks
 
-Every pull request and every push to `main` runs the [check workflow](.github/workflows/check.yml). It compiles the programs with `build\build.ps1`, parses every PowerShell script, confirms `Settings.ini` matches what `gen-settings-ini.ps1` generates, and parses every Lua script (with Lua 5.1, the version Rainmeter runs) and every Python script in the skill.
+Every pull request and every push to `main` runs the [check workflow](.github/workflows/check.yml). It compiles the programs with `build\build.ps1`, parses every PowerShell script, and parses every Lua script (with Lua 5.1, the version Rainmeter runs) and every Python script in the skill.
 
 ### Render the videos
 

@@ -1,8 +1,8 @@
 # Installs this working copy on this PC, for development (users install and update with the setup program):
-#   - regenerates the settings panel (rainmeter\gen-settings-ini.ps1)
 #   - builds Loopscape.exe, WeatherFetch.exe and WifiInfo.exe with build\build.ps1 when a source is newer than the copy
 #     in use (or with -RebuildLoopscape)
-#   - copies the Rainmeter skin's tracked files to Documents\Rainmeter\Skins\Loopscape, plus the helpers just built.
+#   - copies the Rainmeter skin's tracked files to Documents\Rainmeter\Skins\Loopscape, plus the helpers just built,
+#     and removes the old Rainmeter settings panel (Skins\Loopscape\Settings), as the installer does.
 #     What belongs to you there is never replaced: Settings.inc, the widget layouts in @Resources\Layout, and the
 #     bundled fonts (Rainmeter locks them; copied only if missing)
 #   - restarts this session's Loopscape with the new Loopscape.exe, which adds the settings this version introduced to
@@ -24,8 +24,7 @@ $session = (Get-Process -Id $PID).SessionId
 function Get-OurLoopscape { @(Get-Process Loopscape -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $session }) }
 function Say($m) { if ($DryRun) { "[dry run] $m" } else { $m } }
 
-# ---- 1. generated and compiled files ----
-if (-not $DryRun) { & (Join-Path $root 'rainmeter\gen-settings-ini.ps1') | Out-Null }
+# ---- 1. compiled files ----
 $icon  = Join-Path $root 'rainmeter\Loopscape.ico'
 $built = Join-Path $root 'build\out'
 # True when $exe is missing or older than any of its sources or the icon. A time in the future can't be trusted
@@ -55,7 +54,7 @@ if ($staleWf -or $staleWi -or $staleLw) {
 # ---- 2. the skin ----
 # Up to 1.1 each widget kept its view and place in its own .ini, which is replaced below: move them to the widget's
 # layout file first, as the installer does (installer\Loopscape.iss MigrateLayouts)
-foreach ($w in $widgets + 'Settings') {
+foreach ($w in $widgets) {
   $ini = Join-Path $skinDst "$w\$w.ini"; $layout = Join-Path $skinDst "@Resources\Layout\$w.inc"
   if (-not (Test-Path $ini) -or (Test-Path $layout)) { continue }
   $old = Get-Content -LiteralPath $ini | Where-Object { $_ -match '^(View|SnapAttach|SnapPlace|SnapSize|Tab)=' }
@@ -65,6 +64,17 @@ foreach ($w in $widgets + 'Settings') {
     $text = "; Where this widget is and how it looks, saved as you change it. Updates never replace this file.`r`n[Variables]`r`n"
     if ($old) { $text += ($old -join "`r`n") + "`r`n" }
     [IO.File]::WriteAllText($layout, $text, (New-Object Text.UTF8Encoding $false))
+  }
+}
+# The old settings panel (replaced by the settings window in 1.2): close it if Rainmeter has it open, then remove it,
+# as the installer does (installer\Loopscape.iss RemoveOldSettingsPanel)
+$oldPanel = Join-Path $skinDst 'Settings'
+if (Test-Path $oldPanel) {
+  $changed.Add('removed the old settings panel (Settings)')
+  if (-not $DryRun) {
+    if ((Test-Path $rm) -and (Get-Process Rainmeter -ErrorAction SilentlyContinue)) { & $rm '!DeactivateConfig' 'Loopscape\Settings'; Start-Sleep -Seconds 1 }
+    Remove-Item -LiteralPath $oldPanel -Recurse -Force
+    Remove-Item -LiteralPath (Join-Path $skinDst '@Resources\Layout\Settings.inc') -Force -ErrorAction SilentlyContinue
   }
 }
 # A new widget folder: Rainmeter only knows the configs it found at start, so it has to rescan (step 4)

@@ -176,7 +176,7 @@ static class WidgetThemes
             if (slash <= 0) return true;
             string cfg = rel.Substring(0, slash);
             if (!cfg.StartsWith(@"Loopscape\", StringComparison.OrdinalIgnoreCase)) return true;
-            if (cfg.EndsWith("SnapGuides") || cfg.EndsWith("Settings") || cfg.EndsWith("ViewMenu")) return true;
+            if (cfg.EndsWith("SnapGuides") || cfg.EndsWith("ViewMenu")) return true;
             RECT r; if (GetWindowRect(h, out r)) o[cfg] = r;
             return true;
         }, IntPtr.Zero);
@@ -544,17 +544,14 @@ static class WidgetThemes
     // Run a snap.lua function in each visible widget right away, e.g. ThemeNow() (read bgtheme.txt, apply without the
     // colour fade) or PlaceNow() (read wallstyle.txt and move to the style's spot)
     public static void Push(string call) { try { Push(call, new List<string>(Widgets().Keys)); } catch { } }
+    // Sent straight to Rainmeter's window (Loopscape.RainmeterBang), not by starting Rainmeter.exe: during a wallpaper
+    // change this can run every 50 ms. Nothing to do when Rainmeter isn't running.
     static void Push(string call, List<string> cfgs)
     {
-        string rm = Loopscape.RainmeterExe();
-        if (rm == null || cfgs.Count == 0) return;
+        if (cfgs.Count == 0) return;
         var bangs = new StringBuilder();
         foreach (string c in cfgs) bangs.Append("[!CommandMeasure MeasureSnap \"" + call + "\" \"" + c + "\"]");
-        try
-        {
-            var psi = new ProcessStartInfo(rm, bangs.ToString()); psi.UseShellExecute = false; psi.CreateNoWindow = true;
-            using (Process.Start(psi)) { }
-        }
+        try { Loopscape.RainmeterBang(bangs.ToString()); }
         catch (Exception e) { Loopscape.LogLine("theme push failed: " + e.Message); }
     }
 }
