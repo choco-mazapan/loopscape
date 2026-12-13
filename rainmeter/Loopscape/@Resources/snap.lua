@@ -1204,8 +1204,8 @@ end
 -- stacked widgets follow the one they sit on. The first free widget (in SnapPeers order) gets the first spot.
 -- Spots: tl tc tr / ml mr / bl bc br
 local STYLE_SPOTS = {
-  spectrum = { 'tr', 'bl' }, halftone = { 'br', 'tr' }, bluesky = { 'tl', 'tr' }, pixelclouds = { 'tl', 'tr' },
-  sunset = { 'tl', 'tr' }, riso = { 'bl', 'br' }, dunes = { 'tl', 'tc' }, lake = { 'tl', 'tr' },
+  spectrum = { 'tl', 'tr' }, halftone = { 'bl', 'tl' }, bluesky = { 'tl', 'tr' }, pixelclouds = { 'bl', 'br' },
+  sunset = { 'tl', 'tr' }, riso = { 'tl', 'tr' }, dunes = { 'tl', 'tc' }, lake = { 'tl', 'tr' },
   pastel = { 'bl', 'br' }, crt = { 'bl', 'br' }, shore = { 'tl', 'bl' },
   nightclouds = { 'tl', 'tr' }, aurora = { 'bl', 'br' }, nebula = { 'tl', 'tr' }, moon = { 'tl', 'bl' },
   embers = { 'tl', 'tr' }, deepsea = { 'bl', 'bc' }, rain = { 'tl', 'tr' },

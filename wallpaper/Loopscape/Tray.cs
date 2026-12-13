@@ -18,8 +18,8 @@ static partial class Loopscape
     // (every style, with its still as a thumbnail), Quit. Picking a style does what the panel's tiles do.
     static readonly string[] DarkStyles = { "nightclouds", "aurora", "nebula", "moon", "embers", "deepsea", "rain", "bounce" };
     static readonly Dictionary<string, string> Names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) {
-        { "spectrum", "Spectrum" }, { "halftone", "Halftone" }, { "bluesky", "Blue sky" }, { "pixelclouds", "Pixel clouds" },
-        { "sunset", "Sunset strata" }, { "riso", "Riso waves" }, { "dunes", "Dunes" }, { "lake", "Lake" }, { "pastel", "Pastel aurora" },
+        { "spectrum", "Orbit" }, { "halftone", "Halftone ripples" }, { "bluesky", "Blue sky" }, { "pixelclouds", "Pixel clouds" },
+        { "sunset", "Sunset strata" }, { "riso", "Riso mountains" }, { "dunes", "Dunes" }, { "lake", "Lake" }, { "pastel", "Pastel aurora" },
         { "crt", "CRT test card" }, { "shore", "Shore" }, { "nightclouds", "Night clouds" }, { "aurora", "Aurora" }, { "nebula", "Nebula" },
         { "moon", "Halftone moon" }, { "embers", "Embers" }, { "deepsea", "Deep sea" }, { "rain", "Rainy window" }, { "bounce", "Bouncing logo" } };
     static string Pretty(string name)

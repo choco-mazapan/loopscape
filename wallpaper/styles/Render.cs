@@ -124,12 +124,22 @@ static class Render
          0.15, 1.00, 0.72, 0.30,
          0.70, 1.00, 0.30, 0.08,
          1.40, 0.45, 0.04, 0.03 };
+    // halftone ripples, sea glass: deep green-black water to pale foam (ColorVariants.cs keeps a copy; keep in step)
     static readonly double[] HalftonePal = {
-        0.00, 0.01, 0.02, 0.06,
-        0.25, 0.02, 0.10, 0.30,
-        0.50, 0.06, 0.32, 0.65,
-        0.72, 0.45, 0.70, 0.88,
-        1.00, 0.93, 0.95, 0.88 };
+        0.00, 0.012, 0.059, 0.063,
+        0.25, 0.039, 0.227, 0.235,
+        0.50, 0.118, 0.498, 0.478,
+        0.72, 0.561, 0.827, 0.757,
+        1.00, 0.953, 0.945, 0.871 };
+    // spectrum: the air over a planet's edge, by height above the surface (in atmosphere thicknesses)
+    static readonly double[] LimbPal = {
+        -0.60, 0.010, 0.012, 0.035,
+        -0.12, 0.520, 0.170, 0.060,
+         0.00, 1.000, 0.820, 0.520,
+         0.30, 0.520, 0.920, 1.000,
+         0.85, 0.100, 0.380, 0.950,
+         1.70, 0.140, 0.060, 0.420,
+         3.20, 0.000, 0.000, 0.020 };
     // aurora colour by height above the curtain's lower edge (in curtain heights)
     static readonly double[] AuroraPal = {
         -0.20, 0.55, 1.00, 0.75,
@@ -176,6 +186,13 @@ static class Render
         0.85, 1.000, 0.480, 0.090,
         1.10, 1.000, 0.850, 0.500 };
     static double Frac(double v) { return v - Math.Floor(v); }
+    // riso: the skyline of a mountain range (screen y of its top at X): sharp ridged peaks from the noise
+    static double Peaks(double X, double seed, double freq, double baseY, double amp)
+    {
+        double a = 1 - Math.Abs(2 * nB.Sample(X * freq + seed, 0.3) - 1);
+        double b2 = 1 - Math.Abs(2 * nB.Sample(X * freq * 2.3 + seed + 0.5, 0.7) - 1);
+        return baseY - amp * (Math.Pow(a, 1.6) * 0.8 + 0.25 * b2 - 0.35);
+    }
 
     // lake: what the sky + treeline look like at (X, y); also sampled mirrored for the water
     const double LakeHz = 0.56;
@@ -358,17 +375,28 @@ static class Render
         {
             case "spectrum":
             {
-                // dark speckled field with a glowing spectral streak, colour-dithered
-                double center = 0.06 + 0.40 * X;
-                double wave = 0.035 * Math.Sin(TAU * (X * 1.3 + t)) + 0.015 * Math.Sin(TAU * (X * 2.7 - 2 * t + 0.3));
-                double d = (Ya - center - wave) / 0.085;
-                double n = nA.Sample(X * 0.8 + t, Yn), n2 = nB.Sample(X * 1.6 - t, Yn);
-                double env = Math.Exp(-d * d * 0.8) * (0.75 + 1.2 * (n - 0.5));
-                double br, bg, bb; Palette(SpectrumBand, d, out br, out bg, out bb);
-                double glow = Math.Exp(-d * d * 0.12) * 0.08;
-                double baseV = 0.005 + 0.05 * Smooth(0.35, 0.8, n2);
-                double k = 1.7;
-                double[] v = { baseV + br * env * k + glow * 0.3, baseV + bg * env * k + glow * 0.5, baseV + bb * env * k + glow };
+                // the curved edge of a planet seen from orbit: a thin bright rim of air with sunrise travelling along it,
+                // stars above, the dark night side below; colour-dithered
+                double ax = X * W / H, cxp = 0.5 * W / H, cyp = 2.30, R = 1.78;
+                double dx = ax - cxp, dy = Yn - cyp, dist = Math.Sqrt(dx * dx + dy * dy);
+                double ang = Math.Atan2(dx, -dy);   // 0 at the top of the arc
+                double wob = 0.008 * Math.Sin(TAU * (ang * 2.0 + t)) + 0.005 * Math.Sin(TAU * (ang * 5.0 - 2 * t + 0.3));
+                double h = (dist - R - wob) / 0.065;
+                double n = nA.Sample(ang * 0.7 + t, Clamp(0.5 + h * 0.08)), n2 = nB.Sample(X * 1.6 - t, Yn);
+                double hot = ang - 0.30 * Math.Sin(TAU * t) - 0.12;   // where the sun comes up along the rim
+                double sun = Math.Exp(-hot * hot / 0.10);
+                double pr, pg, pb; Palette(LimbPal, h, out pr, out pg, out pb);
+                double lit = (0.45 + 0.85 * sun) * (0.85 + 0.5 * (n - 0.5));
+                double glow = h > 0 ? Math.Exp(-h * 0.5) * 0.05 * (0.5 + sun) : 0;
+                double baseV = 0.004 + (h < 0 ? 0.025 * Smooth(0.45, 0.8, n2) * Math.Exp(h * 0.4) : 0);
+                double star = 0;
+                if (h > 1.0 && Hash(cx, cy, 7) > 0.994)
+                {
+                    // fade in above the glow, so the rim's wobble never switches a star on or off
+                    int k = 1 + (int)(Hash(cx, cy, 8) * 3);
+                    star = Smooth(1.0, 2.2, h) * (0.35 + 0.30 * Math.Sin(TAU * (k * t + Hash(cx, cy, 9))));
+                }
+                double[] v = { baseV + pr * lit + glow * 0.6 + star, baseV + pg * lit + glow * 0.7 + star, baseV * 1.6 + pb * lit + glow + star };
                 const int L = 4;
                 for (int c = 0; c < 3; c++)
                     v[c] = Clamp(Math.Floor(Clamp(v[c]) * (L - 1) + Hash(cx, cy, c)) / (L - 1));
@@ -377,11 +405,15 @@ static class Render
             }
             case "halftone":
             {
-                // diagonal light-to-dark gradient drawn as a dot grid, dot size follows brightness
-                double s = X * 0.75 + Yn * 0.9;
-                s += 0.07 * Math.Sin(TAU * (Yn * 0.9 - X * 0.4 + t)) + 0.04 * Math.Sin(TAU * (X * 1.7 + 2 * t));
-                s += 0.18 * (nA.Sample(X * 0.7 + t, Yn) - 0.5);
-                double lum = 1 - Smooth(0.40, 1.30, s);
+                // ripples spreading out over dark water from a point near the top right, drawn as a dot grid;
+                // dot size follows brightness
+                double dx = X * W / H - 1.40, dy = Yn - 0.22 - 0.02 * Math.Sin(TAU * t);   // (in screen heights)
+                double rr = Math.Sqrt(dx * dx + dy * dy);
+                double n = nA.Sample(X * 0.7 + t, Yn);
+                double ph = rr * 6.0 - 3 * t + 0.55 * (n - 0.5) + 0.05 * Math.Sin(TAU * (X * 1.3 - t));   // 3 rings pass per loop
+                double ring = 0.5 + 0.5 * Math.Cos(TAU * ph);
+                double fall = Math.Exp(-rr * 1.5);
+                double lum = Clamp(fall * (0.30 + 0.80 * ring * ring) + 0.04 * ring);
                 Palette(HalftonePal, lum, out r, out g, out b);
                 size = 0.30 + 0.72 * Math.Sqrt(lum);
                 break;
@@ -537,19 +569,34 @@ static class Render
             }
             case "riso":
             {
-                // two-ink risograph print: r = pink ink density, g = teal ink density (drawn in Frame, misregistered)
+                // two-ink risograph print of mountains at sunrise: r = orange ink density (sun, warm haze),
+                // g = blue ink density (peaks, cloud streaks); drawn in Frame, misregistered
+                double ax = X * W / H;
                 double n = nA.Sample(X * 0.8 + t, Yn);
-                double w1 = 0.30 + 0.10 * Math.Sin(TAU * (X * 1.2 + t)) + 0.05 * Math.Sin(TAU * (X * 2.3 - 2 * t + 0.3));
-                double f1 = Yn - w1;
-                double p = f1 < 0 ? Smooth(-0.04, 0.0, f1) : Math.Exp(-f1 / 0.22);
-                double w3 = 0.78 + 0.06 * Math.Sin(TAU * (X * 1.7 - 2 * t + 0.6));
-                p = Math.Max(p * 0.85, 0.55 * Smooth(0.0, 0.03, Yn - w3) * Math.Exp(-(Yn - w3) / 0.4));
-                double w2 = 0.52 + 0.11 * Math.Sin(TAU * (X * 0.9 - t + 0.5)) + 0.04 * Math.Sin(TAU * (X * 2.9 + t + 0.1));
-                double f2 = Yn - w2;
-                double q = f2 < 0 ? 0.6 * Math.Exp(f2 / 0.10) : Lerp(0.6, 0.95, Smooth(0, 0.35, f2));
-                q *= Smooth(-0.30, 0.0, f2) * 0.85 + 0.15 * Smooth(-0.02, 0.0, f2);
-                r = Clamp(p * (0.85 + 0.4 * (n - 0.5)));
-                g = Clamp(q * (0.85 + 0.4 * (nA.Sample(X * 1.3 - t + 0.5, 1 - Yn) - 0.5)));
+                // sun, rising and settling a little over the loop, with a soft halo
+                double sx = ax - 1.18, sy = Yn - (0.40 + 0.02 * Math.Sin(TAU * t));
+                double sd = Math.Sqrt(sx * sx + sy * sy);
+                double sunInk = Smooth(0.175, 0.165, sd) * 0.92 + 0.30 * Math.Exp(-Math.Max(0, sd - 0.17) / 0.10);
+                double haze = 0.22 * Smooth(0.15, 0.62, Yn);
+                // cloud streaks drifting right (one screen width per loop)
+                double c1 = Math.Exp(-Math.Pow((Yn - 0.17 - 0.02 * Math.Sin(TAU * (X - t))) / 0.022, 2)) * Smooth(0.47, 0.66, nA.Sample(X * 1.1 - t, 0.3));
+                double c2 = Math.Exp(-Math.Pow((Yn - 0.29 - 0.015 * Math.Sin(TAU * (X * 2 - t + 0.4))) / 0.016, 2)) * Smooth(0.50, 0.68, nA.Sample(X * 1.7 - t + 0.37, 0.7));
+                // three ranges of peaks, nearest last
+                double p1 = Peaks(X, 0.13, 1.6, 0.555, 0.15), p2 = Peaks(X, 0.71, 2.3, 0.665, 0.13), p3 = Peaks(X, 0.42, 1.2, 0.80, 0.16);
+                double far = Smooth(-0.004, 0.004, Yn - p1), mid = Smooth(-0.004, 0.004, Yn - p2), near = Smooth(-0.004, 0.004, Yn - p3);
+                // valley mist drifting through the foot of each range
+                double mist1 = 1 - 0.65 * Math.Exp(-Math.Pow((Yn - p1 - 0.085) / 0.035, 2)) * Smooth(0.4, 0.65, nA.Sample(X * 1.4 + t, 0.5));
+                double mist2 = 1 - 0.55 * Math.Exp(-Math.Pow((Yn - p2 - 0.07) / 0.03, 2)) * Smooth(0.4, 0.65, nA.Sample(X * 1.9 - t + 0.2, 0.2));
+                double blue = Math.Max(0.32 * c1 + 0.24 * c2, 0);
+                blue = Lerp(blue, 0.38 * mist1, far);
+                blue = Lerp(blue, 0.66 * mist2, mid);
+                blue = Lerp(blue, 0.95, near);
+                double orange = Math.Max(sunInk * (1 - far), haze) ;
+                orange = Lerp(orange, 0.30 * mist1, far * (1 - mid));
+                orange = Lerp(orange, 0.12, mid * (1 - near));
+                orange = Lerp(orange, 0.22 + 0.10 * Smooth(0.85, 1.0, Yn), near);
+                r = Clamp(orange * (0.88 + 0.3 * (n - 0.5)));
+                g = Clamp(blue * (0.88 + 0.3 * (nA.Sample(X * 1.3 - t + 0.5, 1 - Yn) - 0.5)));
                 b = 0;
                 break;
             }
@@ -929,14 +976,17 @@ static class Render
             }
             default: // pixelclouds
             {
-                // muted pixel-mosaic clouds over a teal sky
+                // rows of pixel-mosaic clouds over a lavender dusk sky, their undersides lit rose by the low sun
                 double c = Cloud(X, Yn, t);
-                double cUp = Cloud(X, Yn - 0.04, t);
-                double dens = c - 0.35 - 0.32 * Smooth(0.0, 1.0, 1 - Yn);
+                double cDn = Cloud(X, Yn + 0.04, t);
+                double rows = 0.06 * Math.Sin(TAU * (Yn * 3.2 + 0.15));   // cloud streets: denser in bands
+                double dens = c - 0.33 - 0.45 * Smooth(0.30, 0.80, Yn) + rows;
                 double cloud = Smooth(0.0, 0.07, dens);
-                double shade = Clamp(0.55 + 7.0 * (c - cUp)) * Lerp(0.6, 1.0, Smooth(0, 0.2, dens));
-                double skyR = Lerp(0.36, 0.52, Yn), skyG = Lerp(0.47, 0.60, Yn), skyB = Lerp(0.51, 0.62, Yn);
-                double clR = Lerp(0.55, 0.90, shade), clG = Lerp(0.60, 0.83, shade), clB = Lerp(0.58, 0.66, shade);
+                // lit from below: brightest along each cloud's lower edge, darker where it is thick
+                double under = Clamp(0.35 * Clamp(0.5 + 6.0 * (c - cDn)) + 0.75 * (1 - Smooth(0.0, 0.22, dens)) * Smooth(0.25, 0.75, Yn + 0.25) + 0.12);
+                double sk = Smooth(0.0, 1.0, Yn);
+                double skyR = Lerp(0.25, 0.99, sk), skyG = Lerp(0.24, 0.77, Smooth(0.2, 1.0, Yn)), skyB = Lerp(0.45, 0.64, sk);
+                double clR = Lerp(0.38, 1.00, under), clG = Lerp(0.33, 0.79, under), clB = Lerp(0.50, 0.72, under);
                 double a = Clamp(Math.Floor(cloud * 3 + BayerT(cx, cy)) / 3);
                 r = Lerp(skyR, clR, a); g = Lerp(skyG, clG, a); b = Lerp(skyB, clB, a);
                 break;
@@ -976,7 +1026,7 @@ static class Render
                     case "lake":
                         if (lx == Cell - 1 || ly == Cell - 1) { r *= 0.88; g *= 0.88; b *= 0.88; }
                         break;
-                    case "riso":       // pink dot screen + teal dot screen, misregistered, multiplied on paper
+                    case "riso":       // orange dot screen + blue dot screen, misregistered, multiplied on paper
                     {
                         double c0 = (Cell - 1) / 2.0, dx = lx - c0, dy = ly - c0;
                         double pc = Clamp(Cell * 0.62 * Math.Sqrt(col[i]) - Math.Sqrt(dx * dx + dy * dy) + 0.5);
@@ -988,9 +1038,10 @@ static class Render
                         double tdx = ox - tcx * Cell - c0, tdy = oy - tcy * Cell - c0;
                         double tc = Clamp(Cell * 0.62 * Math.Sqrt(tq) - Math.Sqrt(tdx * tdx + tdy * tdy) + 0.5);
                         double grain = 0.975 + 0.025 * Hash(x, y, 3);
-                        r = 0.96 * grain * Lerp(1, 1.00, pc) * Lerp(1, 0.05, tc);
-                        g = 0.94 * grain * Lerp(1, 0.28, pc) * Lerp(1, 0.55, tc);
-                        b = 0.89 * grain * Lerp(1, 0.55, pc) * Lerp(1, 0.64, tc);
+                        // orange ink (1, 0.42, 0.20) and blue ink (0.18, 0.33, 0.72) of the paper's colour (ColorVariants.cs: keep in step)
+                        r = 0.96 * grain * Lerp(1, 1.00, pc) * Lerp(1, 0.18, tc);
+                        g = 0.93 * grain * Lerp(1, 0.42, pc) * Lerp(1, 0.33, tc);
+                        b = 0.86 * grain * Lerp(1, 0.20, pc) * Lerp(1, 0.72, tc);
                         break;
                     }
                     case "crt":        // RGB phosphor stripes with a dark scan gap
@@ -1046,12 +1097,12 @@ static class Render
             case "spectrum": Cell = 4; nA = new Tex(512, 288, 11, 3, 6, 0.55f); nB = new Tex(512, 288, 12, 6, 5, 0.6f); break;
             case "halftone": Cell = 12; nA = new Tex(512, 288, 21, 3, 5, 0.5f); nB = nA; break;
             case "bluesky": Cell = 4; nA = new Tex(1024, 576, 31, 3, 7, 0.55f); nB = new Tex(512, 288, 32, 6, 5, 0.5f); break;
-            case "pixelclouds": Cell = 10; nA = new Tex(1024, 576, 44, 3, 7, 0.55f); nB = new Tex(512, 288, 42, 6, 5, 0.5f); break;
+            case "pixelclouds": Cell = 12; nA = new Tex(1024, 576, 44, 3, 7, 0.55f); nB = new Tex(512, 288, 42, 6, 5, 0.5f); break;
             case "nightclouds": Cell = 4; nA = new Tex(1024, 576, 71, 3, 7, 0.55f); nB = new Tex(512, 288, 72, 6, 5, 0.5f); break;
             case "aurora": Cell = 4; nA = new Tex(512, 288, 61, 3, 5, 0.5f); nB = new Tex(1024, 576, 62, 6, 6, 0.6f); break;
             case "nebula": Cell = 12; nA = new Tex(1024, 576, 53, 3, 7, 0.6f); nB = new Tex(512, 288, 52, 4, 5, 0.5f); break;
             case "sunset": Cell = 5; nA = new Tex(512, 288, 81, 3, 5, 0.5f); nB = new Tex(512, 288, 82, 6, 5, 0.5f); break;
-            case "riso": Cell = 9; nA = new Tex(512, 288, 91, 2, 4, 0.5f); nB = nA; break;
+            case "riso": Cell = 9; nA = new Tex(512, 288, 91, 2, 4, 0.5f); nB = new Tex(1024, 576, 92, 3, 5, 0.5f); break;
             case "dunes": Cell = 4; nA = new Tex(512, 288, 101, 2, 4, 0.5f); nB = new Tex(512, 288, 102, 3, 4, 0.5f); break;
             case "shore": Cell = 4; nA = new Tex(512, 288, 181, 3, 5, 0.55f); nB = new Tex(512, 288, 182, 6, 5, 0.55f); BuildShore(); break;
             case "lake": Cell = 10; nA = new Tex(1024, 576, 111, 3, 7, 0.55f); nB = new Tex(512, 288, 112, 6, 5, 0.5f); break;

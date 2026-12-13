@@ -38,8 +38,8 @@ Each style is a 1080p video that loops without a visible jump.
 
 | | | |
 |---|---|---|
-| ![Spectrum](screenshots/spectrum.jpg) **Spectrum** | ![Halftone](screenshots/halftone.jpg) **Halftone** | ![Blue sky](screenshots/bluesky.jpg) **Blue sky** |
-| ![Pixel clouds](screenshots/pixelclouds.jpg) **Pixel clouds** | ![Sunset strata](screenshots/sunset.jpg) **Sunset strata** | ![Riso waves](screenshots/riso.jpg) **Riso waves** |
+| ![Orbit](screenshots/spectrum.jpg) **Orbit** | ![Halftone ripples](screenshots/halftone.jpg) **Halftone ripples** | ![Blue sky](screenshots/bluesky.jpg) **Blue sky** |
+| ![Pixel clouds](screenshots/pixelclouds.jpg) **Pixel clouds** | ![Sunset strata](screenshots/sunset.jpg) **Sunset strata** | ![Riso mountains](screenshots/riso.jpg) **Riso mountains** |
 | ![Dunes](screenshots/dunes.jpg) **Dunes** | ![Lake](screenshots/lake.jpg) **Lake** | ![Pastel aurora](screenshots/pastel.jpg) **Pastel aurora** |
 | ![CRT test card](screenshots/crt.jpg) **CRT test card** | ![Shore](screenshots/shore.jpg) **Shore** |  |
 
@@ -63,7 +63,7 @@ Bouncing logo is also a night style.
 
 ### Colors
 
-Halftone, Riso waves and Halftone moon come in other colours too. Pick one in **Settings → Colors**: hover a colour tile to preview it, click it to use it. The video is recoloured while it plays, so there's nothing extra to download.
+Halftone ripples, Riso mountains and Halftone moon come in other colours too. Pick one in **Settings → Colors**: hover a colour tile to preview it, click it to use it. The video is recoloured while it plays, so there's nothing extra to download.
 
 To use your own colours, click **Custom**, then click one of the colour chips under *Your colours*. The Windows colour picker opens: pick a shade and click **OK**. To enter a code such as `#FF8800`, right-click a chip and choose *Type a code*, or click **Type a code...** to enter all of them at once. Loopscape remembers your custom colours when you switch to another option.
 

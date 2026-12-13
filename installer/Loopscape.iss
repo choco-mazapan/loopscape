@@ -80,8 +80,8 @@ Name: custom; Description: "Choose which styles to download"; Flags: iscustom
 ; picked later; they download then. Sizes match installer\styles.json.
 [Components]
 Name: dl; Description: "Download these styles after setup"; Types: all
-Name: dl\spectrum;    Description: "Spectrum";       ExtraDiskSpaceRequired: 18436846; Types: all
-Name: dl\halftone;    Description: "Halftone";       ExtraDiskSpaceRequired: 10207919; Types: all
+Name: dl\spectrum;    Description: "Orbit";          ExtraDiskSpaceRequired: 18436846; Types: all
+Name: dl\halftone;    Description: "Halftone ripples";ExtraDiskSpaceRequired: 10207919; Types: all
 Name: dl\bluesky;     Description: "Blue sky";       ExtraDiskSpaceRequired: 11762283; Types: all
 Name: dl\sunset;      Description: "Sunset strata";  ExtraDiskSpaceRequired: 24502708; Types: all
 Name: dl\dunes;       Description: "Dunes";          ExtraDiskSpaceRequired: 14028793; Types: all

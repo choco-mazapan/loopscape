@@ -9,7 +9,7 @@ using System.Text;
 using System.Threading;
 
 // ---------------- Colour options for the simple styles ----------------
-// Halftone, Riso waves and Halftone moon are drawn from a handful of flat colours (see styles\Render.cs). Each colour
+// Halftone ripples, Riso mountains and Halftone moon are drawn from a handful of flat colours (see styles\Render.cs). Each colour
 // option swaps those colours for others while the video plays, so nothing is rendered again:
 //   - Every option is a 3D colour lookup table (an Adobe .cube file in %USERPROFILE%\Loopscape\colors) that maps each
 //     colour of the original video to its new colour. It is worked out from how Render.cs mixes that style's colours,
@@ -155,9 +155,10 @@ static class ColorVariants
         var halftone = new Style { Name = "halftone", Swatch = new[] { 2, 3, 5 } };
         halftone.Original = new[] {
             new[] { 0.01, 0.015, 0.03 },
-            new[] { 0.01, 0.02, 0.06 }, new[] { 0.02, 0.10, 0.30 }, new[] { 0.06, 0.32, 0.65 }, new[] { 0.45, 0.70, 0.88 },
-            new[] { 0.93, 0.95, 0.88 } };
+            new[] { 0.012, 0.059, 0.063 }, new[] { 0.039, 0.227, 0.235 }, new[] { 0.118, 0.498, 0.478 }, new[] { 0.561, 0.827, 0.757 },
+            new[] { 0.953, 0.945, 0.871 } };
         halftone.Model = new Dots(halftone.Original);
+        halftone.Options.Add(new Option("deepblue", "Deep blue", Hexes("#030408", "#03050F", "#051A4C", "#0F52A6", "#73B2E0", "#EDF2E0")));
         halftone.Options.Add(new Option("ember", "Ember", Hexes("#050302", "#0A0503", "#4A0D06", "#B8360F", "#F29A3A", "#FBE7C6")));
         halftone.Options.Add(new Option("forest", "Forest", Hexes("#020503", "#030A06", "#08361F", "#1F7A4D", "#8FCF9A", "#EEF4DC")));
         halftone.Options.Add(new Option("violet", "Violet", Hexes("#040208", "#08040F", "#2A0F52", "#7A32B0", "#E08AD0", "#FBE8F0")));
@@ -165,13 +166,13 @@ static class ColorVariants
         halftone.Options.Add(new Option("mono", "Mono", Hexes("#030303", "#060606", "#2A2A2A", "#6E6E6E", "#BDBDBD", "#F2F2F0")));
         list.Add(halftone);
 
-        // Render.cs "riso" in Frame: paper (0.96, 0.94, 0.89), pink ink (1, 0.28, 0.55) and teal ink (0.05, 0.55, 0.64)
+        // Render.cs "riso" in Frame: paper (0.96, 0.93, 0.86), orange ink (1, 0.42, 0.20) and blue ink (0.18, 0.33, 0.72)
         // of the paper's colour
         var riso = new Style { Name = "riso", Swatch = new[] { 0, 1, 2 } };
         riso.Original = new[] {
-            new[] { 0.96, 0.94, 0.89 }, new[] { 0.96 * 1.00, 0.94 * 0.28, 0.89 * 0.55 }, new[] { 0.96 * 0.05, 0.94 * 0.55, 0.89 * 0.64 } };
+            new[] { 0.96, 0.93, 0.86 }, new[] { 0.96 * 1.00, 0.93 * 0.42, 0.86 * 0.20 }, new[] { 0.96 * 0.18, 0.93 * 0.33, 0.86 * 0.72 } };
         riso.Model = new Inks(riso.Original);
-        riso.Options.Add(new Option("sunrise", "Sunrise", Hexes("#F5F0E3", "#FF6C2F", "#2F5FD0")));
+        riso.Options.Add(new Option("pinkteal", "Pink & teal", Hexes("#F5F0E3", "#F5437D", "#0C8491")));
         riso.Options.Add(new Option("mint", "Mint & violet", Hexes("#F5F0E3", "#00A95C", "#765BA7")));
         riso.Options.Add(new Option("sunflower", "Sunflower", Hexes("#F5F0E3", "#FFB511", "#3255A4")));
         riso.Options.Add(new Option("kraft", "Kraft", Hexes("#D9C3A0", "#D9452C", "#1D2F5C")));   // red ink no lighter than the paper: inks only darken it (Inks)

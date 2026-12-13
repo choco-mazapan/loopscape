@@ -69,8 +69,8 @@ static class StyleInfo
     public static readonly string[] Night = { "nightclouds", "aurora", "nebula", "moon", "embers", "deepsea", "rain", "bounce" };
     static readonly Dictionary<string, string> names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) {
         { "rotate", "Rotate day/night" }, { "gradient", "Gradient" },
-        { "spectrum", "Spectrum" }, { "halftone", "Halftone" }, { "bluesky", "Blue sky" }, { "pixelclouds", "Pixel clouds" },
-        { "sunset", "Sunset strata" }, { "riso", "Riso waves" }, { "dunes", "Dunes" }, { "lake", "Lake" }, { "pastel", "Pastel aurora" },
+        { "spectrum", "Orbit" }, { "halftone", "Halftone ripples" }, { "bluesky", "Blue sky" }, { "pixelclouds", "Pixel clouds" },
+        { "sunset", "Sunset strata" }, { "riso", "Riso mountains" }, { "dunes", "Dunes" }, { "lake", "Lake" }, { "pastel", "Pastel aurora" },
         { "crt", "CRT test card" }, { "shore", "Shore" }, { "nightclouds", "Night clouds" }, { "aurora", "Aurora" }, { "nebula", "Nebula" },
         { "moon", "Halftone moon" }, { "embers", "Embers" }, { "deepsea", "Deep sea" }, { "rain", "Rainy window" }, { "bounce", "Bouncing logo" },
         { "code-rain", "Code rain" } };
@@ -1346,16 +1346,16 @@ class SettingsForm : Form
     class CustomInfo { public string[] Names; public int[] Swatch; public string Note; public string[] Original; }
     static readonly Dictionary<string, CustomInfo> Custom = new Dictionary<string, CustomInfo> {
         { "halftone", new CustomInfo { Names = new[] { "Back", "1", "2", "3", "4", "5" }, Swatch = new[] { 3, 4, 6 }, Note = "Background, then dots from dark (1) to light (5)",
-                                      Original = new[] { "030408", "03050f", "051a4c", "0f52a6", "73b2e0", "edf2e0" } } },
+                                      Original = new[] { "030408", "030f10", "0a3a3c", "1e7f7a", "8fd3c1", "f3f1de" } } },
         { "riso", new CustomInfo { Names = new[] { "Paper", "Ink 1", "Ink 2" }, Swatch = new[] { 1, 2, 3 }, Note = "Paper and two inks",
-                                  Original = new[] { "f5f0e3", "f5437d", "0c8491" } } },
+                                  Original = new[] { "f5eddb", "f5642c", "2c4e9e" } } },
         { "moon", new CustomInfo { Names = new[] { "Sky", "Dark", "Light" }, Swatch = new[] { 1, 2, 3 }, Note = "Sky, then moon dots from dark to light",
                                   Original = new[] { "030408", "4c5c8f", "f2f0db" } } },
         { "code-rain", new CustomInfo { Names = new[] { "Back", "1", "2", "3", "4", "5" }, Swatch = new[] { 3, 4, 6 }, Note = "Background, then letters from dim (1) to bright (5)",
                                        Original = new[] { "05090a", "05090a", "254d40", "44846b", "78bb97", "cbe8cc" } } },
     };
-    // Ready-made gradients for the custom colours: name, then Halftone's, Riso waves', Halftone moon's and (when it
-    // differs from Halftone's) Code rain's colours. As in the old panel (settings.lua GRADIENTS): Riso waves' inks only
+    // Ready-made gradients for the custom colours: name, then Halftone's, Riso mountains', Halftone moon's and (when it
+    // differs from Halftone's) Code rain's colours. As in the old panel (settings.lua GRADIENTS): Riso mountains' inks only
     // darken the paper, so no ink is lighter than its paper (Synthwave's inks are on pale lilac paper); Halftone's
     // Pastel dots go from peach to lavender, darker toward the bright corner; Halftone moon's ramp brightens all the way.
     static readonly string[][] Gradients = {
@@ -1451,7 +1451,7 @@ class SettingsForm : Form
         foreach (string want in new[] { chosen ?? "original", "original" })
             foreach (var o in opts ?? new List<ColorOption>())
                 if (o.Id == want && o.All.Length == c.Names.Length) return o.All;
-        // (no colors.txt yet: the original colours. Grey steps gave Riso waves black paper, which no ink shows on.)
+        // (no colors.txt yet: the original colours. Grey steps gave Riso mountains black paper, which no ink shows on.)
         return (string[])c.Original.Clone();
     }
 
@@ -1482,7 +1482,7 @@ class SettingsForm : Form
         var styles = ColorStyles.Where(s => all.ContainsKey(s) || StyleInfo.OnDisk(s)).ToList();
         if (styles.Count == 0)
         {
-            AddText("No colour options yet. Loopscape lists them the first time it runs with a style that has them (Halftone, Riso waves, Halftone moon, Code rain).", Theme.Sub);
+            AddText("No colour options yet. Loopscape lists them the first time it runs with a style that has them (Halftone ripples, Riso mountains, Halftone moon, Code rain).", Theme.Sub);
             return;
         }
         if (!styles.Contains(colorStyle)) colorStyle = styles[0];
@@ -1574,7 +1574,7 @@ class SettingsForm : Form
         y += type.Height + Theme.Px(8);
     }
 
-    // Riso waves' inks multiply the paper (ColorVariants.cs Inks), so an ink can only darken it: in red, green or blue,
+    // Riso mountains' inks multiply the paper (ColorVariants.cs Inks), so an ink can only darken it: in red, green or blue,
     // an ink lighter than the paper prints as the paper. An ink no darker than the paper in any of them prints nothing;
     // one lighter in some of them prints darker and duller than chosen. Says which, for the first such ink; null when
     // both print as chosen. A few levels either way (8 of 255, and 24) don't show. (As settings.lua lightInkNote.)
