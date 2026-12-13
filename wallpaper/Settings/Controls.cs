@@ -225,9 +225,11 @@ static class Marks
     {
         var spans = new List<Rectangle>();
         const TextFormatFlags plain = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
-        Func<int, int, int> wide = (from, to) => to <= from ? 0 : TextRenderer.MeasureText(text.Substring(from, to - from), font, Size.Empty, plain).Width;
-        int pad = (flags & TextFormatFlags.NoPadding) != 0 ? 0
-                : (TextRenderer.MeasureText("x", font, Size.Empty, TextFormatFlags.SingleLine).Width - TextRenderer.MeasureText("x", font, Size.Empty, plain).Width) / 2;
+        // MeasureText adds DrawText's margin to every width it gives, NoPadding or not: x is margin + x, xx is margin +
+        // 2x, so the margin is 2(x) - (xx). A piece of text's own width is what's left once it's taken off.
+        int margin = Math.Max(0, 2 * TextRenderer.MeasureText("x", font, Size.Empty, plain).Width - TextRenderer.MeasureText("xx", font, Size.Empty, plain).Width);
+        Func<int, int, int> wide = (from, to) => to <= from ? 0 : Math.Max(0, TextRenderer.MeasureText(text.Substring(from, to - from), font, Size.Empty, plain).Width - margin);
+        int pad = (flags & TextFormatFlags.NoPadding) != 0 ? 0 : margin / 2;   // (where DrawText starts the text)
         int lineH = TextRenderer.MeasureText("Ag", font, Size.Empty, plain).Height;
         int room = box.Width - 2 * pad;
         // the lines: words go on a line while they fit
