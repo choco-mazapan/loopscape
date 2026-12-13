@@ -221,7 +221,7 @@ class SettingsForm : Form
 
         // Loopscape running? (it answers hello)
         var hi = link.Send("hello", true);
-        if (hi.Outcome == Outcome.Absent) { loopscapeAway = true; Say("Loopscape isn't running: changes are saved and show when it starts.", false); }
+        if (hi.Outcome == Outcome.Absent) { loopscapeAway = true; Say("Loopscape isn't running: changes apply when it starts", false); }
         else if (hi.Outcome == Outcome.Error) Say(hi.Text, true);
 
         UpdateAccent(ReadStamps(), true);
@@ -482,7 +482,7 @@ class SettingsForm : Form
                 Remember(where, key, value);
                 return true;
             case Outcome.Error:
-                Say("Not saved: " + r.Text + ".", true);
+                Say("Not saved: " + r.Text, true);
                 break;
             case Outcome.Absent:
                 if (key == null) break;
@@ -493,13 +493,13 @@ class SettingsForm : Form
                     if (where == "panel" && key.StartsWith("Show")) Files.ShowWidget(key.Substring(4), value == "1");
                     loopscapeAway = true;
                     Remember(where, key, value);
-                    Say("Saved. Loopscape isn't running, so you'll see this when it starts.", false);
+                    Say("Saved: applies when Loopscape starts", false);
                     return true;
                 }
                 Say("Couldn't save: " + err, true);
                 break;
             default:
-                Say("Loopscape didn't answer, so this may not have been saved. If it doesn't show, try again in a moment.", true);
+                Say("No answer from Loopscape: maybe not saved", true);
                 Reload();
                 break;
         }
@@ -520,8 +520,8 @@ class SettingsForm : Form
     {
         var r = link.Send(command, repeatable);
         if (r.Outcome == Outcome.Absent) { loopscapeAway = true; Say(whenAway, true); }
-        else if (r.Outcome == Outcome.Error) Say("Didn't work: " + r.Text + ".", true);
-        else if (r.Outcome == Outcome.Unknown) Say("Loopscape didn't answer, so it may or may not have happened.", true);
+        else if (r.Outcome == Outcome.Error) Say("Failed: " + r.Text, true);
+        else if (r.Outcome == Outcome.Unknown) Say("No answer from Loopscape", true);
         else { loopscapeAway = false; Say("", false); }
         return r;
     }
@@ -1034,7 +1034,7 @@ class SettingsForm : Form
                 modal--;
                 int n;
                 if (typed != null && int.TryParse(typed, NumberStyles.None, CultureInfo.InvariantCulture, out n) && n >= 0 && n <= 400) v = n.ToString(CultureInfo.InvariantCulture);
-                else { if (typed != null) Say("That isn't a number from 0 to 400.", true); RebuildSoon(); return; }
+                else { if (typed != null) Say("Enter a number from 0 to 400", true); RebuildSoon(); return; }
             }
             if (write(v)) cur = v;
             RebuildSoon();
@@ -1206,7 +1206,7 @@ class SettingsForm : Form
         var why = new Label { Text = string.Join("\n", lines.ToArray()), ForeColor = Theme.Sub, AutoSize = true, MaximumSize = new Size(textW, 0), Location = new Point(tx, nm.Top + nameH + Theme.Px(6)), BackColor = Color.Transparent };
         var next = Button("Next wallpaper", delegate
         {
-            var r = Command("next", false, "Loopscape isn't running, so there's no wallpaper to change.");
+            var r = Command("next", false, "Loopscape isn't running");
             if (r.Ok) Say("Changing wallpaper...", false);
         });
         next.Primary = true;
@@ -1298,7 +1298,7 @@ class SettingsForm : Form
             if (id == WallMode()) return;
             if (Set("panel", "WallpaperMode", id))
             {
-                if (!here && !loopscapeAway) Say("Downloading " + StyleInfo.Pretty(id) + ": it plays when it's ready.", false);
+                if (!here && !loopscapeAway) Say("Downloading " + StyleInfo.Pretty(id) + "...", false);
                 RebuildSoon();
             }
         };
@@ -1633,13 +1633,13 @@ class SettingsForm : Form
         if (k >= 0)
         {
             string h = ParseColor(text);
-            if (h == null) { Say("That isn't a colour code Loopscape understands, like #FF8800.", true); return; }
+            if (h == null) { Say("Not a colour code (like #FF8800)", true); return; }
             list[k] = h;
         }
         else
         {
             var parts = Regex.Matches(text, @"#?[0-9a-fA-F]{6}\b").Cast<Match>().Select(m => m.Value.TrimStart('#').ToLowerInvariant()).ToArray();
-            if (parts.Length != colors.Length) { Say("That needs " + colors.Length + " colour codes, like #1a0b2e.", true); return; }
+            if (parts.Length != colors.Length) { Say("Needs " + colors.Length + " colour codes", true); return; }
             list = parts;
         }
         if (ChooseCustom(colorStyle, list)) RebuildSoon();
@@ -1706,7 +1706,7 @@ class SettingsForm : Form
             RememberStamps();
             return true;
         }
-        catch (Exception e) { Say("Couldn't save the colours: " + e.Message, true); return false; }
+        catch (Exception e) { Say("Colours not saved: " + e.Message, true); return false; }
     }
 
     DarkMenu SetsMenu(string[] colors)
@@ -1733,9 +1733,9 @@ class SettingsForm : Form
             var allSets = ReadSets();
             var same = allSets.FirstOrDefault(s => s[0] == colorStyle && s[1] == id);
             if (same != null) same[2] = name;
-            else if (allSets.Count(s => s[0] == colorStyle) >= SetsMax) { Say("You can keep " + SetsMax + " saved colours per style: delete one first.", true); return; }
+            else if (allSets.Count(s => s[0] == colorStyle) >= SetsMax) { Say("Up to " + SetsMax + " per style: delete one first", true); return; }
             else allSets.Add(new[] { colorStyle, id, name });
-            if (WriteSets(allSets)) Say("Saved as " + name + ".", false);
+            if (WriteSets(allSets)) Say("Saved as " + name, false);
         });
         if (sets.Count > 0)
         {
@@ -1964,12 +1964,12 @@ class SettingsForm : Form
             if (city.IsDisposed) return;   // (the page was laid out again since)
             string v = city.Text.Trim();
             if (v == before) return;
-            if (!Regex.IsMatch(v, @"^[\p{L}\p{N} ,.'\-]{0,80}$")) { Say("A city can have letters, numbers, spaces and , . ' - only.", true); return; }
+            if (!Regex.IsMatch(v, @"^[\p{L}\p{N} ,.'\-]{0,80}$")) { Say("Only letters, numbers, spaces and , . ' -", true); return; }
             if (Set("panel", "WeatherCity", v))
             {
                 before = v;
                 if (v.Length > 0 && Inc("WeatherLocation", "city") != "city") Set("panel", "WeatherLocation", "city");
-                Say(v.Length > 0 ? "Weather for " + v + "." : "", false);
+                Say(v.Length > 0 ? "Weather for " + v : "", false);
             }
         };
         city.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; saveCity(); RebuildSoon(); } };
@@ -2002,7 +2002,7 @@ class SettingsForm : Form
                 () => logo != null ? logo.Mode : "ink",
                 v =>
                 {
-                    if (!Theme.SavePref("windowlogo.txt", v)) { Say("Couldn't save the logo choice.", true); return false; }
+                    if (!Theme.SavePref("windowlogo.txt", v)) { Say("Logo not saved", true); return false; }
                     if (logo != null) logo.Mode = v;
                     return true;
                 }, null);
@@ -2012,7 +2012,7 @@ class SettingsForm : Form
     bool SwitchWindowFont(string look)
     {
         if (look == Theme.WindowFont) return true;
-        if (!Theme.SaveWindowFont(look)) { Say("Couldn't save the window font.", true); return false; }
+        if (!Theme.SaveWindowFont(look)) { Say("Font not saved", true); return false; }
         // (after the dropdown's own event: the page it's on is built again; this is the only rebuild for it, the
         // usual one after a change is held back)
         rebuildQueued = true;
@@ -2162,8 +2162,8 @@ class SettingsForm : Form
                 {
                     if (!AnswerOk()) return;
                     StopAsking();
-                    if (del) { if (Command("profile delete " + n, true, "Loopscape needs to be running to delete a profile.").Ok) Say("Deleted " + name + ".", false); }
-                    else if (Command("profile save " + n + " " + name, true, "Loopscape needs to be running to save a profile.").Ok) Say("Saved " + name + ".", false);
+                    if (del) { if (Command("profile delete " + n, true, "Loopscape isn't running").Ok) Say("Deleted " + name, false); }
+                    else if (Command("profile save " + n + " " + name, true, "Loopscape isn't running").Ok) Say("Saved " + name, false);
                 });
                 if (del) yes.Danger = true; else yes.Primary = true;
                 yes.Name = "profile:" + n + ":" + askKind + ":yes";
@@ -2197,8 +2197,8 @@ class SettingsForm : Form
                     if (rename && (nm.Length == 0 || nm == name)) { StopAsking(); return; }
                     if (nm.Length == 0) nm = "Profile " + n;
                     StopAsking();
-                    if (rename) { if (Command("profile rename " + n + " " + nm, true, "Loopscape needs to be running to rename a profile.").Ok) Say("Renamed to " + nm + ".", false); }
-                    else if (Command("profile save " + n + " " + nm, true, "Loopscape needs to be running to save a profile.").Ok) Say("Saved " + nm + ".", false);
+                    if (rename) { if (Command("profile rename " + n + " " + nm, true, "Loopscape isn't running").Ok) Say("Renamed to " + nm, false); }
+                    else if (Command("profile save " + n + " " + nm, true, "Loopscape isn't running").Ok) Say("Saved " + nm, false);
                 };
                 tb.KeyDown += (s, e) =>
                 {
@@ -2221,8 +2221,8 @@ class SettingsForm : Form
                 {
                     var load = Button("Load", delegate
                     {
-                        var r = Command("profile load " + n, false, "Loopscape needs to be running to load a profile.");
-                        if (r.Ok) { Say("Loaded " + name + ".", false); Reload(); RebuildSoon(); }
+                        var r = Command("profile load " + n, false, "Loopscape isn't running");
+                        if (r.Ok) { Say("Loaded " + name, false); Reload(); RebuildSoon(); }
                     });
                     load.Primary = true;
                     load.Name = "profile:" + n + ":load";
@@ -2302,8 +2302,8 @@ class SettingsForm : Form
             hint = "Version " + st["latest"] + " is available" + (day != null ? ", checked " + day : "");
         Row(label, hint, Button(button, delegate
         {
-            if (Command("update", false, "Loopscape needs to be running to update itself.").Ok)
-                Say("Checking for an update: Loopscape shows what it finds.", false);
+            if (Command("update", false, "Loopscape isn't running").Ok)
+                Say("Checking for updates...", false);
         }), null);
         Setting("checkUpdates", "Check for updates every week", "Asks GitHub only; you choose when to install",
                 new[] { "true", "On", "false", "Off" }, () => IniValue("checkUpdates", "false") == "true" ? "true" : "false",
