@@ -187,6 +187,123 @@ static class Theme
 }
 
 // A control drawn by hand, without flicker
+// The settings window's search: a word found in a text is marked as a highlighter would, yellow with dark letters
+static class Marks
+{
+    public static readonly Color Back = Color.FromArgb(255, 204, 77);
+    public static readonly Color Fore = Color.FromArgb(20, 22, 26);   // 11:1 on Back
+
+    public static bool Has(string text, string q)
+    {
+        return !string.IsNullOrEmpty(text) && !string.IsNullOrEmpty(q) && text.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0;
+    }
+
+    // Marks every q in text, drawn into box with flags as the text itself was: a yellow box under each, the text
+    // inside it drawn again in dark letters. The text's own drawing is left as it is everywhere else.
+    public static void Draw(Graphics g, string text, string q, Font font, Rectangle box, TextFormatFlags flags)
+    {
+        if (!Has(text, q) || box.Width <= 0 || box.Height <= 0) return;
+        var state = g.Save();
+        try
+        {
+            foreach (Rectangle r in Spans(text, q, font, box, flags))
+            {
+                var r2 = Rectangle.Intersect(r, box);
+                if (r2.Width <= 0 || r2.Height <= 0) continue;
+                g.SetClip(r2, CombineMode.Intersect);   // (within what's being painted)
+                using (var b = new SolidBrush(Back)) g.FillRectangle(b, r2);
+                // (TextRenderer ignores the clip unless told to keep it)
+                TextRenderer.DrawText(g, text, font, box, Fore, flags | TextFormatFlags.PreserveGraphicsClipping);
+            }
+        }
+        catch { }
+        finally { g.Restore(state); }
+    }
+
+    // Where each q is, laid out as DrawText lays out text (near enough: the box is a little wider than the word)
+    static List<Rectangle> Spans(string text, string q, Font font, Rectangle box, TextFormatFlags flags)
+    {
+        var spans = new List<Rectangle>();
+        const TextFormatFlags plain = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
+        Func<int, int, int> wide = (from, to) => to <= from ? 0 : TextRenderer.MeasureText(text.Substring(from, to - from), font, Size.Empty, plain).Width;
+        int pad = (flags & TextFormatFlags.NoPadding) != 0 ? 0
+                : (TextRenderer.MeasureText("x", font, Size.Empty, TextFormatFlags.SingleLine).Width - TextRenderer.MeasureText("x", font, Size.Empty, plain).Width) / 2;
+        int lineH = TextRenderer.MeasureText("Ag", font, Size.Empty, plain).Height;
+        int room = box.Width - 2 * pad;
+        // the lines: words go on a line while they fit
+        var lines = new List<int[]>();   // start, end
+        bool wrap = (flags & TextFormatFlags.WordBreak) != 0 && (flags & TextFormatFlags.SingleLine) == 0 && box.Height >= 2 * lineH;
+        if (!wrap) lines.Add(new[] { 0, text.Length });
+        else
+        {
+            int start = 0;
+            while (start < text.Length)
+            {
+                int end = start, i = start;
+                while (i < text.Length && text[i] != '\n')
+                {
+                    int j = i;
+                    while (j < text.Length && text[j] == ' ') j++;
+                    while (j < text.Length && text[j] != ' ' && text[j] != '\n') j++;
+                    if (end > start && wide(start, j) > room) break;
+                    end = i = j;
+                }
+                if (end == start) end = i;   // one word wider than the line: it is cut, not moved down
+                lines.Add(new[] { start, end });
+                start = end;
+                while (start < text.Length && text[start] == ' ') start++;
+                if (start < text.Length && text[start] == '\n') start++;
+            }
+        }
+        int top = (flags & TextFormatFlags.VerticalCenter) != 0 ? box.Y + (box.Height - lines.Count * lineH) / 2
+                : (flags & TextFormatFlags.Bottom) != 0 ? box.Bottom - lines.Count * lineH : box.Y;
+        for (int a = text.IndexOf(q, StringComparison.OrdinalIgnoreCase); a >= 0; a = text.IndexOf(q, a + q.Length, StringComparison.OrdinalIgnoreCase))
+        {
+            int b = a + q.Length;
+            for (int n = 0; n < lines.Count; n++)
+            {
+                int ls = lines[n][0], le = lines[n][1];
+                if (b <= ls || a >= le) continue;
+                int x = box.X + pad;
+                if ((flags & TextFormatFlags.HorizontalCenter) != 0) x = box.X + (box.Width - wide(ls, le)) / 2;
+                else if ((flags & TextFormatFlags.Right) != 0) x = box.Right - pad - wide(ls, le);
+                int x1 = x + wide(ls, Math.Max(a, ls)), x2 = x + wide(ls, Math.Min(b, le));
+                spans.Add(new Rectangle(x1 - 1, top + n * lineH, x2 - x1 + 2, lineH));
+            }
+        }
+        return spans;
+    }
+
+    // The flags a Label draws its text with (WinForms' own, for TextBoxControl wrapping)
+    public static TextFormatFlags LabelFlags(Label l)
+    {
+        var f = TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl;
+        if (!l.UseMnemonic) f |= TextFormatFlags.NoPrefix;
+        if (l.AutoEllipsis) f |= TextFormatFlags.EndEllipsis;
+        switch (l.TextAlign)
+        {
+            case ContentAlignment.TopCenter: f |= TextFormatFlags.HorizontalCenter; break;
+            case ContentAlignment.TopRight: f |= TextFormatFlags.Right; break;
+            case ContentAlignment.MiddleLeft: f |= TextFormatFlags.VerticalCenter; break;
+            case ContentAlignment.MiddleCenter: f |= TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter; break;
+            case ContentAlignment.MiddleRight: f |= TextFormatFlags.VerticalCenter | TextFormatFlags.Right; break;
+            case ContentAlignment.BottomLeft: f |= TextFormatFlags.Bottom; break;
+            case ContentAlignment.BottomCenter: f |= TextFormatFlags.Bottom | TextFormatFlags.HorizontalCenter; break;
+            case ContentAlignment.BottomRight: f |= TextFormatFlags.Bottom | TextFormatFlags.Right; break;
+        }
+        return f;
+    }
+    // A Label's Paint: marks what's searched for in it (Mark(label, q))
+    public static void Mark(Label l, Func<string> q)
+    {
+        l.Paint += (s, e) =>
+        {
+            var box = new Rectangle(l.Padding.Left, l.Padding.Top, l.ClientSize.Width - l.Padding.Horizontal, l.ClientSize.Height - l.Padding.Vertical);
+            Draw(e.Graphics, l.Text, q(), l.Font, box, LabelFlags(l));
+        };
+    }
+}
+
 class Drawn : Control
 {
     protected bool hot;
@@ -687,6 +804,7 @@ class CaptionButton : Drawn
 class FlatButton : Drawn
 {
     public bool Primary;
+    public string Mark;   // a search: marked in its name (Marks)
     public FlatButton(string text)
     {
         Text = text;
@@ -710,6 +828,7 @@ class FlatButton : Drawn
             using (var pen = new Pen(Primary ? Theme.OnAccent : Theme.Accent, Theme.Px(1.5f))) g.DrawPath(pen, p);
         TextRenderer.DrawText(g, Text, Font, r, Enabled ? (Primary ? Theme.OnAccent : Theme.Text) : Theme.Faint,
                               TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+        Marks.Draw(g, Text, Mark, Font, r, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
     }
     protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
     protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
@@ -865,6 +984,7 @@ class Tile : Drawn
     public string[] Swatches;   // hex colours drawn as dots on the picture
     public string Badge;        // a small label in the picture's corner ("Download", "On")
     public bool Compact;        // one line: a small picture with the name beside it (a choice that leads to more below)
+    public string Mark;         // a search: marked in the name and the note (Marks)
     public Tile(int w, int h) { Size = new Size(w, h); Font = Theme.Body; TabStop = true; }
 
     // the height of a tile's name, and of its note
@@ -901,6 +1021,7 @@ class Tile : Drawn
             int th = Math.Min(need.Height, cr.Height);
             cr = new Rectangle(cr.X, (Height - th) / 2, cr.Width, th);
             TextRenderer.DrawText(g, Title ?? "", Font, cr, titleColor, flags);
+            Marks.Draw(g, Title, Mark, Font, cr, flags);
             return;
         }
         int textH = TitleH + (Note != null ? NoteH : 0);
@@ -929,12 +1050,14 @@ class Tile : Drawn
         Font f = Struck ? new Font(Font, FontStyle.Strikeout) : Font;
         TextRenderer.DrawText(g, Title ?? "", f, tr, titleColor,
                               TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+        Marks.Draw(g, Title, Mark, f, tr, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
         if (Struck) f.Dispose();
         if (Note != null)
         {
             var nr = new Rectangle(tr.X, tr.Bottom - Theme.Px(2), tr.Width, NoteH);
             TextRenderer.DrawText(g, Note, Theme.Small, nr, Selected ? Theme.SubOnSelected : Theme.Sub,
                                   TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+            Marks.Draw(g, Note, Mark, Theme.Small, nr, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
         }
     }
     protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
@@ -953,6 +1076,7 @@ class Chip : Drawn
 {
     public Color Color = Color.Gray;
     public string Caption;
+    public string Mark;   // a search: marked in the caption (Marks)
     public Chip() { Size = new Size(Theme.Px(56), Theme.Px(64)); TabStop = true; Font = Theme.Small; }
     protected override void OnPaint(PaintEventArgs e)
     {
@@ -964,6 +1088,8 @@ class Chip : Drawn
         using (var pen = new Pen(hot || (Focused && ShowFocusCues) ? Color.White : Color.FromArgb(110, 255, 255, 255), Theme.Px(hot ? 2.5f : 1.5f))) g.DrawEllipse(pen, r);
         TextRenderer.DrawText(g, Caption ?? "", Font, new Rectangle(0, r.Bottom + Theme.Px(3), Width, Theme.Px(18)), Theme.Sub,
                               TextFormatFlags.HorizontalCenter | TextFormatFlags.Top | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+        Marks.Draw(g, Caption, Mark, Font, new Rectangle(0, r.Bottom + Theme.Px(3), Width, Theme.Px(18)),
+                   TextFormatFlags.HorizontalCenter | TextFormatFlags.Top | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
     }
     protected override bool IsInputKey(Keys k) { return k == Keys.Enter || k == Keys.Space || base.IsInputKey(k); }
     protected override void OnKeyUp(KeyEventArgs e) { if (e.KeyCode == Keys.Enter || e.KeyCode == Keys.Space) OnClick(EventArgs.Empty); base.OnKeyUp(e); }
@@ -985,6 +1111,20 @@ class Choice : ComboBox
         ItemHeight = Theme.Px(26);
         IntegralHeight = false;
         MaxDropDownItems = 10;
+    }
+
+    // A search (Marks): marked in the choice shown and in the open list. One of the other choices matching gives the
+    // field a yellow edge, so it shows there's a match inside.
+    string mark;
+    public string Mark { get { return mark; } set { mark = value; Invalidate(); } }
+    bool MarkInside
+    {
+        get
+        {
+            if (string.IsNullOrEmpty(mark)) return false;
+            for (int i = 0; i < Items.Count; i++) if (i != SelectedIndex && Marks.Has(Items[i].ToString(), mark)) return true;
+            return false;
+        }
     }
 
     // Windows draws a flat list's frame and arrow box in light colours: draw them again over it, dark, with a
@@ -1033,6 +1173,8 @@ class Choice : ComboBox
         string text = SelectedIndex >= 0 && SelectedIndex < Items.Count ? Items[SelectedIndex].ToString() : Text;
         TextRenderer.DrawText(g, text ?? "", Font, new Rectangle(Theme.Px(6) + 1, 0, Width - bw - Theme.Px(6), Height), Enabled ? Theme.Text : Theme.Faint,
                               TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+        Marks.Draw(g, text, mark, Font, new Rectangle(Theme.Px(6) + 1, 0, Width - bw - Theme.Px(6), Height),
+                   TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
         PaintFrame(g);
     }
     void PaintFrame()
@@ -1060,8 +1202,10 @@ class Choice : ComboBox
                 using (var pen = new Pen(Enabled ? Theme.Text : Theme.Faint, Theme.Px(1.5f)))
                     g.DrawLines(pen, new[] { new Point(cx - a, cy - a / 2), new Point(cx, cy + a / 2), new Point(cx + a, cy - a / 2) });
                 g.SmoothingMode = SmoothingMode.None;
-                Color edge = !Enabled ? Theme.Line : Focused ? Theme.Accent : over ? Theme.StrokeHot : Theme.Stroke;
+                Color edge = !Enabled ? Theme.Line : Focused ? Theme.Accent : MarkInside ? Marks.Back : over ? Theme.StrokeHot : Theme.Stroke;
                 using (var pen = new Pen(edge)) g.DrawRectangle(pen, 0, 0, w - 1, h - 1);
+                if (Enabled && !Focused && MarkInside)
+                    using (var pen = new Pen(edge)) g.DrawRectangle(pen, 1, 1, w - 3, h - 3);
             }
         }
         catch { }
@@ -1099,6 +1243,7 @@ class Choice : ComboBox
         r.X += Theme.Px(6);
         TextRenderer.DrawText(e.Graphics, Items[e.Index].ToString(), Font, r, Enabled ? Theme.Text : Theme.Faint,
                               TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+        Marks.Draw(e.Graphics, Items[e.Index].ToString(), mark, Font, r, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
     }
 }
 

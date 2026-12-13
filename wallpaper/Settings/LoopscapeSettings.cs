@@ -138,7 +138,7 @@ class SettingsForm : Form
     readonly LoopscapeLink link = new LoopscapeLink();
     Dictionary<string, string> inc, ini;
     readonly Panel side = new TopPanel();
-    readonly ScrollBox content = new ScrollBox();
+    ScrollBox content = new ScrollBox();   // (a scratch one stands in while the search reads every page: SearchIndex)
     readonly CaptionStrip caption = new CaptionStrip();
     readonly CaptionButton maxButton = new CaptionButton(CaptionButton.Kind.Maximize);
     readonly Label status = new Label();
@@ -230,8 +230,24 @@ class SettingsForm : Form
         poll.Start();
         Resize += delegate { maxButton.Invalidate(); if (WindowState != FormWindowState.Minimized && content.Width != builtWidth) RebuildSoon(); };
         FormClosing += delegate { SaveSpeeds(); if (saveCityNow != null) saveCityNow(); poll.Stop(); link.Dispose(); };
+        searchTimer.Tick += delegate
+        {
+            // not under an open dialog, menu or list, or mid-drag: the page would be laid out again beneath it
+            var open = ActiveControl as ComboBox;
+            if (modal > 0 || dragging || (open != null && open.DroppedDown)) return;   // (tried again at the next tick)
+            searchTimer.Stop();
+            RunSearch();
+        };
         KeyDown += (s, e) =>
         {
+            // Ctrl+F: the search box
+            if (e.Control && e.KeyCode == Keys.F && searchBox != null)
+            {
+                searchBox.Focus();
+                searchBox.SelectAll();
+                e.Handled = e.SuppressKeyPress = true;
+                return;
+            }
             // Ctrl+Tab / Ctrl+Shift+Tab: next / previous page
             if (e.Control && e.KeyCode == Keys.Tab)
             {
@@ -269,6 +285,7 @@ class SettingsForm : Form
 
     [DllImport("user32.dll")] static extern bool RedrawWindow(IntPtr hwnd, IntPtr rect, IntPtr region, uint flags);
     [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr hwnd, int msg, IntPtr wParam, string lParam);
 
     // While the sidebar and the page are frozen (they count as hidden then), the window doesn't paint over them
     bool holdPaint;
@@ -332,6 +349,7 @@ class SettingsForm : Form
     {
         inc = Files.ReadPairs(Files.Inc);
         ini = Files.ReadPairs(Files.Ini);
+        searchIndex = null;   // (pages may read differently now)
     }
 
     string[] Watched()
@@ -441,6 +459,7 @@ class SettingsForm : Form
     {
         if (key == null) return;
         if (where == "panel") inc[key] = value; else ini[key] = value;
+        searchIndex = null;
         RememberStamps();
     }
 
@@ -468,7 +487,23 @@ class SettingsForm : Form
         };
         logo.Mode = Theme.Pref("windowlogo.txt", "ink", "still", "ink", "sky");
         side.Controls.Add(logo);
-        int y = Theme.Px(90);
+        searchBox = new TextBox
+        {
+            Text = searchTyped, MaxLength = 40, Font = Theme.Body, BorderStyle = BorderStyle.FixedSingle,
+            BackColor = Theme.Card, ForeColor = Theme.Text, AccessibleName = "Search settings",
+            Location = new Point(Theme.Px(12), Theme.Px(88)), Width = side.Width - Theme.Px(24)
+        };
+        var box = searchBox;
+        // the grey words in the empty box (EM_SETCUEBANNER)
+        box.HandleCreated += delegate { SendMessage(box.Handle, 0x1501, IntPtr.Zero, "Search settings  (Ctrl+F)"); };
+        box.TextChanged += delegate { searchTyped = box.Text; searchTimer.Stop(); searchTimer.Start(); };
+        box.KeyDown += (s, e) =>
+        {
+            if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; searchTimer.Stop(); RunSearch(); NextFound(); }
+            else if (e.KeyCode == Keys.Escape && box.Text.Length > 0) { e.SuppressKeyPress = true; box.Clear(); searchTimer.Stop(); RunSearch(); }
+        };
+        side.Controls.Add(box);
+        int y = box.Bottom + Theme.Px(10);
         foreach (string p in Pages)
         {
             string name = p;
@@ -480,9 +515,198 @@ class SettingsForm : Form
         }
     }
 
+    // ---- search: the box above the pages ----
+    // What's typed is looked for on every page. Each page's name shows how many things on it match (a page with none is
+    // dimmed), the page you're on marks each match like a highlighter, and Enter goes to the next page with a match.
+    TextBox searchBox;
+    string searchTyped = "";   // the box's text (kept when the sidebar is built again for another font)
+    string search = "";        // what's looked for: the box's text, trimmed, at least 2 letters ("" = no search)
+    Dictionary<string, List<string>> searchIndex;   // page -> each control's words, read when needed (SearchIndex)
+    readonly System.Windows.Forms.Timer searchTimer = new System.Windows.Forms.Timer { Interval = 200 };
+    readonly List<Control> found = new List<Control>();   // what's marked on the page shown, in page order
+    bool indexing, searchSaid;
+
+    void RunSearch()
+    {
+        string q = searchTyped.Trim();
+        if (q.Length < 2) q = "";   // (one letter is in nearly everything)
+        if (q == search) return;
+        search = q;
+        CountFound(true);
+        if (search.Length > 0 && FoundOn(page) == 0)
+        {
+            string to = Pages.FirstOrDefault(p => FoundOn(p) > 0);
+            if (to != null) { ShowPage(to); ScrollToFound(0); return; }
+        }
+        Rebuild();
+        ScrollToFound(0);
+    }
+
+    int FoundOn(string p)
+    {
+        Control c;
+        return navs.TryGetValue(p, out c) ? Math.Max(0, ((NavButton)c).Found) : 0;
+    }
+
+    // Each page's count beside its name, and a line saying how it went
+    // announce: say how it went even over a warning (a new search); else a warning on the status line stays
+    void CountFound(bool announce)
+    {
+        if (search.Length > 0 && searchIndex == null) SearchIndex();
+        int total = 0, pages = 0;
+        foreach (var kv in navs)
+        {
+            int n = -1;
+            List<string> texts;
+            if (search.Length > 0) n = searchIndex != null && searchIndex.TryGetValue(kv.Key, out texts) ? texts.Count(t => Marks.Has(t, search)) : 0;
+            var b = (NavButton)kv.Value;
+            if (b.Found != n) { b.Found = n; b.AccessibleDescription = n > 0 ? n + (n == 1 ? " match" : " matches") : null; b.Invalidate(); }
+            if (n > 0) { total += n; pages++; }
+        }
+        if (searchBox != null)
+            searchBox.AccessibleDescription = search.Length == 0 ? null : total == 0 ? "No matches" : total + (total == 1 ? " match" : " matches");
+        if (!announce && status.ForeColor == Theme.Warn && status.Text.Length > 0) return;
+        if (search.Length > 0)
+        {
+            Say(total == 0 ? "Nothing matches \"" + search + "\"."
+                : total + (total == 1 ? " match" : " matches") + (pages > 1 ? " on " + pages + " pages. Enter goes to the next one; Esc clears." : ". Esc clears."), false);
+            searchSaid = true;
+        }
+        else if (searchSaid) { Say("", false); searchSaid = false; }
+    }
+
+    // Every page laid out once, unseen, into a scratch panel, to read its words: labels, tile names and notes, buttons,
+    // each list's choices. (The pages build from what's in the files, so nothing else is kept from them.)
+    void SearchIndex()
+    {
+        if (indexing) return;
+        indexing = true;
+        var real = content;
+        Action keepCity = saveCityNow;
+        string keepColors = colorStyle;
+        int keepX = x0, keepY = y, keepW = width;
+        bool keepGroup = groupStarted;
+        var index = new Dictionary<string, List<string>>();
+        try
+        {
+            foreach (string p in Pages)
+            {
+                var scratch = new ScrollBox { Size = real.Size };
+                content = scratch;
+                x0 = Theme.Px(32);
+                width = Math.Max(Theme.Px(480), real.Width - 2 * x0 - SystemInformation.VerticalScrollBarWidth);
+                y = Theme.Px(2);
+                groupStarted = false;
+                var texts = new List<string>();
+                try { BuildPage(p); ReadWords(scratch, texts); }
+                catch { }
+                finally { DisposeAll(scratch); }
+                index[p] = texts;
+            }
+            searchIndex = index;
+        }
+        finally
+        {
+            content = real;
+            saveCityNow = keepCity;   // (the scratch Options page set it to its own city box)
+            colorStyle = keepColors;
+            x0 = keepX; y = keepY; width = keepW; groupStarted = keepGroup;
+            indexing = false;
+        }
+    }
+
+    // A scratch page and everything on it, the menus of its tiles too (they aren't its children)
+    static void DisposeAll(Control c)
+    {
+        DisposeMenus(c);
+        c.Dispose();   // (and its children)
+    }
+    static void DisposeMenus(Control c)
+    {
+        foreach (Control k in c.Controls)
+        {
+            if (k.ContextMenuStrip != null) k.ContextMenuStrip.Dispose();
+            if (k.HasChildren) DisposeMenus(k);
+        }
+    }
+
+    static string WordsOf(Control c)
+    {
+        var t = c as Tile;
+        if (t != null) return t.Title + (t.Note != null ? "\n" + t.Note : "");
+        var ch = c as Choice;
+        if (ch != null) { var all = new List<string>(); foreach (object o in ch.Items) all.Add(o.ToString()); return string.Join("\n", all); }
+        var chip = c as Chip;
+        if (chip != null) return chip.Caption;
+        if (c is Label || c is FlatButton) return c.Text;
+        return null;   // (a typed box holds your own words; a switch's name is its row's label)
+    }
+    static void ReadWords(Control parent, List<string> into)
+    {
+        foreach (Control c in parent.Controls)
+        {
+            string w = WordsOf(c);
+            if (!string.IsNullOrEmpty(w)) into.Add(w);
+            if (c.HasChildren) ReadWords(c, into);
+        }
+    }
+
+    // The page just laid out: what matches is marked
+    void MarkFound(Control parent)
+    {
+        foreach (Control c in parent.Controls)
+        {
+            if (Marks.Has(WordsOf(c), search))
+            {
+                found.Add(c);
+                var l = c as Label;
+                if (l != null) Marks.Mark(l, () => search);
+                var t = c as Tile;
+                if (t != null) t.Mark = search;
+                var ch = c as Choice;
+                if (ch != null) ch.Mark = search;
+                var chip = c as Chip;
+                if (chip != null) chip.Mark = search;
+                var fb = c as FlatButton;
+                if (fb != null) fb.Mark = search;
+            }
+            if (c.HasChildren) MarkFound(c);
+        }
+    }
+
+    int TopOnPage(Control c)
+    {
+        int top = 0;
+        for (; c != null && c != content; c = c.Parent) top += c.Top;
+        return top - content.AutoScrollPosition.Y;
+    }
+    // Scrolls the n-th match into view (when it isn't)
+    void ScrollToFound(int n)
+    {
+        if (found.Count == 0) return;
+        var c = found.OrderBy(TopOnPage).ElementAt(Math.Min(n, found.Count - 1));
+        int top = TopOnPage(c), seen = -content.AutoScrollPosition.Y;
+        if (top >= seen && top + c.Height <= seen + content.ClientSize.Height) return;
+        content.AutoScrollPosition = new Point(0, Math.Max(0, top - Theme.Px(80)));
+    }
+
+    // Enter in the search box: the next page with a match (or, with matches on this page only, its first one)
+    void NextFound()
+    {
+        if (search.Length == 0) return;
+        int at = Array.IndexOf(Pages, page);
+        for (int i = 1; i < Pages.Length; i++)
+        {
+            string p = Pages[(at + i) % Pages.Length];
+            if (FoundOn(p) > 0) { ShowPage(p); ScrollToFound(0); return; }
+        }
+        ScrollToFound(0);
+    }
+
     class NavButton : Drawn
     {
         public bool Current;
+        public int Found = -1;   // a search is on: how many things on the page match (0: the name is dimmed), else -1
         public NavButton(string text) { Text = text; Font = Theme.Body; TabStop = true; }
         protected override void OnPaint(PaintEventArgs e)
         {
@@ -497,7 +721,17 @@ class SettingsForm : Form
                 using (var p = Theme.Round(r, Theme.Px(6)))
                 using (var pen = new Pen(Theme.Accent, Theme.Px(1.5f))) g.DrawPath(pen, p);
             TextRenderer.DrawText(g, Text, Current ? Theme.Bold : Font, new Rectangle(Theme.Px(16), 0, Width - Theme.Px(16), Height),
-                                  Current ? Theme.Text : Theme.Sub, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+                                  Found == 0 ? Theme.Faint : Current ? Theme.Text : Theme.Sub, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+            if (Found > 0)   // the count, in the highlighter's colours
+            {
+                string n = Found > 99 ? "99+" : Found.ToString(CultureInfo.InvariantCulture);
+                var sz = TextRenderer.MeasureText(n, Theme.Small, Size.Empty, TextFormatFlags.NoPadding);
+                int h = Theme.Px(18), w = Math.Max(h, sz.Width + Theme.Px(10));
+                var pill = new Rectangle(Width - Theme.Px(10) - w, (Height - h) / 2, w, h);
+                using (var p = Theme.Round(pill, h / 2))
+                using (var b = new SolidBrush(Marks.Back)) g.FillPath(b, p);
+                TextRenderer.DrawText(g, n, Theme.Small, pill, Marks.Fore, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+            }
         }
         protected override bool IsInputKey(Keys k) { return k == Keys.Enter || k == Keys.Space || base.IsInputKey(k); }
         protected override void OnKeyUp(KeyEventArgs e) { if (e.KeyCode == Keys.Enter || e.KeyCode == Keys.Space) OnClick(EventArgs.Empty); base.OnKeyUp(e); }
@@ -580,27 +814,33 @@ class SettingsForm : Form
         width = Math.Max(Theme.Px(480), content.Width - 2 * x0 - SystemInformation.VerticalScrollBarWidth);
         y = Theme.Px(2);
         groupStarted = false;
-        try
-        {
-            switch (page)
-            {
-                case "Wallpaper": BuildWallpaper(); break;
-                case "Colors": BuildColors(); break;
-                case "Playback": BuildPlayback(); break;
-                case "Widgets": BuildWidgets(); break;
-                case "Options": BuildOptions(); break;
-                case "Look": BuildLook(); break;
-                case "Profiles": BuildProfiles(); break;
-                case "About": BuildAbout(); break;
-            }
-        }
+        try { BuildPage(page); }
         catch (Exception e) { AddText("Something went wrong drawing this page: " + e.Message, Theme.Warn); }
         // room at the bottom
         var end = new Panel { Location = new Point(0, y), Size = new Size(1, Theme.Px(24)), BackColor = Theme.Back };
         content.Controls.Add(end);
         NoMnemonics(content);   // names may hold "&" (Sun & moon, a profile's name): shown as it is
+        found.Clear();
+        if (search.Length > 0) MarkFound(content);
         content.ResumeLayout(true);
         if (!top) content.AutoScrollPosition = new Point(-scroll.X, -scroll.Y);
+        // the counts beside the page names follow a change (read again after one: Reload, Remember)
+        if (search.Length > 0 && searchIndex == null && !indexing) CountFound(false);
+    }
+
+    void BuildPage(string p)
+    {
+        switch (p)
+        {
+            case "Wallpaper": BuildWallpaper(); break;
+            case "Colors": BuildColors(); break;
+            case "Playback": BuildPlayback(); break;
+            case "Widgets": BuildWidgets(); break;
+            case "Options": BuildOptions(); break;
+            case "Look": BuildLook(); break;
+            case "Profiles": BuildProfiles(); break;
+            case "About": BuildAbout(); break;
+        }
     }
 
     static void NoMnemonics(Control parent)
@@ -1187,7 +1427,7 @@ class SettingsForm : Form
         {
             string st = s;
             var t = new Tile(small.Width, small.Height) { Name = "cstyle:" + s, Title = StyleInfo.Pretty(s), ImagePath = StillOf(s), Selected = s == colorStyle, Compact = true };
-            t.Click += delegate { colorStyle = st; RebuildSoon(); };
+            t.Click += delegate { colorStyle = st; searchIndex = null; RebuildSoon(); };   // (the page reads differently: a search counts again)
             styleTiles.Add(t);
         }
         Grid(styleTiles);
@@ -1707,6 +1947,7 @@ class SettingsForm : Form
                 BuildSide();
                 foreach (var kv in navs) ((NavButton)kv.Value).Current = kv.Key == page;
                 side.ResumeLayout();
+                if (search.Length > 0) searchIndex = null;   // (new page names: their counts are made again below)
                 RebuildPage(false);
             }
             finally
