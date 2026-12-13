@@ -15,7 +15,7 @@ static partial class Loopscape
 {
     // ---------------- mpv ----------------
     // The wallpaper players, one per surface (see SurfaceLayout). The first one is the main player: the widgets, the
-    // tray and the Settings panel show what it plays.
+    // tray and the settings window show what it plays.
     static readonly List<MpvPlayer> Players = new List<MpvPlayer>();
     static bool AnyPlayerRunning { get { foreach (var p in Players) if (p.Running) return true; return false; } }
     // Players and Surfaces are only created, moved and removed on the main loop's thread. Other threads (Quit, the
@@ -84,9 +84,11 @@ static partial class Loopscape
             p.Surface.Move(layout[i]);
             // another resolution may want the style in another size: stop it, the main loop starts it again (fading in).
             // A live renderer follows its window's size by itself.
-            if (p.Running && !p.IsLive && p.Playing != null && !string.Equals(p.VideoFor(p.Playing), p.PlayingFile, StringComparison.OrdinalIgnoreCase))
+            if (!p.Running || p.IsLive || p.Playing == null) continue;
+            string want = p.VideoFor(p.Playing);
+            if (!string.Equals(want, p.PlayingFile, StringComparison.OrdinalIgnoreCase))
             {
-                Log("monitor resized; changing to " + p.VideoFor(p.Playing));
+                Log("monitor resized; changing to " + want);
                 p.Stop();
             }
         }
@@ -479,7 +481,7 @@ static partial class Loopscape
             if (l == null) return true;   // quitting: start nothing at all
             live = l;
             Playing = video;
-            PlayingFile = VideoFor(video);   // what FitSurfaces compares; the renderer itself fits any size
+            PlayingFile = video;   // (the renderer fits any size: FitSurfaces leaves live players alone)
             lutHere = lut; lutAfterFade = "";
             speedHere = speed;
             started = DateTime.Now;
@@ -551,7 +553,7 @@ static partial class Loopscape
             live = l;
             if (IsMain) { holdPublish = true; IncomingStill = null; }
             try { Playing = next; } finally { if (IsMain) holdPublish = false; }
-            PlayingFile = VideoFor(next);
+            PlayingFile = next;
             lutHere = lut; lutAfterFade = "";
             speedHere = speed;
             started = DateTime.Now;

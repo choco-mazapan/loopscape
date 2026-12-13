@@ -126,7 +126,7 @@ The user is usually not technical: explain in plain words, run the commands your
 - `--sizes`: which sizes to make. `auto` (default) makes 1080p plus one for each larger monitor on this PC; or list
   them, e.g. `--sizes 1080,1440` (1080 is always included; 1440 and 2160 are the others). Dots and blur are sized for
   1080p and grow with the size, so every copy looks the same. `--cell` etc. are in 1080p pixels.
-- `--credit "Photo: NAME, LICENCE (SOURCE)"`: who took the photo, shown on the Settings panel's *Credits* tab
+- `--credit "Photo: NAME, LICENCE (SOURCE)"`: who took the photo, shown on the settings window's *Credits* tab
   (kept in `styles\credits.txt`; remaking the style without `--credit` keeps it, `--credit ""` removes it). Always
   give it for a photo someone else took, e.g. a Wikimedia Commons photo under CC BY or CC BY-SA, which require it.
 - `--format h264` (default, plays everywhere) or `hevc` (smaller). `--force` replaces an existing style with the same

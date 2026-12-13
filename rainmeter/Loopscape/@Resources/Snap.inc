@@ -11,7 +11,7 @@
 ; this file, sets it). Scale.inc turns it into #Scale#
 WidgetScale=0
 SnapMargin=28
-; Gap under the bottom spots. Default only: the Settings panel ("Bottom snap spots") sets it in Settings.inc
+; Gap under the bottom spots. Default only: the settings window ("Bottom snap spots") sets it in Settings.inc
 SnapBottomMargin=76
 ; Space between stacked widgets
 SnapGap=12

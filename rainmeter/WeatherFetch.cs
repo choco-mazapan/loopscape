@@ -60,11 +60,6 @@ static class WeatherFetch
         for (int i = 0; i < parts.Length; i++) parts[i] = parts[i].Trim().Trim('"');
         return parts;
     }
-    static string Round(string v)
-    {
-        double d;
-        return double.TryParse(v, NumberStyles.Float, Inv, out d) ? Math.Round(d).ToString("0", Inv) : "--";
-    }
 
     // Location + weather are fetched at most once per CacheMinutes; every run in between (timer, skin refresh, unit
     // change) prints the cached result. Values are cached in Celsius and converted when printed.

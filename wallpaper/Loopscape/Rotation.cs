@@ -45,7 +45,7 @@ static partial class Loopscape
     // rotate=a,b,c (style names from .\styles or full paths) switches every rotateMinutes,
     // aligned to the clock (60 = on the hour). Empty rotate = always play 'video'.
     // rotateDark=x,y (optional) replaces the rotate list between darkFrom and darkTo (HH:mm, may wrap past midnight).
-    // exclude=a,b (Settings panel: right-click a style) leaves styles out of the rotation. If that would empty a list,
+    // exclude=a,b (settings window: right-click a style) leaves styles out of the rotation. If that would empty a list,
     // the exclusions are ignored for it.
     static string StyleName(string path) { return Path.GetFileNameWithoutExtension(path).ToLowerInvariant(); }
     static HashSet<string> Excluded()
@@ -54,23 +54,24 @@ static partial class Loopscape
         foreach (string s in Get("exclude", "").Split(new[] { ',', ';', '|' }, StringSplitOptions.RemoveEmptyEntries)) set.Add(s.Trim());
         return set;
     }
-    static List<string> StyleList(string key) { return StyleList(key, true); }
+    static IReadOnlyList<string> StyleList(string key) { return StyleList(key, true); }
 
     // StyleList checks every listed style on disk, and one pass of the main loop asks for the same lists several times
     // (playback, the night window, the status for the widgets). Each list is worked out once per pass and reused until
     // ForgetStyleLists, which the main loop calls at the start of every pass and LoadConfig calls after a settings
-    // change, so a style that was downloaded, added or deleted counts from the next pass on.
+    // change, so a style that was downloaded, added or deleted counts from the next pass on. The cached list itself is
+    // handed out, read-only (ForgetStyleLists drops lists, it never changes one).
     static readonly Dictionary<string, List<string>> styleLists = new Dictionary<string, List<string>>();
     static void ForgetStyleLists() { lock (styleLists) styleLists.Clear(); }
-    static List<string> StyleList(string key, bool applyExclude)
+    static IReadOnlyList<string> StyleList(string key, bool applyExclude)
     {
         string id = key + (applyExclude ? "|x" : "|all");
         List<string> known;
         lock (styleLists)
-            if (styleLists.TryGetValue(id, out known)) return new List<string>(known);
+            if (styleLists.TryGetValue(id, out known)) return known;
         var found = FindStyles(key, applyExclude);
         lock (styleLists) styleLists[id] = found;
-        return new List<string>(found);
+        return found;
     }
     static List<string> FindStyles(string key, bool applyExclude)
     {
@@ -79,8 +80,12 @@ static partial class Loopscape
         {
             string s = Environment.ExpandEnvironmentVariables(item.Trim());
             if (s.Length == 0) continue;
-            string p = File.Exists(s) ? s : Path.Combine(Dir, "styles", s + ".mp4");
-            if (File.Exists(p)) vids.Add(p);
+            if (File.Exists(s)) vids.Add(s);
+            else
+            {
+                string p = Path.Combine(Dir, "styles", s + ".mp4");
+                if (File.Exists(p)) vids.Add(p);
+            }
         }
         if (!applyExclude) return vids;
         var ex = Excluded();
@@ -311,7 +316,7 @@ static partial class Loopscape
         else File.Move(tmp, path);
     }
 
-    // State\wallstatus.txt for the Settings panel's "Playing now"
+    // State\wallstatus.txt for the settings window's "Playing now"
     static string lastStatus;
     static void PublishStatus(bool battery, string onBattery, bool covered)
     {
@@ -375,7 +380,7 @@ static partial class Loopscape
     }
 
     // ----- commands from the widgets (Now Showing's buttons): State\wallcmd.txt, one per line, appended by the
-    // widget and deleted once read: next, prev, pause, play, pick <style|rotate>, update (from the Settings panel),
+    // widget and deleted once read: next, prev, pause, play, pick <style|rotate>, update (from the settings window),
     // settings (the old panel loaded: give it a taskbar button) and window (open the settings window). Pausing (also from the tray) freezes the video until play is
     // pressed or Loopscape restarts; the rotation still moves on, as a frozen frame.
     static volatile bool userPaused;
@@ -394,7 +399,6 @@ static partial class Loopscape
             if (c == "next" || c == "prev") { Step(c == "next" ? 1 : -1); changed = true; }
             else if (c == "pause" || c == "play") { userPaused = c == "pause"; Log("widget: " + c); }
             else if (c == "update") StartUpdate("widget");
-            else if (c == "settings") ShowSettingsInTaskbar();   // the old Settings panel loaded (SettingsTaskbar.cs)
             else if (c == "window") OpenSettingsWindow();        // a widget's Settings... (snap.lua OpenSettings)
             else if (c.StartsWith("pick "))
             {

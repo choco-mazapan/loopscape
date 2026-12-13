@@ -6,7 +6,7 @@
 // - alwaysAnimate=true (tray: "Always animate") keeps the video playing on battery and behind covering windows
 // - Re-attaches if Explorer restarts
 // - Sleeps between checks: Windows wakes it when the power source, the active window or a settings file changes
-// - Tray icon: opens the widget Settings panel, skips or picks a wallpaper, updates Loopscape, quits
+// - Tray icon: opens the settings window, skips or picks a wallpaper, updates Loopscape, quits
 // Build: build\build.ps1 (uses the C# compiler that ships with Windows). C# 5 syntax only.
 using System;
 using System.Diagnostics;
@@ -122,11 +122,9 @@ static partial class Loopscape
             // Adaptive widget text colours run on their own thread (interval depends on the chosen mode)
             WidgetThemes.Start();
             StartHotkey();
-            StartSettingsKeys();
             StartTray();
             StartAutoUpdateCheck();   // does nothing unless checkUpdates=true
             StartSettingsPipe();
-            CloseOldSettingsPanel();
             StartWakeSources();
             long iniStamp = ConfigStamp();
             DateTime nextStamp = NextFileStamp();
@@ -137,7 +135,7 @@ static partial class Loopscape
                 ForgetStyleLists();   // styles may have been downloaded, added or deleted since the last pass
                 try
                 {
-                    // Settings changed (e.g. a new style picked in the widget Settings panel): reload them in place.
+                    // Settings changed (e.g. a new style picked in the settings window): reload them in place.
                     // The video switch then happens below with the usual live crossfade - no restart, no flash.
                     long stamp = ConfigStamp();
                     if (stamp != iniStamp)
@@ -248,7 +246,7 @@ static partial class Loopscape
                             {
                                 if (behind.Contains(p)) continue;
                                 if (tick % Math.Max(1, 30000 / interval) == 0) p.RemoveStrayFilter();
-                                p.SyncColors();   // other colours picked in the Settings panel: show them right away
+                                p.SyncColors();   // other colours picked in the settings window: show them right away
                                 p.SyncSpeed();    // a live speed moved in the settings window
                             }
                         }

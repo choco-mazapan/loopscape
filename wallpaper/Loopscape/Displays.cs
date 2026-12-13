@@ -19,30 +19,20 @@ static partial class Loopscape
     class Display
     {
         public RECT Bounds;
-        public string Device = "";   // e.g. \\.\DISPLAY1; can change when monitors are plugged in or out
         public bool Primary;
-        public int Width { get { return Bounds.R - Bounds.L; } }
-        public int Height { get { return Bounds.B - Bounds.T; } }
     }
 
     delegate bool MonitorEnumProc(IntPtr monitor, IntPtr dc, ref RECT clip, IntPtr data);
     [DllImport("user32.dll")] static extern bool EnumDisplayMonitors(IntPtr dc, IntPtr clip, MonitorEnumProc proc, IntPtr data);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool GetMonitorInfo(IntPtr m, ref MONITORINFOEX mi);
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    struct MONITORINFOEX
-    {
-        public int cbSize; public RECT rcMonitor; public RECT rcWork; public uint dwFlags;
-        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string szDevice;
-    }
 
     static List<Display> Displays()
     {
         var list = new List<Display>();
         EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, delegate (IntPtr m, IntPtr dc, ref RECT clip, IntPtr data)
         {
-            var mi = new MONITORINFOEX(); mi.cbSize = Marshal.SizeOf(typeof(MONITORINFOEX));
+            var mi = new MONITORINFO(); mi.cbSize = Marshal.SizeOf(typeof(MONITORINFO));
             if (GetMonitorInfo(m, ref mi))
-                list.Add(new Display { Bounds = mi.rcMonitor, Device = mi.szDevice ?? "", Primary = (mi.dwFlags & 1) != 0 });
+                list.Add(new Display { Bounds = mi.rcMonitor, Primary = (mi.dwFlags & 1) != 0 });
             return true;
         }, IntPtr.Zero);
         if (list.Count == 0)
@@ -51,7 +41,7 @@ static partial class Loopscape
             var r = new RECT();
             r.L = GetSystemMetrics(76); r.T = GetSystemMetrics(77);
             r.R = r.L + GetSystemMetrics(78); r.B = r.T + GetSystemMetrics(79);
-            list.Add(new Display { Bounds = r, Device = "virtual", Primary = true });
+            list.Add(new Display { Bounds = r, Primary = true });
         }
         list.Sort(delegate (Display a, Display b)
         {

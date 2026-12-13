@@ -49,7 +49,7 @@ static partial class Loopscape
         catch { }
     }
 
-    // Settings panel keys (Settings.inc) that override Loopscape.ini keys when set
+    // settings window keys (Settings.inc) that override Loopscape.ini keys when set
     static readonly string[][] PanelKeys = {
         new[] { "WallExclude", "exclude" }, new[] { "WallRotateMinutes", "rotateMinutes" }, new[] { "WallNight", "nightMode" },
         new[] { "WallWeather", "weatherMode" }, new[] { "WallOnBattery", "onBattery" }, new[] { "WallPauseCovered", "pauseWhenCovered" },
@@ -89,10 +89,15 @@ static partial class Loopscape
             string pics = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "Loopscape Stills");
             cfg["batteryStills"] = Directory.Exists(pics) ? pics : Path.Combine(Dir, "styles");
         }
+        ColorPicks = ColorVariants.Parse(Get(cfg, "colors", ""));   // before Cfg, so the two never disagree for long
         Cfg = cfg;
         ColorVariants.Selected = Get(cfg, "colors", "");
         ForgetStyleLists();   // the lists and the left-out styles may have changed
     }
+
+    // The colours picked per style ("colors" parsed once per LoadConfig: the players ask on every pass)
+    static volatile Dictionary<string, string> ColorPicks = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+    static readonly string StylesDirFull = Path.GetFullPath(Path.Combine(Dir, "styles"));
 
     // The colour option picked for a video (ColorVariants), or null: only the styles in our styles folder have them
     static string ColorOption(string video)
@@ -100,12 +105,11 @@ static partial class Loopscape
         if (string.IsNullOrEmpty(video)) return null;
         try
         {
-            string dir = Path.GetDirectoryName(Path.GetFullPath(video));
-            if (!string.Equals(dir, Path.GetFullPath(Path.Combine(Dir, "styles")), StringComparison.OrdinalIgnoreCase)) return null;
+            if (!string.Equals(Path.GetDirectoryName(Path.GetFullPath(video)), StylesDirFull, StringComparison.OrdinalIgnoreCase)) return null;
         }
         catch { return null; }
         string id;
-        return ColorVariants.Parse(Get("colors", "")).TryGetValue(StyleName(video), out id) ? id : null;
+        return ColorPicks.TryGetValue(StyleName(video), out id) ? id : null;
     }
 
     // The colour table mpv should use for a video: a full path, or "" for the video's own colours (also while the

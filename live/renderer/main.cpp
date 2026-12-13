@@ -309,6 +309,9 @@ struct Renderer {
     float cover = 0;                          // how much of the cover picture shows, 1..0
     ID3D11Buffer* streamBuf = nullptr;
     std::vector<GpuStream> slots;
+    std::vector<size_t> streamSlot;           // which slot each stream draws in (fixed when the style loads)
+    RainConstants lastK = {};                 // what the constant buffer holds, so an unchanged frame skips the upload
+    bool lastKValid = false;
 
     // 0 ok, 3 no suitable hardware device
     int CreateDevice(D3D_FEATURE_LEVEL require)
@@ -333,6 +336,7 @@ struct Renderer {
         D3D11_BUFFER_DESC bd = { sizeof(RainConstants), D3D11_USAGE_DYNAMIC, D3D11_BIND_CONSTANT_BUFFER,
                                  D3D11_CPU_ACCESS_WRITE, 0, 0 };
         if (FAILED(dev->CreateBuffer(&bd, nullptr, &cb))) return 3;
+        lastKValid = false;
         D3D11_SAMPLER_DESC sd = {};
         sd.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
         sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
@@ -460,7 +464,18 @@ struct Renderer {
                      false, true) ||
             !Texture(4, 256, 1, 1, DXGI_FORMAT_R32G32B32A32_FLOAT, 16, pal.data(), true))
             return false;
+        // Each stream's slot (two per column, in file order) and its fixed fields; PlaceStreams only moves the heads
         slots.assign(size_t(gw) * 2, GpuStream{ 1, 0, 0, 1, 0, {} });
+        streamSlot.assign(size_t(s.StreamCount()), 0);
+        std::vector<int> used(s.grid[0], 0);
+        for (int i = 0; i < s.StreamCount(); i++) {
+            const double* d = s.Stream(i);   // column, track, phase, tail, amp
+            int c = int(d[0]);
+            size_t at = size_t(c) * 2 + used[c]++;
+            streamSlot[size_t(i)] = at;
+            GpuStream& g = slots[at];
+            g.track = int32_t(d[1]); g.tail = float(d[3]); g.amp = float(d[4]);
+        }
         D3D11_BUFFER_DESC bd = { UINT(slots.size() * sizeof(GpuStream)), D3D11_USAGE_DYNAMIC,
                                  D3D11_BIND_SHADER_RESOURCE, D3D11_CPU_ACCESS_WRITE,
                                  D3D11_RESOURCE_MISC_BUFFER_STRUCTURED, sizeof(GpuStream) };
@@ -474,22 +489,18 @@ struct Renderer {
 
     // Moves the stream heads to loop frame `frame` (fractional between frames) exactly as the style maker does:
     // h = track * ((phase + laps * frame / frames) % 1). Done on the CPU in double precision, so the shader's float
-    // maths never has to hold a large time value. Gives stream 0's head row, for the smoothness check.
+    // maths never has to hold a large time value. Gives stream 0's head row, for the smoothness check (--stats).
     // false: the upload failed (the device is gone), so the frame must not be drawn.
     bool PlaceStreams(double frame, double* head0 = nullptr)
     {
         const Style& s = *style;
-        std::vector<int> used(s.grid[0], 0);
-        for (auto& g : slots) g.amp = 0;
         for (int i = 0; i < s.StreamCount(); i++) {
             const double* d = s.Stream(i);   // column, track, phase, tail, amp
             double u = d[2] + s.laps * frame / s.frames;
             double hRow = d[1] * (u - std::floor(u));   // Python's u % 1: never negative
             double k0 = std::floor(hRow);
-            int c = int(d[0]);
-            GpuStream& g = slots[size_t(c) * 2 + used[c]++];
-            g.track = int32_t(d[1]); g.k0 = int32_t(k0); g.f = float(hRow - k0);
-            g.tail = float(d[3]); g.amp = float(d[4]);
+            GpuStream& g = slots[streamSlot[size_t(i)]];
+            g.k0 = int32_t(k0); g.f = float(hRow - k0);
             if (i == 0 && head0) *head0 = hRow;
         }
         D3D11_MAPPED_SUBRESOURCE m;
@@ -553,25 +564,29 @@ struct Renderer {
     void Encode(ID3D11RenderTargetView* target, UINT tw, UINT th, float seconds)
     {
         D3D11_MAPPED_SUBRESOURCE m;
-        if (SUCCEEDED(ctx->Map(cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) {
-            if (style) {
-                const Style& s = *style;
-                RainConstants k = {};
-                k.scale = std::max(float(tw) / s.width, float(th) / s.height);
-                k.offset[0] = (tw - s.width * k.scale) / 2; k.offset[1] = (th - s.height * k.scale) / 2;
-                k.strength = s.strength;
-                k.crop[0] = s.crop[0]; k.crop[1] = s.crop[1];
-                k.cell[0] = s.cell[0]; k.cell[1] = s.cell[1];
-                k.view[0] = s.width; k.view[1] = s.height;
-                k.useLut = srv[6] ? 1 : 0;
-                k.cover = srv[7] ? cover : 0;
-                k.target[0] = float(tw); k.target[1] = float(th);
+        if (style) {
+            // the same from frame to frame unless the size, colour table or fade changes: upload only then
+            const Style& s = *style;
+            RainConstants k = {};
+            k.scale = std::max(float(tw) / s.width, float(th) / s.height);
+            k.offset[0] = (tw - s.width * k.scale) / 2; k.offset[1] = (th - s.height * k.scale) / 2;
+            k.strength = s.strength;
+            k.crop[0] = s.crop[0]; k.crop[1] = s.crop[1];
+            k.cell[0] = s.cell[0]; k.cell[1] = s.cell[1];
+            k.view[0] = s.width; k.view[1] = s.height;
+            k.useLut = srv[6] ? 1 : 0;
+            k.cover = srv[7] ? cover : 0;
+            k.target[0] = float(tw); k.target[1] = float(th);
+            if ((!lastKValid || memcmp(&k, &lastK, sizeof k) != 0) && SUCCEEDED(ctx->Map(cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) {
                 memcpy(m.pData, &k, sizeof k);
-            } else {
-                float* f = (float*)m.pData;
-                f[0] = seconds; f[1] = float(tw); f[2] = float(th); f[3] = 0;
+                ctx->Unmap(cb, 0);
+                lastK = k; lastKValid = true;
             }
+        } else if (SUCCEEDED(ctx->Map(cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) {
+            float* f = (float*)m.pData;
+            f[0] = seconds; f[1] = float(tw); f[2] = float(th); f[3] = 0;
             ctx->Unmap(cb, 0);
+            lastKValid = false;
         }
         D3D11_VIEWPORT vp = { 0, 0, float(tw), float(th), 0, 1 };
         ctx->RSSetViewports(1, &vp);
@@ -1075,8 +1090,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
             clock = std::fmod(clock + step, double(style.frames));
             prevNow = now;
             double head = 0;
-            if (!r.PlaceStreams(clock, &head)) { exitCode = IsWindow(target) ? 5 : 4; break; }   // gone: Explorer restarted
-            if (frames > 0 && style.StreamCount() > 0) {
+            if (!r.PlaceStreams(clock, o.stats ? &head : nullptr)) { exitCode = IsWindow(target) ? 5 : 4; break; }   // gone: Explorer restarted
+            if (o.stats && frames > 0 && style.StreamCount() > 0) {
                 // how far stream 0's head moved against how far this frame's clock step says it should have, both
                 // taken around the track (a long stall can carry it more than once around)
                 double track = style.Stream(0)[1];

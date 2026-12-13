@@ -429,7 +429,6 @@ def sunbeams_prepare(src, pad, opt):
     yy, xx = np.mgrid[0:sh, 0:sw].astype(np.float32) * q
     band = np.zeros((sh, sw), np.float32)
     acrosses, weights = [], []     # each shaft's own across-coordinate (1080p pixels) and soft mask, for the rays
-    shafts = []
     for x0, y0, x1, y1 in opt["shafts"]:
         ax, ay = _screen_xy(x0, y0)
         bx, by = _screen_xy(x1, y1)
@@ -444,7 +443,6 @@ def sunbeams_prepare(src, pad, opt):
         acrosses.append(t / _k())
         weights.append(here)
         band = np.maximum(band, here)
-        shafts.append((ax, ay, ux, uy, length))
     def up(a, how=Image.BICUBIC):
         return np.asarray(Image.fromarray(a.astype(np.float32), "F").resize((sw * q, sh * q), how), np.float32)[:ph, :pw]
     band = up(band)
@@ -876,7 +874,7 @@ def batched(it, n):
 
 
 def save_credit(styles_dir, name, text):
-    """Keeps styles/credits.txt, one "name<TAB>credit" line per style, which the Settings panel's Credits tab lists.
+    """Keeps styles/credits.txt, one "name<TAB>credit" line per style, which the settings window's Credits tab lists.
     An empty text removes the style's line."""
     path = os.path.join(styles_dir, "credits.txt")
     lines = []
@@ -886,7 +884,7 @@ def save_credit(styles_dir, name, text):
     text = " ".join(text.split())       # one line, no tabs
     if text:
         lines.append(f"{name}\t{text}")
-    # a temporary file of its own (two makes finishing together don't share one), swapped in whole; the Settings panel
+    # a temporary file of its own (two makes finishing together don't share one), swapped in whole; the settings window
     # may be reading the old file just then, so try again for a moment
     fd, tmp = tempfile.mkstemp(prefix="credits-", suffix=".tmp", dir=styles_dir)
     with open(fd, "w", encoding="utf-8", newline="\r\n") as f:
@@ -964,7 +962,7 @@ def main():
     a.add_argument("--preview", metavar="PNG", help="only render the first frame to this file, to check the look")
     a.add_argument("--force", action="store_true", help="replace an existing style with the same name")
     a.add_argument("--credit", help='who took the photo and its licence, e.g. "Photo: Jo Bloggs, CC BY-SA 4.0 '
-                                    '(Wikimedia Commons)"; shown on the Settings panel\'s Credits tab ("" removes it)')
+                                    '(Wikimedia Commons)"; shown on the settings window\'s Credits tab ("" removes it)')
     a.add_argument("--styles-dir", default=os.path.join(loopscape_dir(), "styles"))
     a.add_argument("--ffmpeg")
     a.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 1))

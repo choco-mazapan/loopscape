@@ -176,7 +176,7 @@ static class WidgetThemes
             if (slash <= 0) return true;
             string cfg = rel.Substring(0, slash);
             if (!cfg.StartsWith(@"Loopscape\", StringComparison.OrdinalIgnoreCase)) return true;
-            if (cfg.EndsWith("SnapGuides") || cfg.EndsWith("Settings") || cfg.EndsWith("ViewMenu")) return true;
+            if (cfg.EndsWith("SnapGuides") || cfg.EndsWith("ViewMenu")) return true;
             RECT r; if (GetWindowRect(h, out r)) o[cfg] = r;
             return true;
         }, IntPtr.Zero);
@@ -371,14 +371,23 @@ static class WidgetThemes
         return "text=" + text + "|pill=" + pill + "|shadow=" + shadow;
     }
 
-    // Line positions published by the widget (snap.lua): "size W H" then "<meter> cx cy [w h]" in skin pixels
+    // Line positions published by the widget (snap.lua): "size W H" then "<meter> cx cy [w h]" in skin pixels. Read
+    // again only when the file changes (the widgets rewrite it when their layout does); callers don't change the list.
+    class LineLayout { public long Stamp; public double W, H; public List<KeyValuePair<string, double[]>> Lines; }
+    static readonly Dictionary<string, LineLayout> lineLayouts = new Dictionary<string, LineLayout>();
     static List<KeyValuePair<string, double[]>> ReadLines(string cfg, out double w, out double h)
     {
+        string f = Path.Combine(Loopscape.State, "lines-" + cfg.Replace('\\', '_') + ".txt");
+        long stamp = Stamp(f);
+        LineLayout known;
+        if (stamp > 0 && lineLayouts.TryGetValue(cfg, out known) && known.Stamp == stamp) { w = known.W; h = known.H; return known.Lines; }
+        lineLayouts.Remove(cfg);
         w = h = 0;
         var o = new List<KeyValuePair<string, double[]>>();
-        string f = Path.Combine(Loopscape.State, "lines-" + cfg.Replace('\\', '_') + ".txt");
-        if (!File.Exists(f)) return o;
-        foreach (string line in File.ReadAllLines(f))
+        if (stamp <= 0) return o;
+        string[] text;
+        try { text = File.ReadAllLines(f); } catch { return o; }   // (being rewritten: try again next time)
+        foreach (string line in text)
         {
             string[] p = line.Split(' ');
             if (p.Length != 3 && p.Length != 5) continue;
@@ -388,6 +397,7 @@ static class WidgetThemes
             if (!ok) continue;
             if (p[0] == "size") { w = n[0]; h = n[1]; } else o.Add(new KeyValuePair<string, double[]>(p[0], n));
         }
+        if (Stamp(f) == stamp) lineLayouts[cfg] = new LineLayout { Stamp = stamp, W = w, H = h, Lines = o };
         return o;
     }
 
@@ -412,6 +422,7 @@ static class WidgetThemes
     // One check; returns the milliseconds until the next one
     public static int Update()
     {
+        if (Loopscape.IncomingStill == null && stillImage != null) IncomingImage();   // the crossfade is over: free its frame
         if (!Directory.Exists(Res)) return 5000;
         var s = ReadSettings();
         string v, mode;
@@ -543,18 +554,20 @@ static class WidgetThemes
 
     // Run a snap.lua function in each visible widget right away, e.g. ThemeNow() (read bgtheme.txt, apply without the
     // colour fade) or PlaceNow() (read wallstyle.txt and move to the style's spot)
-    public static void Push(string call) { try { Push(call, new List<string>(Widgets().Keys)); } catch { } }
+    // From the playback thread (PlaceNow before a crossfade): sent from a pool thread, so a busy Rainmeter can't hold
+    // the fade up
+    public static void Push(string call)
+    {
+        ThreadPool.QueueUserWorkItem(delegate { try { Push(call, new List<string>(Widgets().Keys)); } catch { } });
+    }
+    // Sent straight to Rainmeter's window (Loopscape.RainmeterBang), not by starting Rainmeter.exe: during a wallpaper
+    // change this can run every 50 ms. Nothing to do when Rainmeter isn't running.
     static void Push(string call, List<string> cfgs)
     {
-        string rm = Loopscape.RainmeterExe();
-        if (rm == null || cfgs.Count == 0) return;
+        if (cfgs.Count == 0) return;
         var bangs = new StringBuilder();
         foreach (string c in cfgs) bangs.Append("[!CommandMeasure MeasureSnap \"" + call + "\" \"" + c + "\"]");
-        try
-        {
-            var psi = new ProcessStartInfo(rm, bangs.ToString()); psi.UseShellExecute = false; psi.CreateNoWindow = true;
-            using (Process.Start(psi)) { }
-        }
+        try { Loopscape.RainmeterBang(bangs.ToString()); }
         catch (Exception e) { Loopscape.LogLine("theme push failed: " + e.Message); }
     }
 }
