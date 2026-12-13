@@ -71,7 +71,7 @@ SelectComponentsDesc=Which other styles should Loopscape download?
 SelectComponentsLabel2=Riso, Shore, Pixel clouds and Aurora are included. Loopscape can download the others in the background after setup. Untick any you don't want; you can still pick them later and they download then.
 
 [Types]
-Name: all; Description: "All styles: download the other 15 after setup (about 270 MB)"
+Name: all; Description: "All styles: download the other 23 after setup (about 410 MB)"
 Name: included; Description: "Only the 4 included styles (others download when you pick them)"
 Name: custom; Description: "Choose which styles to download"; Flags: iscustom
 
@@ -88,6 +88,9 @@ Name: dl\dunes;       Description: "Dunes";          ExtraDiskSpaceRequired: 140
 Name: dl\lake;        Description: "Lake";           ExtraDiskSpaceRequired: 12409947; Types: all
 Name: dl\pastel;      Description: "Pastel aurora";  ExtraDiskSpaceRequired: 24144228; Types: all
 Name: dl\crt;         Description: "CRT test card";  ExtraDiskSpaceRequired: 9094359; Types: all
+Name: dl\hills;       Description: "Misty hills";           ExtraDiskSpaceRequired: 11134141; Types: all
+Name: dl\city;        Description: "Riso city";             ExtraDiskSpaceRequired: 20836201; Types: all
+Name: dl\balloons;    Description: "Riso balloons";         ExtraDiskSpaceRequired: 51276113; Types: all
 Name: dl\nightclouds; Description: "Night clouds (night)";  ExtraDiskSpaceRequired: 8785132;  Types: all
 Name: dl\nebula;      Description: "Nebula (night)";        ExtraDiskSpaceRequired: 23030997; Types: all
 Name: dl\moon;        Description: "Halftone moon (night)"; ExtraDiskSpaceRequired: 21168169; Types: all
@@ -95,6 +98,11 @@ Name: dl\embers;      Description: "Embers (night)";        ExtraDiskSpaceRequir
 Name: dl\deepsea;     Description: "Deep sea (night)";      ExtraDiskSpaceRequired: 16241883; Types: all
 Name: dl\rain;        Description: "Rainy window (night)";  ExtraDiskSpaceRequired: 38429511; Types: all
 Name: dl\bounce;      Description: "Bouncing logo (night)"; ExtraDiskSpaceRequired: 13732567; Types: all
+Name: dl\rings;       Description: "Ringed planet (night)"; ExtraDiskSpaceRequired: 7014667; Types: all
+Name: dl\eclipse;     Description: "Eclipse (night)";       ExtraDiskSpaceRequired: 9438401; Types: all
+Name: dl\pond;        Description: "Pond rain (night)";     ExtraDiskSpaceRequired: 24571375; Types: all
+Name: dl\sonar;       Description: "Sonar (night)";         ExtraDiskSpaceRequired: 12359706; Types: all
+Name: dl\street;      Description: "Rainy street (night)";  ExtraDiskSpaceRequired: 22136937; Types: all
 
 [Tasks]
 Name: autostart; Description: "Start Loopscape when I sign in to Windows"
@@ -511,7 +519,9 @@ var
   list, path: String;
 begin
   names := ['spectrum', 'halftone', 'bluesky', 'sunset', 'dunes', 'lake', 'pastel', 'crt',
-            'nightclouds', 'nebula', 'moon', 'embers', 'deepsea', 'rain', 'bounce'];
+            'hills', 'city', 'balloons',
+            'nightclouds', 'nebula', 'moon', 'embers', 'deepsea', 'rain', 'bounce',
+            'rings', 'eclipse', 'pond', 'sonar', 'street'];
   list := '';
   for i := 0 to GetArrayLength(names) - 1 do
     if WizardIsComponentSelected('dl\' + names[i]) then list := list + names[i] + #13#10;

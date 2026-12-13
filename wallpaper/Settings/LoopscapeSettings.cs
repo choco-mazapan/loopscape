@@ -65,14 +65,16 @@ static class LoopscapeSettings
 static class StyleInfo
 {
     // Loopscape's own styles, in the order the tiles show them (Loopscape.exe Tray.cs Names and DarkStyles)
-    public static readonly string[] Day = { "spectrum", "halftone", "bluesky", "pixelclouds", "sunset", "riso", "dunes", "lake", "pastel", "crt", "shore" };
-    public static readonly string[] Night = { "nightclouds", "aurora", "nebula", "moon", "embers", "deepsea", "rain", "bounce" };
+    public static readonly string[] Day = { "spectrum", "halftone", "bluesky", "pixelclouds", "hills", "sunset", "riso", "city", "balloons", "dunes", "lake", "pastel", "crt", "shore" };
+    public static readonly string[] Night = { "nightclouds", "aurora", "nebula", "rings", "eclipse", "moon", "pond", "sonar", "embers", "deepsea", "rain", "street", "bounce" };
     static readonly Dictionary<string, string> names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) {
         { "rotate", "Rotate day/night" }, { "gradient", "Gradient" },
         { "spectrum", "Orbit" }, { "halftone", "Halftone ripples" }, { "bluesky", "Blue sky" }, { "pixelclouds", "Pixel clouds" },
         { "sunset", "Sunset strata" }, { "riso", "Riso mountains" }, { "dunes", "Dunes" }, { "lake", "Lake" }, { "pastel", "Pastel aurora" },
         { "crt", "CRT test card" }, { "shore", "Shore" }, { "nightclouds", "Night clouds" }, { "aurora", "Aurora" }, { "nebula", "Nebula" },
         { "moon", "Halftone moon" }, { "embers", "Embers" }, { "deepsea", "Deep sea" }, { "rain", "Rainy window" }, { "bounce", "Bouncing logo" },
+        { "hills", "Misty hills" }, { "city", "Riso city" }, { "balloons", "Riso balloons" }, { "rings", "Ringed planet" }, { "eclipse", "Eclipse" },
+        { "pond", "Pond rain" }, { "sonar", "Sonar" }, { "street", "Rainy street" },
         { "code-rain", "Code rain" } };
 
     public static bool Builtin(string s) { return Array.IndexOf(Day, s) >= 0 || Array.IndexOf(Night, s) >= 0; }
@@ -106,6 +108,39 @@ static class StyleInfo
         catch { }
         return catalogue;
     }
+
+    // About how much downloading a style takes: its HEVC video, else H.264, else whichever is listed (0: not listed).
+    // (Loopscape picks the format the graphics chip plays best: StyleDownloads.cs)
+    static Dictionary<string, long> sizes;
+    public static long SizeOf(string s)
+    {
+        if (sizes == null)
+        {
+            sizes = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+            var rank = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                string json = File.ReadAllText(Path.Combine(Files.ExeDir, "styles.json"));
+                foreach (Match o in Regex.Matches(json, "\\{[^{}]*\\}"))
+                {
+                    var n = Regex.Match(o.Value, "\"name\"\\s*:\\s*\"([a-z0-9][a-z0-9-]{0,40})\"");
+                    var f = Regex.Match(o.Value, "\"format\"\\s*:\\s*\"([a-z0-9]+)\"");
+                    var z = Regex.Match(o.Value, "\"size\"\\s*:\\s*(\\d+)");
+                    if (!n.Success || !z.Success) continue;
+                    string fmt = f.Success ? f.Groups[1].Value : "h264";
+                    int r = fmt == "hevc" ? 3 : fmt == "h264" ? 2 : 1, had;
+                    if (rank.TryGetValue(n.Groups[1].Value, out had) && had >= r) continue;
+                    rank[n.Groups[1].Value] = r;
+                    sizes[n.Groups[1].Value] = long.Parse(z.Groups[1].Value);
+                }
+            }
+            catch { }
+        }
+        long v;
+        return sizes.TryGetValue(s, out v) ? v : 0;
+    }
+    public static string MB(long bytes) { return Math.Max(1, (long)Math.Round(bytes / 1048576.0)) + " MB"; }
+    public static bool IsNight(string s) { return Array.IndexOf(Night, s) >= 0; }
 
     // Styles on this PC that aren't Loopscape's own: the postcards, ones made with the style maker, ...
     public static List<string> Yours()
@@ -149,7 +184,7 @@ class SettingsForm : Form
     int modal;          // a dialog or menu is open: don't rebuild the page under it
     bool loopscapeAway; // the last command found Loopscape not running
 
-    static readonly string[] Pages = { "Wallpaper", "Colors", "Playback", "Widgets", "Options", "Look", "Profiles", "About" };
+    static readonly string[] Pages = { "Wallpaper", "Browse", "Colors", "Playback", "Widgets", "Options", "Look", "Profiles", "About" };
 
     // A panel that scrolls without flicker
     class ScrollBox : Panel
@@ -188,6 +223,7 @@ class SettingsForm : Form
         try { Icon = Icon.ExtractAssociatedIcon(Path.Combine(Files.ExeDir, "Loopscape.exe")); } catch { }
         try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
         Thumbs.Owner = content;
+        Previews.Owner = content;
         Thumbs.Max = new Size(Theme.Px(360), Theme.Px(203));
 
         side.Dock = DockStyle.Left;
@@ -897,6 +933,7 @@ class SettingsForm : Form
         switch (p)
         {
             case "Wallpaper": BuildWallpaper(); break;
+            case "Browse": BuildBrowse(); break;
             case "Colors": BuildColors(); break;
             case "Playback": BuildPlayback(); break;
             case "Widgets": BuildWidgets(); break;
@@ -1243,20 +1280,190 @@ class SettingsForm : Form
         {
             var tiles = new List<Tile>();
             foreach (string s in group.List)
-                if (StyleInfo.OnDisk(s) || cat.Contains(s)) tiles.Add(StyleTile(s, mode, playing, ex, ts));
+                if (StyleInfo.OnDisk(s) || s == mode) tiles.Add(StyleTile(s, mode, playing, ex, ts));
             if (group.Extra != null && StyleInfo.OnDisk(group.Extra)) tiles.Add(StyleTile(group.Extra, mode, playing, ex, ts));
             if (tiles.Count == 0) continue;
             Heading(group.Head);
             Grid(tiles);
         }
 
-        var yours = StyleInfo.Yours();
+        var yours = StyleInfo.Yours().Where(s => StyleInfo.OnDisk(s) || s == mode).ToList();
         if (yours.Count > 0)
         {
             Heading("More styles");
             AddText("Not in rotation. Pick one to play it.", Theme.Sub);
             var tiles = new List<Tile>();
             foreach (string s in yours) tiles.Add(StyleTile(s, mode, playing, ex, ts));
+            Grid(tiles);
+        }
+
+        int more = BrowseList().Count;
+        if (more > 0)
+        {
+            Heading("More to download");
+            Row(more == 1 ? "1 more style" : more + " more styles", "See them move before you download them", Button("Browse", delegate { ShowPage("Browse"); }), null);
+        }
+    }
+
+    // ================= Browse =================
+    // Styles that styles.json can download and that aren't on this PC, each with a short preview that plays (Previews.cs)
+    // before you download it. Download asks Loopscape to fetch one without playing it ("download <style>"); Download
+    // and play picks it, as a Wallpaper tile does.
+    static string browsing;   // the style shown big at the top
+    static readonly HashSet<string> askedFor = new HashSet<string>(StringComparer.OrdinalIgnoreCase);   // downloads asked for here
+
+    static List<string> BrowseList()
+    {
+        var cat = StyleInfo.Catalogue();
+        var list = new List<string>();
+        foreach (string s in StyleInfo.Day.Concat(StyleInfo.Night).Concat(StyleInfo.Yours()))
+            if (cat.Contains(s) && !StyleInfo.OnDisk(s) && !list.Contains(s)) list.Add(s);
+        return list;
+    }
+
+    // What's happening to a style's download: "Downloading 42%", "Download failed", "Waiting to download", or null
+    // (Loopscape says what it's fetching in wallstatus.txt: "downloading Aurora 42%", "download failed: Aurora")
+    string DownloadState(string id, string state)
+    {
+        if (StyleInfo.OnDisk(id)) return null;
+        string name = StyleInfo.Pretty(id);
+        foreach (string part in state.Split(';'))
+        {
+            string p = part.Trim();
+            if (p == "download failed: " + name) return "Download failed";
+            if (p.StartsWith("downloading " + name, StringComparison.Ordinal))
+            {
+                string rest = p.Substring(("downloading " + name).Length).Trim();
+                if (rest.Length == 0 || Regex.IsMatch(rest, "^\\d+%$")) return "Downloading" + (rest.Length > 0 ? " " + rest : "...");
+            }
+        }
+        return askedFor.Contains(id) || id == WallMode() ? "Waiting to download" : null;
+    }
+
+    void BuildBrowse()
+    {
+        PageTitle("Browse");
+        var list = BrowseList();
+        var st = Files.ReadPairs(Path.Combine(Files.State, "wallstatus.txt"));
+        string state = st.ContainsKey("state") ? st["state"] : "";
+        var cat = StyleInfo.Catalogue();
+        // keep showing one just downloaded here (with Play); otherwise the first still to get
+        if (browsing == null || !cat.Contains(browsing) || (StyleInfo.OnDisk(browsing) && !askedFor.Contains(browsing)))
+            browsing = list.Count > 0 ? list[0] : null;
+        if (browsing == null)
+        {
+            AddText("You have every style.", Theme.Sub);
+            return;
+        }
+
+        // ---- the one picked: its preview, big ----
+        string id = browsing;
+        bool here = StyleInfo.OnDisk(id);
+        string dl = DownloadState(id, state);
+        int picW = Theme.Px(320), picH = picW * 9 / 16;
+        var card = new CardPanel { Size = new Size(width, picH + Theme.Px(12)), Location = new Point(x0, y) };
+        var pic = new PreviewPlayer { Style = id, StillPath = StillOf(id), Location = new Point(Theme.Px(6), Theme.Px(6)), Size = new Size(picW, picH) };
+        card.Controls.Add(pic);
+        int tx = pic.Right + Theme.Px(18), textW = card.Width - tx - Theme.Px(16);
+        var nm = new Label { Text = StyleInfo.Pretty(id), Font = BigName, ForeColor = Theme.Text, AutoSize = true, MaximumSize = new Size(textW, 0), Location = new Point(tx, Theme.Px(14)), BackColor = Color.Transparent };
+        int nameH = nm.GetPreferredSize(new Size(textW, 0)).Height;
+        var lines = new List<string>();
+        string kind = StyleInfo.Builtin(id) ? (StyleInfo.IsNight(id) ? "Night style" : "Day style") : null;
+        long size = StyleInfo.SizeOf(id);
+        if (kind != null || size > 0) lines.Add(string.Join(", ", new[] { kind, size > 0 && !here ? "about " + StyleInfo.MB(size) : null }.Where(x => x != null).ToArray()));
+        if (here) lines.Add("Downloaded");
+        else if (dl != null) lines.Add(dl);
+        var why = new Label { Text = string.Join("\n", lines.ToArray()), ForeColor = dl == "Download failed" ? Theme.Warn : Theme.Sub, AutoSize = true, MaximumSize = new Size(textW, 0), Location = new Point(tx, nm.Top + nameH + Theme.Px(6)), BackColor = Color.Transparent };
+        card.Controls.Add(nm); card.Controls.Add(why);
+        var buttons = new List<FlatButton>();
+        EventHandler play = delegate
+        {
+            if (id == WallMode()) return;
+            if (Set("panel", "WallpaperMode", id))
+            {
+                if (!StyleInfo.OnDisk(id) && !loopscapeAway) Say("Downloading " + StyleInfo.Pretty(id) + "...", false);
+                RebuildSoon();
+            }
+        };
+        if (here)
+        {
+            var p = Button(id == WallMode() ? "Playing" : "Play", play);
+            p.Primary = true; p.Enabled = id != WallMode();
+            buttons.Add(p);
+        }
+        else
+        {
+            bool going = dl != null && dl != "Download failed";
+            var d = Button(going ? "Downloading..." : dl == "Download failed" ? "Try again" : "Download", delegate
+            {
+                var r = Command("download " + id, false, "Loopscape isn't running");
+                if (r.Ok) { askedFor.Add(id); Say("Downloading " + StyleInfo.Pretty(id) + "...", false); RebuildSoon(); }
+            });
+            d.Primary = true; d.Enabled = !going;
+            buttons.Add(d);
+            if (id != WallMode()) buttons.Add(Button("Download and play", play));
+        }
+        int bh = buttons[0].Height;
+        int textBottom = why.Text.Length > 0 ? why.Top + why.GetPreferredSize(new Size(textW, 0)).Height : nm.Top + nameH;
+        card.Height = Math.Max(card.Height, textBottom + Theme.Px(12) + bh + Theme.Px(12));
+        int bx = tx;
+        foreach (var b in buttons)
+        {
+            b.Location = new Point(bx, card.Height - bh - Theme.Px(12));
+            card.Controls.Add(b);
+            bx = b.Right + Theme.Px(10);
+        }
+        content.Controls.Add(card);
+        y = card.Bottom + Theme.Px(10);
+
+        if (list.Count == 0)
+        {
+            AddText("You have every style now.", Theme.Sub);
+            return;
+        }
+        if (list.Count > 1)
+        {
+            long all = 0;
+            foreach (string s in list) all += StyleInfo.SizeOf(s);
+            bool busy = list.Any(s => { string x = DownloadState(s, state); return x != null && x != "Download failed"; });
+            var getAll = Button("Download all", delegate
+            {
+                var r = Command("download all", false, "Loopscape isn't running");
+                if (r.Ok) { foreach (string s in list) askedFor.Add(s); Say("Downloading " + list.Count + " styles...", false); RebuildSoon(); }
+            });
+            Row("Download all " + list.Count, all > 0 ? "About " + StyleInfo.MB(all) + ", one after another in the background" : null, getAll,
+                busy ? "Downloading..." : null);
+            if (busy) getAll.Enabled = false;
+        }
+        groupStarted = true;
+
+        // ---- every style still to get: the mouse over one plays it ----
+        Size ts = TileSize(width >= Theme.Px(760) ? 4 : 3, true);
+        foreach (var group in new[] { new { Head = "Day styles", Night = false, Own = true }, new { Head = "Night styles", Night = true, Own = true }, new { Head = "More styles", Night = false, Own = false } })
+        {
+            var tiles = new List<Tile>();
+            foreach (string s in list)
+            {
+                if (StyleInfo.Builtin(s) != group.Own || (group.Own && StyleInfo.IsNight(s) != group.Night)) continue;
+                string ds = DownloadState(s, state);
+                long sz = StyleInfo.SizeOf(s);
+                string sid = s;
+                var t = new Tile(ts.Width, ts.Height)
+                {
+                    Name = "browse:" + s,
+                    Title = StyleInfo.Pretty(s),
+                    Note = ds ?? (sz > 0 ? StyleInfo.MB(sz) : null),
+                    ImagePath = StillOf(s),
+                    Preview = Previews.Has(s) ? s : null,
+                    Selected = s == browsing,
+                    Playing = false,
+                };
+                t.AccessibleDescription = ds ?? "Not downloaded";
+                t.Click += delegate { browsing = sid; RebuildSoon(); };
+                tiles.Add(t);
+            }
+            if (tiles.Count == 0) continue;
+            Heading(group.Head);
             Grid(tiles);
         }
     }

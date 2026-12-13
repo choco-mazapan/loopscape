@@ -7,8 +7,8 @@
 # The -Play format (or H.264 if it was dropped) is copied to the styles folder as <style>.mp4 to use here.
 param(
   [switch]$Preview,
-  [string[]]$Styles = @('spectrum', 'halftone', 'bluesky', 'pixelclouds', 'sunset', 'riso', 'dunes', 'lake', 'pastel', 'crt', 'shore',
-                        'nightclouds', 'aurora', 'nebula', 'moon', 'embers', 'deepsea', 'rain', 'bounce'),
+  [string[]]$Styles = @('spectrum', 'halftone', 'bluesky', 'pixelclouds', 'hills', 'sunset', 'riso', 'city', 'balloons', 'dunes', 'lake', 'pastel', 'crt', 'shore',
+                        'nightclouds', 'aurora', 'nebula', 'rings', 'eclipse', 'moon', 'pond', 'sonar', 'embers', 'deepsea', 'rain', 'street', 'bounce'),
   [string]$OutDir = "$env:USERPROFILE\Loopscape\styles",
   [string]$VideoDir = (Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'build\videos'),
   [string[]]$Formats = @('h264', 'hevc', 'av1'),
@@ -33,7 +33,8 @@ if (-not $Preview) { New-Item -ItemType Directory -Force $VideoDir | Out-Null }
 # Clouds drift one full screen width per loop, so they get a longer loop
 $seconds = @{ spectrum = 30; halftone = 30; bluesky = 60; pixelclouds = 60; nightclouds = 60; aurora = 60; nebula = 60
               sunset = 60; riso = 30; dunes = 60; lake = 60; pastel = 30; crt = 30; shore = 40
-              moon = 60; embers = 30; deepsea = 60; rain = 60; bounce = 120 }
+              moon = 60; embers = 30; deepsea = 60; rain = 60; bounce = 120
+              hills = 60; city = 30; balloons = 60; rings = 30; eclipse = 30; pond = 60; sonar = 30; street = 60 }
 
 # Quality gate: a style keeps a newer format only if it is clearly smaller than H.264 (-MinSaving) and looks about as
 # good (VMAF against a lossless render, at most -MaxVmafLoss below H.264). Otherwise Loopscape plays the H.264 file.

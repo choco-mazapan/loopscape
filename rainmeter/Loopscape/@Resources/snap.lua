@@ -1209,6 +1209,8 @@ local STYLE_SPOTS = {
   pastel = { 'bl', 'br' }, crt = { 'bl', 'br' }, shore = { 'tl', 'bl' },
   nightclouds = { 'tl', 'tr' }, aurora = { 'bl', 'br' }, nebula = { 'tl', 'tr' }, moon = { 'tl', 'bl' },
   embers = { 'tl', 'tr' }, deepsea = { 'bl', 'bc' }, rain = { 'tl', 'tr' },
+  hills = { 'tl', 'tr' }, city = { 'tl', 'tr' }, balloons = { 'bl', 'br' }, rings = { 'tl', 'br' }, eclipse = { 'tl', 'tr' },
+  pond = { 'tl', 'tr' }, sonar = { 'tl', 'bl' }, street = { 'tl', 'bl' },
 }
 -- A third (or later) free widget takes the first of these that the style's own list doesn't use
 local SPARE_SPOTS = { 'tc', 'bc', 'tl', 'tr', 'bl', 'br', 'ml', 'mr' }

@@ -5,8 +5,10 @@
 // Usage: Render.exe <style> <out.mp4|out.png> [seconds] [fps] [ffmpeg.exe] [width] [height] [phase 0..1] [seedOffset] [formats]
 //   phase/seedOffset only matter for .png stills (seedOffset 0 = the same scene as the loop video)
 //   formats: comma list from VideoEncoders (default h264); with several, put {f} in the output path (riso.{f}.mp4)
-//   styles: spectrum | halftone | bluesky | pixelclouds | sunset | riso | dunes | lake | pastel | crt | shore   (light / day)
-//           nightclouds | aurora | nebula | moon | embers | deepsea | rain | bounce                    (dark / night)
+//   styles: spectrum | halftone | bluesky | pixelclouds | hills | sunset | riso | city | balloons | dunes | lake | pastel |
+//           crt | shore   (light / day)
+//           nightclouds | aurora | nebula | rings | eclipse | moon | pond | sonar | embers | deepsea | rain | street |
+//           bounce   (dark / night)
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -114,7 +116,8 @@ static class Render
 
     // ---------- styles ----------
     // Each style: cell size, per-cell colour (+ size for halftone), and how a cell is drawn.
-    static string Style;
+    static string Style, FrameStyle;
+    static double[] Paper = { 0.96, 0.93, 0.86 }, Ink1 = { 1, 0.42, 0.20 }, Ink2 = { 0.18, 0.33, 0.72 };
     static int Cell;
 
     static readonly double[] SpectrumBand = {
@@ -186,6 +189,218 @@ static class Render
         0.85, 1.000, 0.480, 0.090,
         1.10, 1.000, 0.850, 0.500 };
     static double Frac(double v) { return v - Math.Floor(v); }
+    // street (close-up, looking down at a wet street; design with ChatGPT gpt-6.3-astra)
+    // street's smaller puddles: centre x, y and radii, in cells (320 x 180 screen)
+    static readonly double[] StormPuddles = { 62, 128, 34, 17,  118, 34, 24, 12,  292, 166, 30, 13,  28, 52, 16, 9,  168, 158, 18, 8 };
+    static double StormSq(double v) { return v * v; }
+    // squared distance from (u, v) to the segment (ax, ay)-(bx, by)
+    static double StormSeg2(double u, double v, double ax, double ay, double bx, double by)
+    {
+        double dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
+        double k = l2 < 1e-9 ? 0 : Clamp(((u - ax) * dx + (v - ay) * dy) / l2);
+        double ex = u - (ax + k * dx), ey = v - (ay + k * dy);
+        return ex * ex + ey * ey;
+    }
+    // a dip in the lamp's brightness centred `sec` seconds into the 60 s loop, `width` seconds wide (wraps round the loop)
+    static double StormDip(double t, double sec, double width)
+    {
+        double d = Math.Abs(Frac((t * 60.0 - sec) / 60.0 + 0.5) - 0.5) * 60.0;
+        return 1.0 - Smooth(width * 0.28, width, d);
+    }
+    static double StormLamp(double t)
+    {
+        // Intermittent: 13 episodes a minute at uneven times, each a burst of 1-4 quick stutters, some nearly out.
+        double p = 1.0;
+        for (int e = 0; e < 13; e++)
+        {
+            double start = 60.0 * (e + 0.15 + 0.7 * Hash(e, 0, 350)) / 13.0;
+            int n = 1 + (int)(Hash(e, 1, 350) * 4);
+            double deep = 0.35 + 0.6 * Hash(e, 2, 350);
+            for (int k = 0; k < n; k++)
+            {
+                double at = start + k * (0.10 + 0.14 * Hash(e, 10 + k, 350));
+                double w = 0.05 + 0.09 * Hash(e, 20 + k, 350);
+                p -= deep * (0.6 + 0.4 * Hash(e, 30 + k, 350)) * StormDip(t, at, w);
+            }
+        }
+        return Clamp(Math.Max(p, 0.06));
+    }
+    // Reflected scene. u,v have already been displaced by
+    // the water normals. No pavement or puddle edge here.
+    static void StormReflection(double u, double v, double lamp,
+        out double r, out double g, out double b)
+    {
+        double dx = u - 213.0;
+        double dy = v - 78.0;
+        // Quiet, dark blue reflected sky.
+        double sky = nA.Sample(u / 390.0 + 0.31, v / 230.0);
+        double haze = 1.0 - Clamp(v / 180.0);
+        double cl = Smooth(0.42, 0.70, sky);
+            r = 0.028 + 0.050 * cl + 0.012 * haze;
+        g = 0.040 + 0.062 * cl + 0.016 * haze;
+        b = 0.066 + 0.088 * cl + 0.024 * haze;
+        // Broad atmospheric glow behind the lamp.
+        double d2 = dx * dx + dy * dy;
+        double halo = 1.0 / (1.0 + d2 / 470.0);
+        double outer = 1.0 / (1.0 + d2 / 2300.0);
+        double glow = lamp * (0.42 * halo + 0.11 * outer);
+        r += glow;
+        g += glow * 0.59;
+        b += glow * 0.22;
+        // A reflected pole approaching from the upper right.
+        double pole2 = StormSeg2(u, v, 267, -12, 253, 50);
+        double elbow2 = StormSeg2(u, v, 253, 50, 246, 60);
+        double arm2 = StormSeg2(u, v, 246, 60, 220, 73);
+        double pole = 1.0 - Smooth(5.0, 10.5, pole2);
+        double elbow = 1.0 - Smooth(2.4, 6.0, elbow2);
+        double arm = 1.0 - Smooth(1.7, 4.9, arm2);
+        double metal = Math.Max(pole, Math.Max(elbow, arm));
+        // Nearly black silhouette against the sky.
+        r = Lerp(r, 0.027 + 0.016 * lamp, metal);
+        g = Lerp(g, 0.035 + 0.015 * lamp, metal);
+        b = Lerp(b, 0.051 + 0.012 * lamp, metal);
+        // Narrow warm catch on the lower edge of the arm.
+        double catch2 = StormSeg2(u, v, 246, 61.6, 220, 74.6);
+        double catchLight = (1.0 - Smooth(0.06, 1.0, catch2))
+                            * 0.16 * lamp;
+        r += catchLight;
+        g += catchLight * 0.64;
+        b += catchLight * 0.25;
+        // Lamp-local coordinates, rotated about -15 degrees.
+        double lx = 0.966 * dx - 0.259 * dy;
+        double ly = 0.259 * dx + 0.966 * dy;
+        // Rounded, elongated dark metal housing.
+        double hx = Math.Max(Math.Abs(lx) - 8.3, 0.0);
+        double housing2 = hx * hx + StormSq(ly + 1.5);
+        double housing = 1.0 - Smooth(24.0, 34.0, housing2);
+        r = Lerp(r, 0.049 + 0.025 * lamp, housing);
+        g = Lerp(g, 0.051 + 0.020 * lamp, housing);
+        b = Lerp(b, 0.061 + 0.012 * lamp, housing);
+        // Glass lens, inset into housing.
+        double gx = Math.Max(Math.Abs(lx) - 8.0, 0.0);
+        double glass2 = gx * gx + StormSq((ly - 1.2) * 1.14);
+        double glass = 1.0 - Smooth(9.0, 17.0, glass2);
+        // Soft amber bloom around the lens.
+        double bloom = lamp * 0.38 / (1.0 + glass2 / 31.0);
+        r += bloom;
+        g += bloom * 0.64;
+        b += bloom * 0.27;
+        // Bright, warm-white luminous underside.
+        double core = 1.0 - Smooth(1.0, 12.0, glass2);
+        double lr = 0.12 + lamp * (0.87 + 0.33 * core);
+        double lg = 0.09 + lamp * (0.69 + 0.33 * core);
+        double lb = 0.06 + lamp * (0.38 + 0.40 * core);
+        r = Lerp(r, lr, glass);
+        g = Lerp(g, lg, glass);
+        b = Lerp(b, lb, glass);
+    }
+    // Compact wave derivative. Peak magnitude approximately 1.
+    // Zero outside the wave band.
+    static double StormWave(double q)
+    {
+        if (q <= -1.0 || q >= 1.0) return 0.0;
+        double a = 1.0 - q * q;
+        return 3.5 * q * a * a;
+    }
+    // Accumulate ripple slopes and small impact highlights.
+    // A 3x3 neighbourhood is enough: max radius + band < tile.
+    static void StormRain(double x, double y, double t, bool water,
+        out double sx, out double sy, out double ring,
+        out double impact, out double splash)
+    {
+        sx = sy = ring = impact = splash = 0.0;
+        const double tile = 23.0;
+        const int events = 24;
+        const double seconds = 60.0 / events;
+        int tx = (int)Math.Floor(x / tile);
+        int ty = (int)Math.Floor(y / tile);
+        for (int j = ty - 1; j <= ty + 1; j++)
+        {
+            for (int i = tx - 1; i <= tx + 1; i++)
+            {
+                double clock = t * events + Hash(i, j, 811);
+                double age = Frac(clock) * seconds;
+                // Asphalt splashes disappear much faster.
+                if (age >= (water ? 1.43 : 0.32)) continue;
+                int ev = ((int)Math.Floor(clock)) % events;
+                int seed = 900 + ev * 5;
+                double px = (i + Hash(i, j, seed)) * tile;
+                double py = (j + Hash(i, j, seed + 1)) * tile;
+                double dx = x - px, dy = y - py;
+                // Cheap rejection before distance calculation.
+                double reach = water ? 22.0 : 5.0;
+                if (Math.Abs(dx) > reach || Math.Abs(dy) > reach)
+                    continue;
+                double strength = 0.55 + 0.45 * Hash(i, j, seed + 2);
+                double d2 = dx * dx + dy * dy;
+                if (water)
+                {
+                    double d = Math.Sqrt(d2);
+                    // Expansion slows slightly as the wave dissipates.
+                    double radius = 0.7 + age * (16.4 - 2.7 * age);
+                    double band = 2.05 + 0.48 * age;
+                    double fade = Smooth(0.0, 0.065, age)
+                                  * (1.0 - Smooth(0.38, 1.43, age))
+                                  * strength;
+                    double q1 = (d - radius) / band;
+                    double q2 = (d - radius + 4.65) / (band * 0.88);
+                    double w1 = StormWave(q1);
+                    double w2 = StormWave(q2)
+                              * Smooth(0.18, 0.37, age);
+                    double slope = (w1 + 0.49 * w2) * fade;
+                    if (d > 0.001 && slope != 0.0)
+                    {
+                        double nx = dx / d;
+                        double ny = dy / d;
+                        // Reflected-image displacement.
+                        sx += nx * slope * 4.5;
+                        sy += ny * slope * 4.5;
+                        // Directional light, rather than uniformly
+                        // outlined circles.
+                        double facing = 0.38 - 0.29 * nx - 0.52 * ny;
+                        ring += slope * facing;
+                    }
+                    // The initial impact and tiny central dimple.
+                    if (age < 0.19)
+                    {
+                        double flash = 1.0 - Smooth(0.02, 0.19, age);
+                        double spot = 1.0 - Smooth(0.15, 3.2, d2);
+                        impact += flash * spot * strength;
+                    }
+                }
+                else
+                {
+                    // Brief, broken splash crown on rough pavement.
+                    double a = age / 0.32;
+                    double fade = (1.0 - Smooth(0.10, 1.0, a))
+                                  * strength;
+                    double radius = 0.45 + 3.1 * a;
+                    double d = Math.Sqrt(d2);
+                    double crown = 1.0 - Smooth(0.20, 1.05,
+                                               Math.Abs(d - radius));
+                    // Break the circular rim up into droplets.
+                    double fragments = Hash((int)Math.Floor(x),
+                                            (int)Math.Floor(y),
+                                            seed + 3);
+                    crown *= Smooth(0.38, 0.83, fragments);
+                    double centre = (1.0 - Smooth(0.15, 1.95, d2))
+                                  * (1.0 - Smooth(0.05, 0.55, a));
+                    splash += fade * (0.85 * crown + centre);
+                }
+            }
+        }
+        // Prevent overlapping waves from tearing the lamp apart.
+        if (sx < -6.0) sx = -6.0;
+        if (sx >  6.0) sx =  6.0;
+        if (sy < -6.0) sy = -6.0;
+        if (sy >  6.0) sy =  6.0;
+        ring = Math.Max(-1.0, Math.Min(1.0, ring));
+        impact = Clamp(impact);
+        splash = Clamp(splash);
+    }
+    static readonly double[] AmberPal = { 0.00, 0.010, 0.008, 0.012, 0.30, 0.250, 0.090, 0.030, 0.60, 0.800, 0.400, 0.100, 0.85, 1.000, 0.720, 0.380, 1.00, 1.000, 0.950, 0.820 };
+    static readonly double[] SonarPal = { 0.00, 0.005, 0.020, 0.012, 0.30, 0.040, 0.220, 0.100, 0.60, 0.120, 0.620, 0.300, 0.85, 0.450, 0.950, 0.550, 1.00, 0.880, 1.000, 0.850 };
+    static readonly double[] CoronaPal = { 0.00, 0.000, 0.000, 0.000, 0.15, 0.120, 0.060, 0.220, 0.45, 0.450, 0.400, 0.700, 0.80, 0.900, 0.850, 0.900, 1.20, 1.000, 1.000, 0.950 };
     // riso: the skyline of a mountain range (screen y of its top at X): sharp ridged peaks from the noise
     static double Peaks(double X, double seed, double freq, double baseY, double amp)
     {
@@ -974,6 +1189,384 @@ static class Render
                 r = bg + lr * (0.95 * cov + glow) + burst; g = bg + lg * (0.95 * cov + glow) + burst; b = bg * 1.4 + lb * (0.95 * cov + glow) + burst;
                 break;
             }
+
+            case "pond":
+            {
+                // rain on a pond at dusk: drops land at fixed spots, each ring widening and fading; amber dots
+                double ax = X * W / H, sum = 0;
+                for (int i = 0; i < 9; i++)
+                {
+                    double px = 0.1 + 1.6 * Hash(i, 1, 300), py = 0.08 + 0.84 * Hash(i, 2, 300);
+                    int k = 1 + (int)(Hash(i, 3, 300) * 2);
+                    double age = Frac(k * t + Hash(i, 4, 300));
+                    double dx = ax - px, dy = (Yn - py) * 1.6, rr = Math.Sqrt(dx * dx + dy * dy), rad = 0.05 + 0.32 * age;
+                    double fade = (1 - age) * (1 - age);
+                    sum += fade * (Math.Exp(-Math.Pow((rr - rad) / 0.016, 2)) + 0.5 * Math.Exp(-Math.Pow((rr - rad * 0.68) / 0.012, 2)));
+                }
+                double n = nA.Sample(X * 0.7 + t, Yn);
+                double lum = Clamp(0.06 + 0.16 * Smooth(0.35, 0.75, n) * (1 - Yn * 0.5) + 0.85 * sum);
+                Palette(AmberPal, lum, out r, out g, out b);
+                size = 0.30 + 0.72 * Math.Sqrt(lum);
+                break;
+            }
+            case "sonar":
+            {
+                // a sonar screen: rings from the bottom centre, a sweeping beam, echoes lighting up as it passes
+                double ax = X * W / H, dx = ax - 0.5 * W / H, dy = Yn - 1.02;
+                double rr = Math.Sqrt(dx * dx + dy * dy), a = Math.Atan2(dx, -dy);
+                double beam = TAU * t * 2 - Math.PI;   // two sweeps per loop, wrapping round
+                double behind = Frac((beam - a) / TAU);
+                double sweep = Math.Exp(-behind * 9) * Smooth(1.05, 0.95, rr);
+                double ring = Math.Exp(-Math.Pow((Frac(rr * 7) - 0.5) / 0.06, 2)) * 0.22 * Smooth(1.05, 0.9, rr);
+                double echo = 0;
+                for (int i = 0; i < 7; i++)
+                {
+                    double ea = -1.2 + 2.4 * Hash(i, 5, 301), er = 0.25 + 0.65 * Hash(i, 6, 301);
+                    double ex = Math.Sin(ea) * er - dx, ey = -Math.Cos(ea) * er - dy;
+                    double eb = Frac((beam - ea) / TAU);
+                    echo += Math.Exp(-(ex * ex + ey * ey) / 0.0006) * (0.3 + Math.Exp(-eb * 4));
+                }
+                double lum = Clamp(0.03 + ring + 0.65 * sweep + echo);
+                Palette(SonarPal, lum, out r, out g, out b);
+                size = 0.30 + 0.72 * Math.Sqrt(lum);
+                break;
+            }
+            case "rings":
+            {
+                // a ringed planet, lit from the left, its rings shimmering as they turn; colour-dithered
+                double ax = X * W / H, dx = ax - 1.18, dy = Yn - 0.50, R = 0.25;
+                double dist = Math.Sqrt(dx * dx + dy * dy);
+                double ca = Math.Cos(-0.38), sa = Math.Sin(-0.38);
+                double rx = dx * ca - dy * sa, ry = (dx * sa + dy * ca) / 0.24;
+                double rd = Math.Sqrt(rx * rx + ry * ry) / R;
+                double band = Smooth(1.32, 1.36, rd) * Smooth(2.15, 2.10, rd) * (1 - 0.75 * Smooth(1.70, 1.72, rd) * Smooth(1.80, 1.78, rd));
+                double shimmer = 0.75 + 0.5 * (nB.Sample(Math.Atan2(ry, rx) / TAU + t, Clamp(rd / 2.5)) - 0.5);
+                double ringV = band * shimmer * (0.55 + 0.45 * Smooth(-0.3, 0.3, -rx / R));
+                bool front = ry > 0;
+                double[] v = { 0.004, 0.004, 0.012 };
+                if (dist < R)
+                {
+                    double nz = Math.Sqrt(1 - dist * dist / (R * R)), lit = Clamp(0.15 + 0.85 * (-dx / R * 0.75 + nz * 0.45 - dy / R * 0.2));
+                    double bands = 0.8 + 0.2 * Math.Sin(dy / R * 14 + 2 * (nA.Sample(X * 2 + t, Yn) - 0.5));
+                    v[0] = 0.85 * lit * bands; v[1] = 0.62 * lit * bands; v[2] = 0.40 * lit * bands;
+                    if (front) { v[0] += ringV * 0.8; v[1] += ringV * 0.7; v[2] += ringV * 0.55; }
+                    else if (band > 0) { v[0] *= 0.55; v[1] *= 0.55; v[2] *= 0.55; }   // the ring's shadow across the planet
+                }
+                else
+                {
+                    double h = (dist - R) / 0.02, rim = Math.Exp(-Math.Max(0, h) * 0.9) * Clamp(-dx / R + 0.4);
+                    v[0] += 0.25 * rim + ringV * 0.8; v[1] += 0.45 * rim + ringV * 0.7; v[2] += 0.9 * rim + ringV * 0.55;
+                    if (Hash(cx, cy, 7) > 0.994) { int k = 1 + (int)(Hash(cx, cy, 8) * 3); double st = 0.35 + 0.3 * Math.Sin(TAU * (k * t + Hash(cx, cy, 9))); v[0] += st; v[1] += st; v[2] += st; }
+                }
+                const int L = 4;
+                for (int c = 0; c < 3; c++) v[c] = Clamp(Math.Floor(Clamp(v[c]) * (L - 1) + Hash(cx, cy, c)) / (L - 1));
+                r = v[0]; g = v[1]; b = v[2]; break;
+            }
+            case "eclipse":
+            {
+                // a total eclipse: the black disc, streaming corona, and a bright bead of sunlight creeping round the edge
+                double ax = X * W / H, dx = ax - 0.5 * W / H, dy = Yn - 0.48, R = 0.17;
+                double dist = Math.Sqrt(dx * dx + dy * dy), a = Math.Atan2(dx, -dy);
+                double[] v = { 0.003, 0.003, 0.01 };
+                if (dist > R)
+                {
+                    double h = (dist - R) / R;
+                    double streams = 0.55 + 0.9 * Math.Pow(nA.Sample(a / TAU * 2 + 0.1 * Math.Sin(TAU * t), Clamp(h * 0.4)), 2);
+                    double cor = Math.Exp(-h * 3.2) * streams + 0.25 * Math.Exp(-h * 1.1);
+                    double bead = Math.Exp(-(Math.Pow(Frac((a - TAU * t) / TAU + 0.5) - 0.5, 2)) / 0.0008) * Math.Exp(-h * 9);
+                    double cr, cg, cb; Palette(CoronaPal, cor, out cr, out cg, out cb);
+                    v[0] += cr + 1.2 * bead; v[1] += cg + 1.1 * bead; v[2] += cb + bead;
+                    if (Hash(cx, cy, 7) > 0.995 && h > 1.2) { double st = 0.3 + 0.25 * Math.Sin(TAU * (t + Hash(cx, cy, 9))); v[0] += st; v[1] += st; v[2] += st; }
+                }
+                const int L = 4;
+                for (int c = 0; c < 3; c++) v[c] = Clamp(Math.Floor(Clamp(v[c]) * (L - 1) + Hash(cx, cy, c)) / (L - 1));
+                r = v[0]; g = v[1]; b = v[2]; break;
+            }
+            case "city":
+            {
+                // a riso print of a city at dusk: yellow ink (sky glow, lit windows) and violet ink (towers)
+                double n = nA.Sample(X * 0.8 + t, Yn);
+                int col = (int)Math.Floor(X * 46), col2 = (int)Math.Floor(X * 23 + 0.37);
+                double farTop = 0.50 - 0.16 * Hash(col2, 0, 310) - 0.08 * Hash(col2, 1, 310);
+                double nearTop = 0.62 - 0.30 * Math.Pow(Hash(col, 0, 311), 2);
+                double far = Smooth(-0.002, 0.002, Yn - farTop), near = Smooth(-0.002, 0.002, Yn - nearTop);
+                double sx = X * W / H - 0.62, sy = Yn - 0.36, sd = Math.Sqrt(sx * sx + sy * sy);
+                double yellow = Math.Max(0.10 + 0.35 * Smooth(0.1, 0.62, Yn), Smooth(0.135, 0.125, sd) * 0.95);
+                double c1 = Math.Exp(-Math.Pow((Yn - 0.20) / 0.02, 2)) * Smooth(0.48, 0.66, nA.Sample(X * 1.2 - t, 0.3));
+                double violet = 0.30 * c1;
+                violet = Lerp(violet, 0.45, far); yellow = Lerp(yellow, 0.25, far);
+                // windows: a grid on the near towers, each on or off for part of the loop
+                double wx = Frac(X * 46 * 2), wy = Frac(Yn * 28);
+                int wi = (int)Math.Floor(X * 46 * 2), wj = (int)Math.Floor(Yn * 28);
+                bool win = wx > 0.2 && wx < 0.8 && wy > 0.2 && wy < 0.8 && Yn > nearTop + 0.03 && Frac((1 + (int)(Hash(wi, wj, 312) * 2)) * t + Hash(wi, wj, 313)) < 0.55 && Hash(wi, wj, 314) > 0.45;
+                violet = Lerp(violet, win ? 0.35 : 0.95, near); yellow = Lerp(yellow, win ? 0.95 : 0.0, near);
+                r = Clamp(yellow * (0.9 + 0.25 * (n - 0.5))); g = Clamp(violet * (0.9 + 0.25 * (n - 0.5))); b = 0;
+                break;
+            }
+            case "balloons":
+            {
+                // a riso print of hot-air balloons drifting across the sky over fields: red ink and navy ink
+                double ax = X * W / H, n = nA.Sample(X * 0.8 + t, Yn);
+                double red = 0.06 + 0.10 * Smooth(0.2, 0.7, Yn), navy = 0.26 * Smooth(0.55, 0.0, Yn);
+                // soft cloud puffs drifting left, in red ink
+                double puff = Smooth(0.58, 0.72, nA.Sample(X * 1.3 + t, Clamp(Yn * 1.2))) * Smooth(0.65, 0.35, Yn);
+                red = Math.Max(red, 0.30 * puff);
+                // fields: rolling bands, navy with red rows printed over
+                double hill = 0.80 - 0.05 * Math.Sin(TAU * (X * 1.2 + 0.2)) - 0.03 * Math.Sin(TAU * (X * 3.1 + 0.6));
+                if (Yn > hill)
+                {
+                    double rows = 0.5 + 0.5 * Math.Sin((Yn - hill) * 160 - X * 6);
+                    navy = 0.55 + 0.35 * Smooth(0, 0.2, Yn - hill); red = 0.15 + 0.35 * rows * Smooth(0.82, 1.0, Yn);
+                }
+                // balloons: each crosses the screen a whole number of times per loop, bobbing as it goes
+                for (int i = 0; i < 5; i++)
+                {
+                    int laps = 1;
+                    double sc = 0.05 + 0.07 * Hash(i, 1, 330);                      // size: nearer ones bigger
+                    double bx = (Frac(i / 5.0 + 0.12 * Hash(i, 2, 330) + laps * t) * (W / (double)H + 0.4)) - 0.2;
+                    double by = 0.18 + 0.45 * Hash(i, 3, 330) + 0.02 * Math.Sin(TAU * (2 * t + Hash(i, 4, 330)));
+                    double dx = (ax - bx) / sc, dy = (Yn - by) / sc;
+                    // envelope: a circle that narrows to the throat
+                    double env = dy < 0 ? dx * dx + dy * dy : dx * dx / Math.Pow(1 - 0.55 * Smooth(0, 1.3, dy), 2) + dy * dy * 0.45;
+                    bool inEnv = env < 1 && dy < 1.25;
+                    // six gores, every other one printed navy over the red; u = place across the envelope at this height
+                    double half = dy < 0 ? Math.Sqrt(Math.Max(1e-4, 1 - dy * dy)) : (1 - 0.55 * Smooth(0, 1.3, dy)) * Math.Sqrt(Math.Max(1e-4, 1 - Math.Min(0.99, dy * dy * 0.45)));
+                    double u = Clamp(dx / half * 0.5 + 0.5);
+                    bool stripe = ((int)Math.Floor((Math.Asin(u * 2 - 1) / Math.PI + 0.5) * 6)) % 2 == 1;
+                    bool basket = Math.Abs(dx) < 0.22 && dy > 1.45 && dy < 1.75;
+                    bool rope = (Math.Abs(dx - 0.18) < 0.03 || Math.Abs(dx + 0.18) < 0.03) && dy > 1.2 && dy < 1.45;
+                    if (inEnv) { red = 0.92; navy = (stripe ? 0.55 : 0.0) + 0.30 * Smooth(0.3, 1.0, u); }
+                    else if (basket || rope) { red = 0.30; navy = 0.95; }
+                }
+                r = Clamp(red * (0.9 + 0.25 * (n - 0.5))); g = Clamp(navy * (0.9 + 0.25 * (n - 0.5))); b = 0;
+                break;
+            }
+            case "street":
+            {
+                double x = X * 320.0;
+                double y = Yn * 180.0;
+                double lamp = StormLamp(t);
+                // --------------------------------------------------------
+                // 1. Static ground textures.
+                // --------------------------------------------------------
+                double broad = nA.Sample(X * 1.27 + 0.16,
+                                         Yn * 0.85 + 0.06);
+                double medium = nB.Sample(X * 2.36 + 0.37,
+                                          Yn * 0.93 + 0.025);
+                double grain = Hash(cx, cy, 741);
+                double stone = Hash(cx, cy, 742);
+                // --------------------------------------------------------
+                // 2. Irregular puddle, expressed as an approximate signed
+                //    distance in cells. Negative means inside the water.
+                // --------------------------------------------------------
+                double dx = x - 219.0;
+                double dy = y - 95.0;
+                // Slight diagonal sweep to the puddle.
+                double ex = (dx + 0.18 * dy) / 92.0;
+                double ey = (dy - 0.075 * dx) / 59.0;
+                double edge = (Math.Sqrt(ex * ex + ey * ey) - 1.0) * 58.0;
+                double bank1 = nA.Sample(X * 1.85 + 0.52,
+                                         Yn * 0.91 + 0.04);
+                double bank2 = nB.Sample(X * 4.50 + 0.11,
+                                         Yn * 0.96 + 0.02);
+                edge += (bank1 - 0.5) * 32.0;
+                edge += (bank2 - 0.5) * 7.0;
+                edge += (grain - 0.5) * 0.6;
+                // Small local inlet on the lower-left bank.
+                double inlet = 1.0 / (1.0
+                               + StormSq((x - 157.0) / 20.0)
+                               + StormSq((y - 131.0) / 14.0));
+                edge -= 10.5 * inlet;
+                // smaller puddles round about: each shows its own patch of the mirrored night sky
+                for (int pi = 0; pi < StormPuddles.Length; pi += 4)
+                {
+                    double qx = x - StormPuddles[pi], qy = y - StormPuddles[pi + 1];
+                    double fx = (qx + 0.12 * qy) / StormPuddles[pi + 2], fy = qy / StormPuddles[pi + 3];
+                    double e = (Math.Sqrt(fx * fx + fy * fy) - 1.0) * StormPuddles[pi + 3] * 0.9;
+                    e += (nA.Sample(X * 5.5 + pi * 0.13, Yn * 1.0) - 0.5) * StormPuddles[pi + 3] * 1.8 + (nB.Sample(X * 11.0 + pi * 0.07, Yn) - 0.5) * 6.0 + (bank2 - 0.5) * 5.0;
+                    edge = Math.Min(edge, e);
+                }
+                double water = 1.0 - Smooth(-0.85, 0.85, edge);
+                // --------------------------------------------------------
+                // 3. Source of illumination on the road.
+                // --------------------------------------------------------
+                double lx = x - 213.0;
+                double ly = y - 78.0;
+                double pool = 1.0 / (1.0
+                              + StormSq(lx / 74.0)
+                              + StormSq(ly / 72.0));
+                double warm = lamp * pool;
+                // The reflected light path is especially noticeable on
+                // wet, rough aggregate in the foreground.
+                double streakX = lx - 0.095 * ly;
+                double streak = 1.0 / (1.0
+                                + StormSq(streakX / 19.0)
+                                + StormSq(ly / 93.0));
+                streak *= Smooth(-12.0, 37.0, ly);
+                // --------------------------------------------------------
+                // 4. Asphalt: dark, coarse and wet.
+                // --------------------------------------------------------
+                double rough = 0.48 * broad + 0.30 * medium
+                             + 0.22 * grain;
+                double darkStone = Smooth(0.80, 0.98, stone);
+                double baseTone = 0.016 + 0.040 * rough
+                                - 0.021 * darkStone;
+                // Occasional higher aggregate catching the sky.
+                double coldSpec = Smooth(0.84, 1.0, grain)
+                                * (0.20 + 0.80 * medium);
+                // Broken glints, not smooth continuous stripes.
+                double fleck = Smooth(0.69, 0.98, grain)
+                             * Smooth(0.26, 0.76, stone);
+                double amber = warm * (0.027 + 0.095 * fleck)
+                             + lamp * streak
+                             * (0.034 + 0.34 * fleck);
+                // how wet each patch is: glossy streaks and pools of damp between drier, rougher bits
+                double wet = Smooth(0.32, 0.66, nB.Sample(X * 1.6 + 0.71, Yn * 0.8 + 0.08) + 0.25 * (broad - 0.5));
+                baseTone *= 1.0 - 0.30 * wet;
+                // the lamp's glow smeared in the wet surface (stretched along the road), plus a faint cold sky sheen
+                double sdx = lx / 1.0, sdy = ly / 1.9;
+                double sheen = lamp * wet * (0.20 / (1.0 + (sdx * sdx + sdy * sdy) / 900.0) + 0.05 / (1.0 + (sdx * sdx + sdy * sdy) / 5200.0));
+                double skySheen = wet * (0.010 + 0.012 * medium);
+                amber += sheen * (0.55 + 0.9 * fleck);
+                coldSpec = coldSpec * (0.35 + 0.5 * wet);
+                double ar = baseTone * 0.76 + coldSpec * 0.045 + skySheen * 0.6
+                          + amber;
+                double ag = baseTone * 1.03 + coldSpec * 0.065 + skySheen * 0.85
+                          + amber * 0.61;
+                double ab = baseTone * 1.53 + coldSpec * 0.095 + skySheen * 1.3
+                          + amber * 0.26;
+                // Narrow, darker wet band just beyond the water.
+                double damp = (1.0 - Smooth(0.0, 8.5, edge))
+                            * Smooth(-1.0, 1.3, edge);
+                ar *= 1.0 - 0.24 * damp;
+                ag *= 1.0 - 0.21 * damp;
+                ab *= 1.0 - 0.15 * damp;
+                // --------------------------------------------------------
+                // 5. Rain impacts.
+                // --------------------------------------------------------
+                double sx, sy, ring, impact, splash;
+                StormRain(x, y, t, edge < 0.0,
+                          out sx, out sy, out ring, out impact, out splash);
+                // Asphalt droplets catch both sky and lamplight.
+                double splashLight = splash * (0.11 + 0.25 * warm);
+                ar += splashLight * (0.62 + 0.53 * warm);
+                ag += splashLight * (0.78 + 0.22 * warm);
+                ab += splashLight * (1.00 - 0.24 * warm);
+                r = ar;
+                g = ag;
+                b = ab;
+                // --------------------------------------------------------
+                // 6. Reflect the night sky and the street lamp.
+                // --------------------------------------------------------
+                if (water > 0.0)
+                {
+                    // Waves diminish in the shallow edge of the puddle.
+                    double depth = Smooth(0.0, 6.0, -edge);
+                    sx *= depth;
+                    sy *= depth;
+                    ring *= depth;
+                    // Small static imperfections in an otherwise flat
+                    // surface, deliberately much weaker than the rain.
+                    double u = x + sx + (medium - 0.5) * 0.85;
+                    double v = y + sy + (broad - 0.5) * 0.65;
+                    double rr, rg, rb;
+                    StormReflection(u, v, lamp, out rr, out rg, out rb);
+                    // Stylised Fresnel response: more reflected sky toward
+                    // the far side, more visible bed on the near side.
+                    double far = 1.0 - Smooth(29.0, 158.0, y);
+                    double fresnel = 0.62 + 0.20 * far
+                                   + 0.055 * depth;
+                    // The very bright emitter should remain distinct even
+                    // where the dark sky reflection is weak.
+                    double emitter = Smooth(0.43, 0.93, rr);
+                    double reflect = Lerp(fresnel, 0.985, emitter);
+                    // Dark submerged asphalt. Suppress its granular glints.
+                    double bed = 0.031 + 0.033 * broad
+                               + 0.011 * grain;
+                    double wr = Lerp(bed * 0.70, rr, reflect);
+                    double wg = Lerp(bed * 0.95, rg, reflect);
+                    double wb = Lerp(bed * 1.37, rb, reflect);
+                    // Low-contrast directional ripple crests and troughs.
+                    // Their main visual effect is the displaced reflection.
+                    double crest = ring * (0.010 + 0.016 * warm);   // faint: the bent reflection shows the ripples
+                    wr += crest * (0.70 + 0.35 * warm);
+                    wg += crest * 0.91;
+                    wb += crest * 1.15;
+                    // Short, localized impact glints.
+                    double hit = impact * (0.20 + 0.28 * warm);
+                    wr += hit * (0.75 + 0.38 * warm);
+                    wg += hit * (0.90 + 0.10 * warm);
+                    wb += hit * (1.12 - 0.26 * warm);
+                    // Small broken amber fragments on tilted wave facets.
+                    // Keep this close to the lamp, not all over the puddle.
+                    double glint = lamp * streak
+                                 * Smooth(0.12, 0.75, Math.Abs(ring))
+                                 * 0.28;
+                    wr += glint;
+                    wg += glint * 0.67;
+                    wb += glint * 0.29;
+                    r = Lerp(ar, wr, water);
+                    g = Lerp(ag, wg, water);
+                    b = Lerp(ab, wb, water);
+                }
+                // --------------------------------------------------------
+                // 7. Contact shadow and broken meniscus highlights.
+                //    These are fixed to the ground, not the reflection.
+                // --------------------------------------------------------
+                double contact = 1.0 - Smooth(0.18, 1.40,
+                                              Math.Abs(edge - 0.25));
+                r *= 1.0 - 0.57 * contact;
+                g *= 1.0 - 0.50 * contact;
+                b *= 1.0 - 0.43 * contact;
+                double rim = 1.0 - Smooth(0.20, 1.25,
+                                          Math.Abs(edge + 1.60));
+                double rimBreak = Smooth(0.29, 0.69,
+                                         0.70 * medium + 0.30 * grain);
+                rim *= rimBreak;
+                r += rim * (0.043 + 0.118 * warm);
+                g += rim * (0.065 + 0.078 * warm);
+                b += rim * (0.095 + 0.034 * warm);
+                // --------------------------------------------------------
+                // 8. Restrained vignette and quiet desktop area.
+                // --------------------------------------------------------
+                double vx = (X - 0.57) / 0.77;
+                double vy = (Yn - 0.49) / 0.80;
+                double vignette = 1.0 - 0.28
+                                * Smooth(0.26, 1.10, vx * vx + vy * vy);
+                double quiet = 0.82 + 0.18 * Smooth(0.08, 0.44, X);
+                double exposure = vignette * quiet;
+                r *= exposure;
+                g *= exposure;
+                b *= exposure;
+                // --------------------------------------------------------
+                // 9. Existing pixel-art Bayer quantisation.
+                // --------------------------------------------------------
+                const int Lv = 18;
+                double bt = BayerT(cx, cy);
+                r = Clamp(Math.Floor(Clamp(r) * (Lv - 1) + bt)
+                          / (Lv - 1));
+                g = Clamp(Math.Floor(Clamp(g) * (Lv - 1) + bt)
+                          / (Lv - 1));
+                b = Clamp(Math.Floor(Clamp(b) * (Lv - 1) + bt)
+                          / (Lv - 1));
+                break;
+            }
+            case "hills":
+            {
+                // pixel morning: layered green hills, fog drifting through the valleys, a pale gold sky
+                double sky = Yn / 0.55;
+                r = Lerp(0.98, 0.86, sky); g = Lerp(0.90, 0.88, sky); b = Lerp(0.70, 0.84, sky);
+                double[] tops = { 0.48, 0.60, 0.74 }; double[][] hill = { new[] { 0.62, 0.72, 0.66 }, new[] { 0.40, 0.56, 0.47 }, new[] { 0.22, 0.38, 0.30 } };
+                for (int i = 0; i < 3; i++)
+                {
+                    double top = tops[i] - 0.22 * (nB.Sample(X * (1.2 + i * 0.6) + i * 0.31, 0.3 + i * 0.2) - 0.3);
+                    if (Yn > top) { r = hill[i][0]; g = hill[i][1]; b = hill[i][2]; }
+                    double fog = Math.Exp(-Math.Pow((Yn - top - 0.04) / 0.035, 2)) * Smooth(0.35, 0.7, nA.Sample(X * (1.4 + i * 0.3) + (i % 2 == 0 ? t : -t), 0.3 + i * 0.2));
+                    double f = Clamp(Math.Floor(fog * 3 + BayerT(cx, cy)) / 3) * 0.9;
+                    r = Lerp(r, 0.97, f); g = Lerp(g, 0.95, f); b = Lerp(b, 0.90, f);
+                }
+                break;
+            }
             default: // pixelclouds
             {
                 // rows of pixel-mosaic clouds over a lavender dusk sky, their undersides lit rose by the low sun
@@ -1013,7 +1606,7 @@ static class Render
             {
                 int cx = x / Cell, lx = x % Cell, i = (cy * cw + cx) * 4;
                 double r = col[i], g = col[i + 1], b = col[i + 2];
-                switch (Style)
+                switch (FrameStyle)
                 {
                     case "spectrum":   // dots with a 1px dark gap
                     case "aurora":
@@ -1039,9 +1632,9 @@ static class Render
                         double tc = Clamp(Cell * 0.62 * Math.Sqrt(tq) - Math.Sqrt(tdx * tdx + tdy * tdy) + 0.5);
                         double grain = 0.975 + 0.025 * Hash(x, y, 3);
                         // orange ink (1, 0.42, 0.20) and blue ink (0.18, 0.33, 0.72) of the paper's colour (ColorVariants.cs: keep in step)
-                        r = 0.96 * grain * Lerp(1, 1.00, pc) * Lerp(1, 0.18, tc);
-                        g = 0.93 * grain * Lerp(1, 0.42, pc) * Lerp(1, 0.33, tc);
-                        b = 0.86 * grain * Lerp(1, 0.20, pc) * Lerp(1, 0.72, tc);
+                        r = Paper[0] * grain * Lerp(1, Ink1[0], pc) * Lerp(1, Ink2[0], tc);
+                        g = Paper[1] * grain * Lerp(1, Ink1[1], pc) * Lerp(1, Ink2[1], tc);
+                        b = Paper[2] * grain * Lerp(1, Ink1[2], pc) * Lerp(1, Ink2[2], tc);
                         break;
                     }
                     case "crt":        // RGB phosphor stripes with a dark scan gap
@@ -1083,7 +1676,7 @@ static class Render
     static int Main(string[] a)
     {
         if (a.Length < 2) { Console.Error.WriteLine("Render.exe <style> <out.mp4|out.png> [seconds] [fps] [ffmpeg] [w] [h]"); return 1; }
-        Style = a[0].ToLowerInvariant();
+        Style = a[0].ToLowerInvariant(); FrameStyle = Style;
         string outPath = Path.GetFullPath(a[1]);
         int seconds = a.Length > 2 ? int.Parse(a[2]) : 30;
         int fps = a.Length > 3 ? int.Parse(a[3]) : 24;
@@ -1094,6 +1687,11 @@ static class Render
 
         switch (Style)
         {
+            case "pond": case "sonar": FrameStyle = "halftone"; Cell = 12; nA = new Tex(512, 288, 21, 3, 5, 0.5f); nB = nA; break;
+            case "rings": case "eclipse": FrameStyle = "spectrum"; Cell = 4; nA = new Tex(512, 288, 11, 3, 6, 0.55f); nB = new Tex(512, 288, 12, 6, 5, 0.6f); break;
+            case "city": FrameStyle = "riso"; Ink1 = new[] { 1.0, 0.80, 0.12 }; Ink2 = new[] { 0.42, 0.26, 0.62 }; Cell = 9; nA = new Tex(512, 288, 91, 2, 4, 0.5f); nB = new Tex(1024, 576, 92, 3, 5, 0.5f); break;
+            case "balloons": FrameStyle = "riso"; Ink1 = new[] { 0.95, 0.30, 0.25 }; Ink2 = new[] { 0.16, 0.22, 0.48 }; Cell = 9; nA = new Tex(512, 288, 95, 2, 4, 0.5f); nB = nA; break;
+            case "street": case "hills": FrameStyle = Style == "street" ? "none" : "pixelclouds"; Cell = Style == "street" ? 6 : 10; nA = new Tex(1024, 576, 44, 3, 7, 0.55f); nB = new Tex(512, 288, 42, 6, 5, 0.5f); break;
             case "spectrum": Cell = 4; nA = new Tex(512, 288, 11, 3, 6, 0.55f); nB = new Tex(512, 288, 12, 6, 5, 0.6f); break;
             case "halftone": Cell = 12; nA = new Tex(512, 288, 21, 3, 5, 0.5f); nB = nA; break;
             case "bluesky": Cell = 4; nA = new Tex(1024, 576, 31, 3, 7, 0.55f); nB = new Tex(512, 288, 32, 6, 5, 0.5f); break;
