@@ -10,6 +10,7 @@
 ;   Documents\Rainmeter\Skins\Loopscape        the widgets (Settings.inc and the widget layouts in
 ;                                              @Resources\Layout kept on upgrade)
 ;   HKCU\...\CurrentVersion\Run "Loopscape" only with "Start with Windows" (also a tray menu toggle)
+;   Start menu: "Loopscape" and "Loopscape settings" (removed by the uninstaller)
 ;   Settings > Apps entry with an uninstaller
 
 #ifndef AppVersion
@@ -121,6 +122,13 @@ Source: "{#Stage}\skin\*"; Excludes: "\@Resources\Settings.inc,\@Resources\Layou
 #ifdef BundleRainmeter
 Source: "{#Stage}\redist\Rainmeter-setup.exe"; Flags: dontcopy
 #endif
+
+; Start menu (this user's, as setup is per-user). "Loopscape" starts the wallpaper after it was quit from the tray; it
+; does nothing while Loopscape is already running (one copy per Windows session), so the settings window has its own
+; item. The update installer adds them too, for installs from before 1.3.0.
+[Icons]
+Name: "{autoprograms}\Loopscape"; Filename: "{app}\Loopscape.exe"; Comment: "Start the Loopscape wallpaper"
+Name: "{autoprograms}\Loopscape settings"; Filename: "{app}\LoopscapeSettings.exe"; Comment: "Change Loopscape's wallpaper, colours and widgets"
 
 [UninstallDelete]
 ; files the program writes next to itself

@@ -170,6 +170,7 @@ Click the Loopscape tray icon to open the settings window, or right-click it for
 - **The settings window's logo:** Settings → Options → *Window* → *Logo*. When the window opens, the name in the sidebar arrives as falling pixels that settle into the letters, then fades into the look you choose: *Wallpaper ink* (the default) fills it with the playing wallpaper's colours, *Sky window* shows a little sky through it that follows the time of day, and *Still* stays plain. After that, it moves only while the window is in front.
 - **Live styles (off by default):** Settings → Playback → *Live-drawn styles* lets styles that support it be drawn live by the graphics chip instead of played from their video: sharp at any size, and the loop never shows a seam. Each live style has a speed slider that changes it as you drag. Its colour options work as they do for the video.
 - **Start with Windows:** a checkbox in the tray menu (also in Task Manager → Startup apps).
+- **Start menu:** *Loopscape* starts the wallpaper again after you quit it from the tray, and *Loopscape settings* opens the settings window.
 - **Advanced settings:** `%USERPROFILE%\Loopscape\Loopscape.ini`. It's commented, and changes apply on their own.
 
 ### Update Loopscape
@@ -227,6 +228,7 @@ There's no IP-address location lookup, telemetry or automatic update check. Loop
 | Status files Loopscape and the widgets share while they run, weather cache, the last upgrade's backup | `%LOCALAPPDATA%\Loopscape` | Yes |
 | The widgets, with your widget settings (`@Resources\Settings.inc`) and where each widget is (`@Resources\Layout`) | `Documents\Rainmeter\Skins\Loopscape` | Yes (your widget settings and layout only if you choose to) |
 | Start with Windows | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` → `Loopscape` | Yes |
+| Start menu items *Loopscape* and *Loopscape settings* | Start menu → All apps | Yes |
 | Apps list entry | Settings → Apps → Installed apps | Yes |
 | Rainmeter (optional) | Installed by its official installer | No, uninstall it separately |
 
