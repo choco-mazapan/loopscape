@@ -802,10 +802,11 @@ class CaptionButton : Drawn
     }
 }
 
-// A rounded button: Text, and Primary for the accent colour
+// A rounded button: Text, and Primary for the accent colour (Danger: red, for a delete)
 class FlatButton : Drawn
 {
-    public bool Primary;
+    public bool Primary, Danger;
+    static readonly Color Red = Color.FromArgb(196, 43, 28), RedHot = Color.FromArgb(214, 58, 42);   // white on them: 5.6:1, 4.8:1
     public string Mark;   // a search: marked in its name (Marks)
     public FlatButton(string text)
     {
@@ -820,15 +821,16 @@ class FlatButton : Drawn
         var g = e.Graphics;
         Theme.Smooth(g);
         var r = new Rectangle(0, 0, Width - 1, Height - 1);
-        Color fill = !Enabled ? Color.FromArgb(32, 34, 40) : Primary ? (hot ? ControlPaint.Light(Theme.Accent, 0.15f) : Theme.Accent)
+        Color fill = !Enabled ? Color.FromArgb(32, 34, 40) : Danger ? (hot ? RedHot : Red)
+                   : Primary ? (hot ? ControlPaint.Light(Theme.Accent, 0.15f) : Theme.Accent)
                    : hot ? Theme.Hover : Theme.Card;
         using (var p = Theme.Round(r, Theme.Px(6)))
         using (var b = new SolidBrush(fill)) g.FillPath(b, p);
         // focus: a ring that shows on a blue button as well as a grey one
         if (Focused && ShowFocusCues)
             using (var p = Theme.Round(new Rectangle(Theme.Px(2), Theme.Px(2), Width - 1 - Theme.Px(4), Height - 1 - Theme.Px(4)), Theme.Px(4)))
-            using (var pen = new Pen(Primary ? Theme.OnAccent : Theme.Accent, Theme.Px(1.5f))) g.DrawPath(pen, p);
-        TextRenderer.DrawText(g, Text, Font, r, Enabled ? (Primary ? Theme.OnAccent : Theme.Text) : Theme.Faint,
+            using (var pen = new Pen(Danger ? Color.White : Primary ? Theme.OnAccent : Theme.Accent, Theme.Px(1.5f))) g.DrawPath(pen, p);
+        TextRenderer.DrawText(g, Text, Font, r, Enabled ? (Danger ? Color.White : Primary ? Theme.OnAccent : Theme.Text) : Theme.Faint,
                               TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
         Marks.Draw(g, Text, Mark, Font, r, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
     }
@@ -1465,8 +1467,4 @@ static class Ask
         }
     }
 
-    public static bool Yes(IWin32Window owner, string title, string question)
-    {
-        return MessageBox.Show(owner, question, title, MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
-    }
 }

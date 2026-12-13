@@ -248,6 +248,13 @@ class SettingsForm : Form
                 e.Handled = e.SuppressKeyPress = true;
                 return;
             }
+            // Esc: a profile row asking something stops asking (wherever the focus is, but the search box)
+            if (e.KeyCode == Keys.Escape && askRow != 0 && ActiveControl != searchBox)
+            {
+                StopAsking();
+                e.Handled = e.SuppressKeyPress = true;
+                return;
+            }
             // Ctrl+Tab / Ctrl+Shift+Tab: next / previous page
             if (e.Control && e.KeyCode == Keys.Tab)
             {
@@ -748,7 +755,7 @@ class SettingsForm : Form
 
     void ShowPage(string name)
     {
-        if (page != name) SaveSpeeds();
+        if (page != name) { SaveSpeeds(); askRow = 0; askKind = askText = null; }
         bool other = page != name;
         page = name;
         foreach (var kv in navs) { ((NavButton)kv.Value).Current = kv.Key == name; kv.Value.Invalidate(); }
@@ -777,6 +784,7 @@ class SettingsForm : Form
             if (frozen) SendMessage(content.Handle, 0x000B, (IntPtr)1, IntPtr.Zero);   // WM_SETREDRAW on
             // (once drawing is back on: a window that isn't drawn can't take the focus; before the redraw, so
             // the page shows up with its focus in one go)
+            if (focusNext != null) { focus = focusNext; focusNext = null; }   // (a control the page asked for)
             if (!string.IsNullOrEmpty(focus))   // (a control with no name is not looked up: Find refuses an empty name)
             {
                 var found = content.Controls.Find(focus, true);
@@ -2030,6 +2038,36 @@ class SettingsForm : Form
 
     // ================= Profiles =================
 
+    // A profile row asking something in place of its buttons (no pop-up): which row, what ("overwrite", "delete",
+    // "name" for an empty slot, "rename"), and the name typed so far (kept if the page is laid out again meanwhile)
+    // askStamp: the profile file's date when asked (it changed since: the question is dropped, not answered for
+    // another profile). askFrom: the button that asked, given the focus back afterwards. askAt: clicks just after the
+    // question shows are ignored (a double click on Delete doesn't answer it).
+    int askRow, askAt, askSel = -1;
+    long askStamp;
+    string askKind, askText, askFrom, focusNext;
+    static string ProfilePath(int n) { return Path.Combine(Files.Res, "Profile" + n + ".ini"); }
+    void AskInRow(int n, string kind, string from)
+    {
+        askRow = n; askKind = kind; askText = null; askSel = -1; askFrom = from; askStamp = Files.Stamp(ProfilePath(n));
+        askAt = Environment.TickCount;
+        focusNext = kind == "name" || kind == "rename" ? "profile:" + n + ":name" : "profile:" + n + ":cancel";
+        RebuildSoon();
+    }
+    void StopAsking()
+    {
+        focusNext = askFrom;
+        askRow = 0; askKind = askText = askFrom = null;
+        RebuildSoon();
+    }
+    // True if the answer may go ahead: not a click that came with the one that asked, and the profile unchanged
+    bool AnswerOk()
+    {
+        if (unchecked(Environment.TickCount - askAt) < 400) return false;
+        if (Files.Stamp(ProfilePath(askRow)) != askStamp) { Say("That profile changed meanwhile: nothing was done.", true); StopAsking(); return false; }
+        return true;
+    }
+
     void BuildProfiles()
     {
         PageTitle("Profiles");
@@ -2041,70 +2079,135 @@ class SettingsForm : Form
             string name = p != null && p.ContainsKey("Name") && p["Name"].Length > 0 ? p["Name"] : "Profile " + n;
             string hint = p == null ? "Empty" : p.ContainsKey("Saved") && p["Saved"].Length > 0 ? "Saved " + p["Saved"] : "Saved";
             var box = new Panel { BackColor = Theme.Back, Height = Theme.Px(32) };
-            int bx = 0;
-            var buttons = new List<FlatButton>();
-            if (p != null)
+            var buttons = new List<Control>();
+            string label = name;
+            // the profile changed since the question was asked: it no longer fits it
+            if (askRow == n && Files.Stamp(path) != askStamp) { askRow = 0; askKind = askText = askFrom = null; }
+            bool asking = askRow == n && !indexing;   // (search reads the page as it normally is)
+
+            if (asking && (askKind == "overwrite" || askKind == "delete"))
             {
-                var load = Button("Load", delegate
+                bool del = askKind == "delete";
+                label = (del ? "Delete " : "Overwrite ") + name + "?";
+                hint = del ? "This can't be undone." : "It gets the settings you have now.";
+                var yes = Button(del ? "Delete" : "Overwrite", delegate
                 {
-                    var r = Command("profile load " + n, false, "Loopscape needs to be running to load a profile.");
-                    if (r.Ok) { Say("Loaded " + name + ".", false); Reload(); RebuildSoon(); }
+                    if (!AnswerOk()) return;
+                    StopAsking();
+                    if (del) { if (Command("profile delete " + n, true, "Loopscape needs to be running to delete a profile.").Ok) Say("Deleted " + name + ".", false); }
+                    else if (Command("profile save " + n + " " + name, true, "Loopscape needs to be running to save a profile.").Ok) Say("Saved " + name + ".", false);
                 });
-                load.Primary = true;
-                load.Name = "profile:" + n + ":load";
-                buttons.Add(load);
+                if (del) yes.Danger = true; else yes.Primary = true;
+                yes.Name = "profile:" + n + ":" + askKind + ":yes";
+                yes.AccessibleName = (del ? "Delete " : "Overwrite ") + name;
+                var no = Button("Cancel", delegate { StopAsking(); });
+                no.Name = "profile:" + n + ":cancel";
+                // Cancel last: where the button that asked was (Delete is the row's last button)
+                buttons.Add(yes);
+                buttons.Add(no);
             }
-            var save = Button(p == null ? "Save here" : "Save", delegate
+            else if (asking)   // a name: for an empty slot, or a new one
             {
-                if (p != null && !Confirm("Save over " + name + "?", "Replace " + name + " with the settings you have now?")) return;
-                string nm = name;
-                if (p == null)
+                bool rename = askKind == "rename";
+                label = rename ? "Rename " + name : "Save profile " + n + " as";
+                hint = "Enter to " + (rename ? "rename" : "save") + ", Esc to cancel";
+                var tb = new TextBox
                 {
-                    modal++;
-                    nm = Ask.Text(this, "Save profile", "A name for this profile:", "Profile " + n, 32);
-                    modal--;
-                    if (nm == null) return;
+                    Name = "profile:" + n + ":name", Text = askText ?? name, Width = Theme.Px(200), MaxLength = 32,
+                    BorderStyle = BorderStyle.FixedSingle, BackColor = Theme.Card, ForeColor = Theme.Text, Font = Theme.Body
+                };
+                tb.Top = (Theme.Px(32) - tb.Height) / 2;
+                tb.AccessibleName = rename ? "New name for " + name : "Name for profile " + n;
+                tb.SelectionStart = askSel >= 0 ? Math.Min(askSel, tb.Text.Length) : tb.Text.Length;
+                tb.TextChanged += delegate { askText = tb.Text; };
+                tb.KeyUp += delegate { askSel = tb.SelectionStart; };
+                tb.MouseUp += delegate { askSel = tb.SelectionStart; };
+                Action done = () =>
+                {
+                    if (Files.Stamp(path) != askStamp) { Say("That profile changed meanwhile: nothing was done.", true); StopAsking(); return; }
+                    string nm = tb.Text.Trim();
+                    if (rename && (nm.Length == 0 || nm == name)) { StopAsking(); return; }
                     if (nm.Length == 0) nm = "Profile " + n;
-                }
-                var r = Command("profile save " + n + " " + nm, true, "Loopscape needs to be running to save a profile.");
-                if (r.Ok) { Say("Saved " + nm + ".", false); RebuildSoon(); }
-            });
-            save.Name = "profile:" + n + ":save";
-            buttons.Add(save);
-            if (p != null)
-            {
-                var rename = Button("Rename", delegate
+                    StopAsking();
+                    if (rename) { if (Command("profile rename " + n + " " + nm, true, "Loopscape needs to be running to rename a profile.").Ok) Say("Renamed to " + nm + ".", false); }
+                    else if (Command("profile save " + n + " " + nm, true, "Loopscape needs to be running to save a profile.").Ok) Say("Saved " + nm + ".", false);
+                };
+                tb.KeyDown += (s, e) =>
                 {
-                    modal++;
-                    string nm = Ask.Text(this, "Rename profile", "A new name:", name, 32);
-                    modal--;
-                    if (string.IsNullOrEmpty(nm)) return;
-                    if (Command("profile rename " + n + " " + nm, true, "Loopscape needs to be running to rename a profile.").Ok) RebuildSoon();
-                });
-                rename.Name = "profile:" + n + ":rename";
-                var del = Button("Delete", delegate
-                {
-                    if (!Confirm("Delete " + name + "?", "Delete " + name + "? This can't be undone.")) return;
-                    if (Command("profile delete " + n, true, "Loopscape needs to be running to delete a profile.").Ok) RebuildSoon();
-                });
-                del.Name = "profile:" + n + ":delete";
-                buttons.Add(rename);
-                buttons.Add(del);
+                    if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; done(); }
+                    else if (e.KeyCode == Keys.Escape) { e.SuppressKeyPress = true; StopAsking(); }
+                };
+                var ok = Button(rename ? "Rename" : "Save", delegate { if (unchecked(Environment.TickCount - askAt) >= 400) done(); });
+                ok.Primary = true;
+                ok.Name = "profile:" + n + ":name:yes";
+                ok.AccessibleName = (rename ? "Rename " : "Save ") + (rename ? name : "profile " + n);
+                var no = Button("Cancel", delegate { StopAsking(); });
+                no.Name = "profile:" + n + ":cancel";
+                buttons.Add(tb);
+                buttons.Add(ok);
+                buttons.Add(no);
             }
-            foreach (var b in buttons) { b.Location = new Point(bx, 0); box.Controls.Add(b); bx += b.Width + Theme.Px(8); }
+            else
+            {
+                if (p != null)
+                {
+                    var load = Button("Load", delegate
+                    {
+                        var r = Command("profile load " + n, false, "Loopscape needs to be running to load a profile.");
+                        if (r.Ok) { Say("Loaded " + name + ".", false); Reload(); RebuildSoon(); }
+                    });
+                    load.Primary = true;
+                    load.Name = "profile:" + n + ":load";
+                    buttons.Add(load);
+                }
+                var save = Button(p == null ? "Save here" : "Save", delegate { AskInRow(n, p == null ? "name" : "overwrite", "profile:" + n + ":save"); });
+                save.Name = "profile:" + n + ":save";
+                buttons.Add(save);
+                if (p != null)
+                {
+                    var rename = Button("Rename", delegate { AskInRow(n, "rename", "profile:" + n + ":rename"); });
+                    rename.Name = "profile:" + n + ":rename";
+                    var del = Button("Delete", delegate { AskInRow(n, "delete", "profile:" + n + ":delete"); });
+                    del.Name = "profile:" + n + ":delete";
+                    buttons.Add(rename);
+                    buttons.Add(del);
+                }
+            }
+            int bx = 0;
+            foreach (var b in buttons) { b.Location = new Point(bx, b.Top); box.Controls.Add(b); bx += b.Width + Theme.Px(8); }
             box.Width = bx - Theme.Px(8);
-            Row(name, hint, box, null);
+            int first = content.Controls.Count;
+            var band = asking ? AskBand() : null;
+            Row(label, hint, box, null);
+            if (asking)
+            {
+                // labels and the button strip in the band's colour, and the band behind them (a control added later
+                // goes in front of the ones before it only when sent there)
+                for (int k = first; k < content.Controls.Count; k++)
+                    if (content.Controls[k] is Label || content.Controls[k] == box) content.Controls[k].BackColor = Theme.Hover;
+                band.SendToBack();
+            }
         }
         y += Theme.Px(10);
         AddText("Keeps your wallpaper, widget settings and widget positions.", Theme.Sub);
     }
 
-    bool Confirm(string title, string question)
+    // The row that's asking sits on a lighter band, so it reads as one question with its answers
+    Control AskBand()
     {
-        modal++;
-        bool yes = Ask.Yes(this, title, question);
-        modal--;
-        return yes;
+        var band = new BandPanel { Location = new Point(x0 - Theme.Px(10), y + Theme.Px(2)), Size = new Size(width + Theme.Px(20), Theme.Px(54)) };
+        content.Controls.Add(band);
+        return band;
+    }
+    class BandPanel : Panel
+    {
+        public BandPanel() { DoubleBuffered = true; BackColor = Theme.Back; }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Theme.Smooth(e.Graphics);
+            using (var p = Theme.Round(new Rectangle(0, 0, Width - 1, Height - 1), Theme.Px(8)))
+            using (var b = new SolidBrush(Theme.Hover)) e.Graphics.FillPath(b, p);
+        }
     }
 
     // ================= About =================
