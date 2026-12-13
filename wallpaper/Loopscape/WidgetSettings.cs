@@ -155,6 +155,8 @@ static partial class Loopscape
 
     static void ApplyWidgetSetting(string key, string value)
     {
+        // Loopscape's own: it watches Settings.inc
+        if (key.StartsWith("Wall", StringComparison.OrdinalIgnoreCase) || key.Equals("TextColorMode", StringComparison.OrdinalIgnoreCase)) return;
         var on = RunningWidgets();
         Func<string, bool> isOn = w => on.Contains("Loopscape\\" + w);
         var b = new StringBuilder();
@@ -180,9 +182,6 @@ static partial class Loopscape
             if (b.Length > 0) RainmeterBang(b.ToString());
             return;
         }
-        // Loopscape's own: it watches Settings.inc
-        if (key.StartsWith("Wall", StringComparison.OrdinalIgnoreCase) || key.Equals("TextColorMode", StringComparison.OrdinalIgnoreCase)) return;
-
         // Everything else is a variable the widgets use with DynamicVariables: set it and redraw (twice: their panel
         // and pills come before the text they wrap)
         if (key.Equals("DateFormat", StringComparison.OrdinalIgnoreCase) && isOn("Clock"))

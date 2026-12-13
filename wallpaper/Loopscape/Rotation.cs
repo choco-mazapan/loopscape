@@ -54,23 +54,24 @@ static partial class Loopscape
         foreach (string s in Get("exclude", "").Split(new[] { ',', ';', '|' }, StringSplitOptions.RemoveEmptyEntries)) set.Add(s.Trim());
         return set;
     }
-    static List<string> StyleList(string key) { return StyleList(key, true); }
+    static IReadOnlyList<string> StyleList(string key) { return StyleList(key, true); }
 
     // StyleList checks every listed style on disk, and one pass of the main loop asks for the same lists several times
     // (playback, the night window, the status for the widgets). Each list is worked out once per pass and reused until
     // ForgetStyleLists, which the main loop calls at the start of every pass and LoadConfig calls after a settings
-    // change, so a style that was downloaded, added or deleted counts from the next pass on.
+    // change, so a style that was downloaded, added or deleted counts from the next pass on. The cached list itself is
+    // handed out, read-only (ForgetStyleLists drops lists, it never changes one).
     static readonly Dictionary<string, List<string>> styleLists = new Dictionary<string, List<string>>();
     static void ForgetStyleLists() { lock (styleLists) styleLists.Clear(); }
-    static List<string> StyleList(string key, bool applyExclude)
+    static IReadOnlyList<string> StyleList(string key, bool applyExclude)
     {
         string id = key + (applyExclude ? "|x" : "|all");
         List<string> known;
         lock (styleLists)
-            if (styleLists.TryGetValue(id, out known)) return new List<string>(known);
+            if (styleLists.TryGetValue(id, out known)) return known;
         var found = FindStyles(key, applyExclude);
         lock (styleLists) styleLists[id] = found;
-        return new List<string>(found);
+        return found;
     }
     static List<string> FindStyles(string key, bool applyExclude)
     {
@@ -79,8 +80,12 @@ static partial class Loopscape
         {
             string s = Environment.ExpandEnvironmentVariables(item.Trim());
             if (s.Length == 0) continue;
-            string p = File.Exists(s) ? s : Path.Combine(Dir, "styles", s + ".mp4");
-            if (File.Exists(p)) vids.Add(p);
+            if (File.Exists(s)) vids.Add(s);
+            else
+            {
+                string p = Path.Combine(Dir, "styles", s + ".mp4");
+                if (File.Exists(p)) vids.Add(p);
+            }
         }
         if (!applyExclude) return vids;
         var ex = Excluded();

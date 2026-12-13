@@ -265,7 +265,6 @@ class SettingsForm : Form
     [StructLayout(LayoutKind.Sequential)] struct MONITORINFO { public int cbSize; public RECT rcMonitor, rcWork; public int dwFlags; }
     [DllImport("user32.dll")] static extern IntPtr MonitorFromRect(ref RECT r, int flags);
     [DllImport("user32.dll")] static extern bool GetMonitorInfo(IntPtr monitor, ref MONITORINFO info);
-    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int cx, int cy, int flags);
     [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr hwnd);
     // (asked of Windows itself: while it maximizes or restores, WindowState still says what it was)
     bool Zoomed { get { return IsHandleCreated && IsZoomed(Handle); } }
@@ -352,19 +351,21 @@ class SettingsForm : Form
         searchIndex = null;   // (pages may read differently now)
     }
 
+    // the files whose changes the window shows (the last is the styles folder), checked every second
+    string[] watched;
     string[] Watched()
     {
-        return new[] {
+        return watched ?? (watched = new[] {
             Files.Inc, Files.Ini, Path.Combine(Files.State, "wallstatus.txt"), Path.Combine(Files.State, "updatestatus.txt"),
             Path.Combine(Files.Res, "Profile1.ini"), Path.Combine(Files.Res, "Profile2.ini"), Path.Combine(Files.Res, "Profile3.ini"),
-            Path.Combine(Files.Res, "ColorSets.txt"), Path.Combine(Files.Colors, "colors.txt"), Files.Styles };
+            Path.Combine(Files.Res, "ColorSets.txt"), Path.Combine(Files.Colors, "colors.txt"), Files.Styles });
     }
     bool RememberStamps()
     {
         bool changed = false;
         foreach (string p in Watched())
         {
-            long s = Directory.Exists(p) ? Directory.GetLastWriteTimeUtc(p).Ticks : Files.Stamp(p);
+            long s = p != Files.Styles ? Files.Stamp(p) : Directory.Exists(p) ? Directory.GetLastWriteTimeUtc(p).Ticks : 0;
             long old;
             if (!stamps.TryGetValue(p, out old) || old != s) changed = true;
             stamps[p] = s;
@@ -623,10 +624,16 @@ class SettingsForm : Form
     }
     static void DisposeMenus(Control c)
     {
+        var menus = new List<ContextMenuStrip>();
+        CollectMenus(c, menus);
+        foreach (var m in menus) m.Dispose();
+    }
+    static void CollectMenus(Control c, List<ContextMenuStrip> into)
+    {
         foreach (Control k in c.Controls)
         {
-            if (k.ContextMenuStrip != null) k.ContextMenuStrip.Dispose();
-            if (k.HasChildren) DisposeMenus(k);
+            if (k.ContextMenuStrip != null && !into.Contains(k.ContextMenuStrip)) into.Add(k.ContextMenuStrip);
+            if (k.HasChildren) CollectMenus(k, into);
         }
     }
 
@@ -806,6 +813,11 @@ class SettingsForm : Form
         content.SuspendLayout();
         var old = new List<Control>();
         foreach (Control c in content.Controls) old.Add(c);
+        // right-click menus aren't child controls, so disposing the page doesn't free them. Afterwards, not now: this
+        // rebuild may run from one of their own clicks.
+        var menus = new List<ContextMenuStrip>();
+        CollectMenus(content, menus);
+        if (menus.Count > 0 && IsHandleCreated) BeginInvoke((MethodInvoker)delegate { foreach (var m in menus) m.Dispose(); });
         content.Controls.Clear();
         foreach (Control c in old) c.Dispose();
         content.AutoScrollPosition = Point.Empty;
@@ -1179,8 +1191,8 @@ class SettingsForm : Form
         {
             var tiles = new List<Tile>();
             foreach (string s in group.List)
-                if (StyleInfo.OnDisk(s) || cat.Contains(s)) tiles.Add(StyleTile(s, mode, ex, ts, null));
-            if (group.Extra != null && StyleInfo.OnDisk(group.Extra)) tiles.Add(StyleTile(group.Extra, mode, ex, ts, null));
+                if (StyleInfo.OnDisk(s) || cat.Contains(s)) tiles.Add(StyleTile(s, mode, ex, ts));
+            if (group.Extra != null && StyleInfo.OnDisk(group.Extra)) tiles.Add(StyleTile(group.Extra, mode, ex, ts));
             if (tiles.Count == 0) continue;
             Heading(group.Head);
             Grid(tiles);
@@ -1192,7 +1204,7 @@ class SettingsForm : Form
             Heading("More styles");
             AddText("Not in rotation. Pick one to play it.", Theme.Sub);
             var tiles = new List<Tile>();
-            foreach (string s in yours) tiles.Add(StyleTile(s, mode, ex, ts, null));
+            foreach (string s in yours) tiles.Add(StyleTile(s, mode, ex, ts));
             Grid(tiles);
         }
     }
@@ -1211,7 +1223,7 @@ class SettingsForm : Form
         }
     }
 
-    Tile StyleTile(string id, string mode, HashSet<string> ex, Size ts, string image)
+    Tile StyleTile(string id, string mode, HashSet<string> ex, Size ts)
     {
         bool inRotation = StyleInfo.Builtin(id);
         bool here = id == "rotate" || StyleInfo.OnDisk(id);
@@ -1219,7 +1231,7 @@ class SettingsForm : Form
         {
             Name = "style:" + id,
             Title = StyleInfo.Pretty(id),
-            ImagePath = image ?? StillOf(id),
+            ImagePath = StillOf(id),
             Selected = id == mode,
             Faded = ex.Contains(id),
             Struck = ex.Contains(id),

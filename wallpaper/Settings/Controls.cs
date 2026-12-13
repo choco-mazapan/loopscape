@@ -898,13 +898,16 @@ class Switch : Drawn
     }
 }
 
-// Thumbnails, read from disk on a worker thread and shrunk once, so the window opens at once
+// Thumbnails, read from disk on a worker thread and shrunk once, so the window opens at once. Keyed by path and
+// last-write time, so a picture that is made again shows the new one; only the newest version of each is kept.
 static class Thumbs
 {
     static readonly Dictionary<string, Image> done = new Dictionary<string, Image>(StringComparer.OrdinalIgnoreCase);
+    static readonly Dictionary<string, string> newest = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);   // path -> key
     static readonly HashSet<string> queued = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     public static Control Owner;   // told to redraw when one is ready
     public static Size Max = new Size(320, 180);
+    static int redrawPending;   // pictures finishing together share one redraw
 
     public static Image Get(string path)
     {
@@ -916,6 +919,7 @@ static class Thumbs
             Image img;
             if (done.TryGetValue(key, out img)) return img;
             if (!queued.Add(key)) return null;
+            newest[path] = key;
         }
         ThreadPool.QueueUserWorkItem(delegate
         {
@@ -938,10 +942,20 @@ static class Thumbs
                     }
             }
             catch { }
-            lock (done) done[key] = small;
+            lock (done)
+            {
+                queued.Remove(key);
+                string latest;
+                if (!newest.TryGetValue(path, out latest) || latest != key) return;   // a newer version was asked for meanwhile
+                // drop the older versions (whoever still draws one keeps it until it lets go)
+                var old = new List<string>();
+                foreach (string k in done.Keys) if (k != key && k.StartsWith(path + "|", StringComparison.OrdinalIgnoreCase)) old.Add(k);
+                foreach (string k in old) done.Remove(k);
+                done[key] = small;
+            }
             var o = Owner;
-            if (small != null && o != null && o.IsHandleCreated)
-                try { o.BeginInvoke((MethodInvoker)delegate { o.Invalidate(true); }); } catch { }
+            if (small != null && o != null && o.IsHandleCreated && Interlocked.Exchange(ref redrawPending, 1) == 0)
+                try { o.BeginInvoke((MethodInvoker)delegate { redrawPending = 0; o.Invalidate(true); }); } catch { redrawPending = 0; }
         });
         return null;
     }
@@ -1178,11 +1192,6 @@ class Choice : ComboBox
         Marks.Draw(g, text, mark, Font, new Rectangle(Theme.Px(6) + 1, 0, Width - bw - Theme.Px(6), Height),
                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
         PaintFrame(g);
-    }
-    void PaintFrame()
-    {
-        try { using (var g = Graphics.FromHwnd(Handle)) PaintFrame(g); }
-        catch { }
     }
     void PaintFrame(Graphics g)
     {
