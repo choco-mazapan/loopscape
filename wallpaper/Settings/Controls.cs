@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.Drawing.Text;
 using System.IO;
 using System.Threading;
@@ -16,8 +17,11 @@ static class Theme
     public static readonly Color Side = Color.FromArgb(20, 22, 26);
     public static readonly Color Card = Color.FromArgb(37, 40, 47);
     public static readonly Color Hover = Color.FromArgb(48, 52, 61);
-    public static readonly Color Selected = Color.FromArgb(44, 62, 104);
-    public static readonly Color Accent = Color.FromArgb(96, 146, 255);
+    // The accent follows the wallpaper (SetAccentFrom): the button, switch and selection colour. Blue until a picture
+    // gives one, and for a picture without a clear colour. Selected is a card tinted with it.
+    public static readonly Color DefaultAccent = Color.FromArgb(96, 146, 255);
+    public static Color Accent = DefaultAccent;
+    public static Color Selected = Mix(Card, DefaultAccent, 0.2f);
     public static readonly Color Text = Color.FromArgb(236, 238, 242);
     public static readonly Color Sub = Color.FromArgb(150, 156, 168);
     public static readonly Color Faint = Color.FromArgb(95, 100, 110);
@@ -29,6 +33,78 @@ static class Theme
     // text on the accent colour (6:1; white on it is under 3:1), and a hint on a selected tile (5.9:1)
     public static readonly Color OnAccent = Color.FromArgb(20, 22, 26);
     public static readonly Color SubOnSelected = Color.FromArgb(188, 195, 207);
+
+    public static Color Mix(Color a, Color b, float k)
+    {
+        return Color.FromArgb((int)(a.R + (b.R - a.R) * k), (int)(a.G + (b.G - a.G) * k), (int)(a.B + (b.B - a.B) * k));
+    }
+
+    // The wallpaper's most colourful hue, made light enough for dark text on it (OnAccent at 6:1 or more) and for a
+    // ring on the dark cards. Null if the picture has no clear colour (then the blue stays). Returns whether it changed.
+    public static bool SetAccentFrom(Bitmap img)
+    {
+        Color c = DefaultAccent;
+        if (img != null)
+        {
+            Color? found = null;
+            try { found = PickAccent(img); } catch { }
+            if (found.HasValue) c = found.Value;
+        }
+        if (c == Accent) return false;
+        Accent = c;
+        Selected = Mix(Card, c, 0.2f);
+        return true;
+    }
+    static Color? PickAccent(Bitmap img)
+    {
+        // 12 hue buckets, each pixel weighted by how colourful it is (saturated, neither near black nor near white)
+        var weight = new float[12]; var r = new float[12]; var gr = new float[12]; var b = new float[12];
+        float total = 0;
+        const int nx = 16, ny = 9;
+        for (int i = 0; i < nx; i++)
+            for (int j = 0; j < ny; j++)
+            {
+                var p = img.GetPixel((2 * i + 1) * img.Width / (2 * nx), (2 * j + 1) * img.Height / (2 * ny));
+                // chroma (not HSL saturation, which calls near-black noise fully saturated)
+                float chroma = (Math.Max(p.R, Math.Max(p.G, p.B)) - Math.Min(p.R, Math.Min(p.G, p.B))) / 255f;
+                float w = chroma * Math.Max(0, 1 - Math.Abs(p.GetBrightness() - 0.5f) * 1.7f);
+                int k = (int)(p.GetHue() / 30) % 12;
+                weight[k] += w; r[k] += p.R * w; gr[k] += p.G * w; b[k] += p.B * w; total += w;
+            }
+        int best = 0;
+        for (int k = 1; k < 12; k++) if (weight[k] > weight[best]) best = k;
+        if (total < 4 || weight[best] < 2) return null;   // a grey or nearly grey picture
+        var avg = Color.FromArgb((int)(r[best] / weight[best]), (int)(gr[best] / weight[best]), (int)(b[best] / weight[best]));
+        float h = avg.GetHue(), sat = Math.Max(0.45f, Math.Min(0.85f, avg.GetSaturation()));
+        // the lightest needed for 6:1 against OnAccent, no lighter than that unless the picture's own colour is
+        for (float lt = Math.Max(0.55f, avg.GetBrightness()); lt <= 0.86f; lt += 0.01f)
+        {
+            var c = FromHsl(h, sat, lt);
+            if (Contrast(c, OnAccent) >= 6) return c;
+        }
+        return FromHsl(h, sat, 0.86f);
+    }
+    public static Color FromHsl(float h, float s, float l)
+    {
+        float q = l < 0.5f ? l * (1 + s) : l + s - l * s, p = 2 * l - q, hh = h / 360f;
+        Func<float, int> ch = tc =>
+        {
+            tc = tc < 0 ? tc + 1 : tc > 1 ? tc - 1 : tc;
+            float v = tc < 1f / 6 ? p + (q - p) * 6 * tc : tc < 0.5f ? q : tc < 2f / 3 ? p + (q - p) * (2f / 3 - tc) * 6 : p;
+            return (int)Math.Round(Math.Max(0, Math.Min(1, v)) * 255);
+        };
+        return Color.FromArgb(ch(hh + 1f / 3), ch(hh), ch(hh - 1f / 3));
+    }
+    static double Luminance(Color c)
+    {
+        Func<int, double> f = v => { double x = v / 255.0; return x <= 0.03928 ? x / 12.92 : Math.Pow((x + 0.055) / 1.055, 2.4); };
+        return 0.2126 * f(c.R) + 0.7152 * f(c.G) + 0.0722 * f(c.B);
+    }
+    static double Contrast(Color a, Color b)
+    {
+        double x = Luminance(a), y = Luminance(b);
+        return (Math.Max(x, y) + 0.05) / (Math.Min(x, y) + 0.05);
+    }
 
     public static float Scale = 1;
     public static int Px(float logical) { return (int)Math.Round(logical * Scale); }
@@ -627,17 +703,7 @@ class AnimatedLogo : Control
     }
     static Color Lift(Color c)
     {
-        float h = c.GetHue(), s = Math.Min(1f, c.GetSaturation() * 1.3f), l = Math.Max(0.6f, Math.Min(0.85f, c.GetBrightness() * 1.15f));
-        // HSL back to RGB
-        float q = l < 0.5f ? l * (1 + s) : l + s - l * s, p = 2 * l - q;
-        Func<float, int> ch = tc =>
-        {
-            tc = tc < 0 ? tc + 1 : tc > 1 ? tc - 1 : tc;
-            float v = tc < 1f / 6 ? p + (q - p) * 6 * tc : tc < 0.5f ? q : tc < 2f / 3 ? p + (q - p) * (2f / 3 - tc) * 6 : p;
-            return (int)Math.Round(Math.Max(0, Math.Min(1, v)) * 255);
-        };
-        float hh = h / 360f;
-        return Color.FromArgb(ch(hh + 1f / 3), ch(hh), ch(hh - 1f / 3));
+        return Theme.FromHsl(c.GetHue(), Math.Min(1f, c.GetSaturation() * 1.3f), Math.Max(0.6f, Math.Min(0.85f, c.GetBrightness() * 1.15f)));
     }
 
     void PaintInk(Graphics g, GraphicsPath p, float t)
@@ -905,6 +971,7 @@ static class Thumbs
     static readonly Dictionary<string, Image> done = new Dictionary<string, Image>(StringComparer.OrdinalIgnoreCase);
     static readonly Dictionary<string, string> newest = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);   // path -> key
     static readonly HashSet<string> queued = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    static readonly Dictionary<string, KeyValuePair<int, string>> dated = new Dictionary<string, KeyValuePair<int, string>>(StringComparer.OrdinalIgnoreCase);
     public static Control Owner;   // told to redraw when one is ready
     public static Size Max = new Size(320, 180);
     static int redrawPending;   // pictures finishing together share one redraw
@@ -912,8 +979,21 @@ static class Thumbs
     public static Image Get(string path)
     {
         if (string.IsNullOrEmpty(path)) return null;
-        string key = path;
-        try { key = path + "|" + File.GetLastWriteTimeUtc(path).Ticks; } catch { }
+        // the file's date (a picture made again under the same name gets a new key): asked at most once a second per
+        // picture, not on every paint of every tile
+        string key;
+        int t = Environment.TickCount;
+        lock (done)
+        {
+            KeyValuePair<int, string> seen;
+            if (dated.TryGetValue(path, out seen) && unchecked(t - seen.Key) < 1000) key = seen.Value;
+            else
+            {
+                key = path;
+                try { key = path + "|" + File.GetLastWriteTimeUtc(path).Ticks; } catch { }
+                dated[path] = new KeyValuePair<int, string>(t, key);
+            }
+        }
         lock (done)
         {
             Image img;
@@ -961,11 +1041,27 @@ static class Thumbs
     }
 
     // Draws img to fill r (cropped to its shape), rounded
-    public static void DrawCover(Graphics g, Image img, Rectangle r, int radius, int alpha)
+    // grey: in shades of grey (a style left out of the rotation). Each faded/grey look's drawing settings are made once.
+    static readonly Dictionary<int, ImageAttributes> looks = new Dictionary<int, ImageAttributes>();
+    static ImageAttributes Look(int alpha, bool grey)
+    {
+        int k = alpha * 2 + (grey ? 1 : 0);
+        ImageAttributes ia;
+        if (looks.TryGetValue(k, out ia)) return ia;
+        var cm = grey ? new ColorMatrix(new[] {
+                     new[] { .3f, .3f, .3f, 0, 0 }, new[] { .59f, .59f, .59f, 0, 0 }, new[] { .11f, .11f, .11f, 0, 0 },
+                     new[] { 0f, 0, 0, 1, 0 }, new[] { 0f, 0, 0, 0, 1 } })
+                      : new ColorMatrix();
+        cm.Matrix33 = alpha / 255f;
+        ia = new ImageAttributes();
+        ia.SetColorMatrix(cm);
+        return looks[k] = ia;
+    }
+    public static void DrawCover(Graphics g, Image img, Rectangle r, int radius, int alpha, bool grey = false)
     {
         using (var clip = Theme.Round(r, radius))
         {
-            var old = g.Clip;
+            var old = g.Clip;   // (a copy: disposed below)
             g.SetClip(clip, CombineMode.Intersect);
             if (img == null)
                 using (var b = new SolidBrush(Color.FromArgb(30, 32, 38))) g.FillRectangle(b, r);
@@ -974,19 +1070,11 @@ static class Thumbs
                 float f = Math.Max((float)r.Width / img.Width, (float)r.Height / img.Height);
                 float w = img.Width * f, h = img.Height * f;
                 var dest = new RectangleF(r.X + (r.Width - w) / 2, r.Y + (r.Height - h) / 2, w, h);
-                if (alpha >= 255) g.DrawImage(img, dest);
-                else
-                {
-                    var cm = new System.Drawing.Imaging.ColorMatrix();
-                    cm.Matrix33 = alpha / 255f;
-                    using (var ia = new System.Drawing.Imaging.ImageAttributes())
-                    {
-                        ia.SetColorMatrix(cm);
-                        g.DrawImage(img, Rectangle.Round(dest), 0, 0, img.Width, img.Height, GraphicsUnit.Pixel, ia);
-                    }
-                }
+                if (alpha >= 255 && !grey) g.DrawImage(img, dest);
+                else g.DrawImage(img, Rectangle.Round(dest), 0, 0, img.Width, img.Height, GraphicsUnit.Pixel, Look(alpha, grey));
             }
             g.Clip = old;
+            old.Dispose();
         }
     }
 }
@@ -996,11 +1084,14 @@ class Tile : Drawn
 {
     public string ImagePath;
     public string Title, Note;
-    public bool Selected, Faded, Struck;
+    public bool Selected, Faded, Struck;   // Struck: a style left out of the rotation (its picture in grey)
+    public bool Playing;        // the style on screen now: a "Playing" label in the accent colour
     public string[] Swatches;   // hex colours drawn as dots on the picture
     public string Badge;        // a small label in the picture's corner ("Download", "On")
     public bool Compact;        // one line: a small picture with the name beside it (a choice that leads to more below)
     public string Mark;         // a search: marked in the name and the note (Marks)
+    // the text keeps the lift's shift (TextRenderer ignores the Graphics transform unless told)
+    const TextFormatFlags Keep = TextFormatFlags.PreserveGraphicsTranslateTransform;
     public Tile(int w, int h) { Size = new Size(w, h); Font = Theme.Body; TabStop = true; }
 
     // the height of a tile's name, and of its note
@@ -1012,6 +1103,15 @@ class Tile : Drawn
         var g = e.Graphics;
         Theme.Smooth(g);
         int pad = Theme.Px(6), rad = Theme.Px(8);
+        // Under the mouse a picture tile lifts a little: it's drawn lift pixels higher over a soft shadow (at rest it
+        // sits lift pixels down, so the tile's size doesn't change)
+        int lift = Compact ? 0 : Theme.Px(3);
+        bool up = hot && lift > 0;
+        int Height = this.Height - lift;   // (the tile's drawn height, in what follows)
+        if (up)
+            using (var p = Theme.Round(new Rectangle(Theme.Px(2), lift, Width - 1 - Theme.Px(4), Height - 1), rad))
+            using (var b = new SolidBrush(Color.FromArgb(110, 0, 0, 0))) g.FillPath(b, p);
+        else g.TranslateTransform(0, lift);
         var r = new Rectangle(0, 0, Width - 1, Height - 1);
         Color fill = Selected ? Theme.Selected : hot ? Theme.Hover : Theme.Card;
         using (var p = Theme.Round(r, rad))
@@ -1019,12 +1119,16 @@ class Tile : Drawn
         if (Selected)
             using (var p = Theme.Round(new Rectangle(1, 1, Width - 3, Height - 3), rad))
             using (var pen = new Pen(Theme.Accent, Theme.Px(2))) g.DrawPath(pen, p);
+        else if (up)   // a thin edge in the accent colour
+            using (var p = Theme.Round(new Rectangle(0, 0, Width - 1, Height - 1), rad))
+            using (var pen = new Pen(Color.FromArgb(150, Theme.Accent), Theme.Px(1))) g.DrawPath(pen, p);
         // focus: its own ring inside, so it shows on the selected tile too
         if (Focused && ShowFocusCues)
             using (var p = Theme.Round(new Rectangle(Theme.Px(3), Theme.Px(3), Width - 1 - Theme.Px(6), Height - 1 - Theme.Px(6)), rad - Theme.Px(2)))
             using (var pen = new Pen(Color.White, Theme.Px(1.5f))) g.DrawPath(pen, p);
-        // a widget that's off keeps a readable name: only its picture fades. A style left out is struck through and dimmed.
-        Color titleColor = Struck ? Theme.Sub : Theme.Text;
+        // a widget that's off keeps a readable name: only its picture fades. A style left out: its picture in faded
+        // grey, its name dimmed.
+        Color titleColor = !Struck ? Theme.Text : Selected ? Theme.SubOnSelected : Theme.Sub;
         if (Compact)
         {
             int ph = Height - 2 * pad, pw = ph * 4 / 3;
@@ -1032,7 +1136,7 @@ class Tile : Drawn
             Thumbs.DrawCover(g, Thumbs.Get(ImagePath), small, Theme.Px(4), Faded ? 120 : 255);
             var cr = new Rectangle(small.Right + Theme.Px(8), 0, Width - small.Right - Theme.Px(14), Height);
             // a long name wraps to a second line rather than being cut off
-            var flags = TextFormatFlags.Left | TextFormatFlags.NoPrefix | TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis;
+            var flags = TextFormatFlags.Left | TextFormatFlags.NoPrefix | Keep | TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis;
             var need = TextRenderer.MeasureText(g, Title ?? "", Font, new Size(cr.Width, int.MaxValue), flags);
             int th = Math.Min(need.Height, cr.Height);
             cr = new Rectangle(cr.X, (Height - th) / 2, cr.Width, th);
@@ -1042,7 +1146,7 @@ class Tile : Drawn
         }
         int textH = TitleH + (Note != null ? NoteH : 0);
         var pic = new Rectangle(pad, pad, Width - 2 * pad, Height - 2 * pad - textH);
-        Thumbs.DrawCover(g, Thumbs.Get(ImagePath), pic, Theme.Px(5), Faded ? 120 : 255);
+        Thumbs.DrawCover(g, Thumbs.Get(ImagePath), pic, Theme.Px(5), Struck ? 90 : Faded ? 120 : 255, Struck);
         if (Swatches != null && Swatches.Length > 0)
         {
             int d = Theme.Px(14), gap = Theme.Px(4);
@@ -1054,26 +1158,26 @@ class Tile : Drawn
                 x += d + gap;
             }
         }
-        if (Badge != null)
+        string badge = !Playing ? Badge : Badge != null ? "\u2713 Playing (" + Badge.ToLowerInvariant() + ")" : "\u2713 Playing";
+        if (badge != null)
         {
-            var sz = TextRenderer.MeasureText(Badge, Theme.Small);
+            var sz = TextRenderer.MeasureText(badge, Theme.Small);
             var br = new Rectangle(pic.X + Theme.Px(6), pic.Y + Theme.Px(6), sz.Width + Theme.Px(6), sz.Height + Theme.Px(2));
             using (var p = Theme.Round(br, Theme.Px(4)))
-            using (var b = new SolidBrush(Color.FromArgb(200, 15, 16, 20))) g.FillPath(b, p);
-            TextRenderer.DrawText(g, Badge, Theme.Small, br, Theme.Text, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+            using (var b = new SolidBrush(Playing ? Theme.Accent : Color.FromArgb(200, 15, 16, 20))) g.FillPath(b, p);
+            TextRenderer.DrawText(g, badge, Theme.Small, br, Playing ? Theme.OnAccent : Theme.Text, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | Keep);
         }
         var tr = new Rectangle(pad + Theme.Px(2), pic.Bottom + Theme.Px(4), Width - 2 * pad - Theme.Px(4), TitleH - Theme.Px(6));
-        Font f = Struck ? new Font(Font, FontStyle.Strikeout) : Font;
+        Font f = Font;
         TextRenderer.DrawText(g, Title ?? "", f, tr, titleColor,
-                              TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
-        Marks.Draw(g, Title, Mark, f, tr, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
-        if (Struck) f.Dispose();
+                              TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | Keep);
+        Marks.Draw(g, Title, Mark, f, tr, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | Keep);
         if (Note != null)
         {
             var nr = new Rectangle(tr.X, tr.Bottom - Theme.Px(2), tr.Width, NoteH);
             TextRenderer.DrawText(g, Note, Theme.Small, nr, Selected ? Theme.SubOnSelected : Theme.Sub,
-                                  TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
-            Marks.Draw(g, Note, Mark, Theme.Small, nr, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+                                  TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | Keep);
+            Marks.Draw(g, Note, Mark, Theme.Small, nr, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | Keep);
         }
     }
     protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }

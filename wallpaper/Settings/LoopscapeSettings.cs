@@ -224,6 +224,7 @@ class SettingsForm : Form
         if (hi.Outcome == Outcome.Absent) { loopscapeAway = true; Say("Loopscape isn't running: changes are saved and show when it starts.", false); }
         else if (hi.Outcome == Outcome.Error) Say(hi.Text, true);
 
+        UpdateAccent(ReadStamps(), true);
         ShowPage(page);
         poll.Interval = 1000;
         poll.Tick += delegate { Poll(); };
@@ -360,28 +361,70 @@ class SettingsForm : Form
             Path.Combine(Files.Res, "Profile1.ini"), Path.Combine(Files.Res, "Profile2.ini"), Path.Combine(Files.Res, "Profile3.ini"),
             Path.Combine(Files.Res, "ColorSets.txt"), Path.Combine(Files.Colors, "colors.txt"), Files.Styles });
     }
-    bool RememberStamps()
+    // Each watched file's date, read once a second for both the page and the accent colour (Poll)
+    Dictionary<string, long> ReadStamps()
+    {
+        var now = new Dictionary<string, long>();
+        foreach (string p in Watched())
+            now[p] = p != Files.Styles ? Files.Stamp(p) : Directory.Exists(p) ? Directory.GetLastWriteTimeUtc(p).Ticks : 0;
+        return now;
+    }
+    bool RememberStamps() { return RememberStamps(ReadStamps()); }
+    bool RememberStamps(Dictionary<string, long> now)
     {
         bool changed = false;
-        foreach (string p in Watched())
+        foreach (var kv in now)
         {
-            long s = p != Files.Styles ? Files.Stamp(p) : Directory.Exists(p) ? Directory.GetLastWriteTimeUtc(p).Ticks : 0;
             long old;
-            if (!stamps.TryGetValue(p, out old) || old != s) changed = true;
-            stamps[p] = s;
+            if (!stamps.TryGetValue(kv.Key, out old) || old != kv.Value) changed = true;
+            stamps[kv.Key] = kv.Value;
         }
         return changed;
+    }
+
+    // The accent colour follows the wallpaper on screen (Theme.SetAccentFrom), looked at every second: worked out again
+    // when a file that picks the picture changed (force: the settings were just read again), the picture itself
+    // changed, or it's still loading
+    string accentFor, accentWant, accentStamps, accentStill;
+    long accentStillStamp;
+    int accentTries;
+    void UpdateAccent(Dictionary<string, long> now, bool force)
+    {
+        string sig = now[Path.Combine(Files.State, "wallstatus.txt")] + "|" + now[Files.Inc] + "|" + now[Files.Ini] + "|" +
+                     now[Path.Combine(Files.Colors, "colors.txt")];
+        if (!force && sig == accentStamps && (accentStill == null || Files.Stamp(accentStill) == accentStillStamp)) return;
+        string style = PlayingStyle(), still = style.Length > 0 ? StillOf(style) : null;
+        long stamp = still != null ? Files.Stamp(still) : 0;
+        string key = still + "|" + stamp;
+        if (key != accentWant) { accentWant = key; accentTries = 0; }
+        if (key != accentFor)
+        {
+            Bitmap img = null;
+            if (stamp != 0)
+            {
+                img = Thumbs.Get(still) as Bitmap;
+                // still loading: the next look gets it. A picture that hasn't come in 10 seconds won't: blue meanwhile.
+                if (img == null && ++accentTries < 10) return;
+            }
+            accentFor = key;
+            if (Theme.SetAccentFrom(img)) Invalidate(true);
+        }
+        accentStamps = sig; accentStill = still; accentStillStamp = stamp;
     }
 
     // Something changed the files (the tray menu, Loopscape, a widget): show it
     void Poll()
     {
-        if (modal > 0 || dragging || !Visible || WindowState == FormWindowState.Minimized) return;
+        if (!Visible || WindowState == FormWindowState.Minimized) return;
+        var now = ReadStamps();
+        UpdateAccent(now, false);   // (also while typing or in a menu: it only repaints)
+        if (modal > 0 || dragging) return;
         var f = ActiveControl as ComboBox;
         if (f != null && f.DroppedDown) return;
         if (ActiveControl is TextBox) return;
-        if (!RememberStamps()) return;
+        if (!RememberStamps(now)) return;
         Reload();
+        UpdateAccent(now, true);   // (with the settings just read)
         Rebuild();
     }
 
@@ -722,7 +765,7 @@ class SettingsForm : Form
             var r = new Rectangle(0, 0, Width - 1, Height - 1);
             if (Current || hot)
                 using (var p = Theme.Round(r, Theme.Px(6)))
-                using (var b = new SolidBrush(Current ? Theme.Card : Color.FromArgb(30, 33, 39))) g.FillPath(b, p);
+                using (var b = new SolidBrush(Current ? Theme.Selected : Color.FromArgb(30, 33, 39))) g.FillPath(b, p);
             // the page you're on: a filled row and a brighter, heavier name (no marker bar)
             if (Focused && ShowFocusCues)
                 using (var p = Theme.Round(r, Theme.Px(6)))
@@ -1191,8 +1234,8 @@ class SettingsForm : Form
         {
             var tiles = new List<Tile>();
             foreach (string s in group.List)
-                if (StyleInfo.OnDisk(s) || cat.Contains(s)) tiles.Add(StyleTile(s, mode, ex, ts));
-            if (group.Extra != null && StyleInfo.OnDisk(group.Extra)) tiles.Add(StyleTile(group.Extra, mode, ex, ts));
+                if (StyleInfo.OnDisk(s) || cat.Contains(s)) tiles.Add(StyleTile(s, mode, playing, ex, ts));
+            if (group.Extra != null && StyleInfo.OnDisk(group.Extra)) tiles.Add(StyleTile(group.Extra, mode, playing, ex, ts));
             if (tiles.Count == 0) continue;
             Heading(group.Head);
             Grid(tiles);
@@ -1204,7 +1247,7 @@ class SettingsForm : Form
             Heading("More styles");
             AddText("Not in rotation. Pick one to play it.", Theme.Sub);
             var tiles = new List<Tile>();
-            foreach (string s in yours) tiles.Add(StyleTile(s, mode, ex, ts));
+            foreach (string s in yours) tiles.Add(StyleTile(s, mode, playing, ex, ts));
             Grid(tiles);
         }
     }
@@ -1223,8 +1266,9 @@ class SettingsForm : Form
         }
     }
 
-    Tile StyleTile(string id, string mode, HashSet<string> ex, Size ts)
+    Tile StyleTile(string id, string mode, string playing, HashSet<string> ex, Size ts)
     {
+        bool left = ex.Contains(id);
         bool inRotation = StyleInfo.Builtin(id);
         bool here = id == "rotate" || StyleInfo.OnDisk(id);
         var t = new Tile(ts.Width, ts.Height)
@@ -1233,8 +1277,8 @@ class SettingsForm : Form
             Title = StyleInfo.Pretty(id),
             ImagePath = StillOf(id),
             Selected = id == mode,
-            Faded = ex.Contains(id),
-            Struck = ex.Contains(id),
+            Playing = id == playing,
+            Struck = left,
             // only what's out of the ordinary is marked (every day and night style is in the rotation unless left out)
             Badge = !here ? "Download" : inRotation && ex.Contains(id) ? "Left out" : null,
         };
@@ -1374,11 +1418,15 @@ class SettingsForm : Form
         }
         return t;
     }
+    // (parsed once per setting: a page build asks for every style's; a copy, as callers may change it)
+    string choiceText;
+    Dictionary<string, string> choice;
     Dictionary<string, string> ColorChoice()
     {
         string text = Inc("WallColors", "");
         if (text.Length == 0) text = IniValue("colors", "");
-        return ReadChoice(text);
+        if (choice == null || text != choiceText) { choice = ReadChoice(text); choiceText = text; }
+        return new Dictionary<string, string>(choice, StringComparer.OrdinalIgnoreCase);
     }
 
     // A style's custom colours: the chosen ones, else its last ones (WallCustomColors), else the option it uses now
