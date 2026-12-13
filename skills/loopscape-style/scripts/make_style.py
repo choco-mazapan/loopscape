@@ -144,7 +144,7 @@ def check_name(name, styles_dir, force):
     manifest = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", "Loopscape", "styles.json")
     try:
         with open(manifest, encoding="utf-8") as f:
-            taken |= {s["name"] for s in json.load(f)["styles"]}
+            taken |= {s["name"] for s in json.load(f)["styles"] if "name" in s}   # (not the "retired" entries)
     except (OSError, ValueError, KeyError):
         pass
     if name in taken:

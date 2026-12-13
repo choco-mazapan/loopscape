@@ -181,6 +181,8 @@ Click the Loopscape tray icon to open the settings window, or right-click it for
 
 *Update Loopscape* is in the tray menu and in Settings → About.
 
+To hear about new versions without checking yourself, turn on **Settings → About → *Check for updates every week***. Loopscape then tells you from the tray icon when one is out; it installs nothing until you click.
+
 It opens a window that asks GitHub for the newest published release and compares it with your version. If there's a newer one:
 
 1. Press **Update**. Loopscape downloads the release's update installer, `Loopscape-Update-<version>.exe`, which leaves out the videos and is much smaller. Older releases only have the full `Loopscape-Setup-<version>.exe`.
@@ -223,7 +225,7 @@ Loopscape needs no administrator rights, runs no scripts, and doesn't change you
 - [BigDataCloud](https://www.bigdatacloud.com/), only if you choose *Windows location*, to name the place.
 - GitHub, to download styles you pick, and when you choose *Update Loopscape*.
 
-There's no IP-address location lookup, telemetry or automatic update check. Loopscape only looks for a new version when you choose *Update Loopscape*.
+There's no IP-address location lookup or telemetry. Loopscape looks for a new version only when you choose *Update Loopscape*, unless you turn on **Settings → About → *Check for updates every week***: then it asks GitHub about once a week which version is newest and tells you from the tray icon. It never downloads or installs an update until you choose to.
 
 | What | Where | Removed by uninstall |
 |---|---|---|

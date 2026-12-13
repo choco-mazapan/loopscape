@@ -1881,6 +1881,9 @@ class SettingsForm : Form
             if (Command("update", false, "Loopscape needs to be running to update itself.").Ok)
                 Say("Checking for an update: Loopscape shows what it finds.", false);
         }), null);
+        Setting("checkUpdates", "Check for updates every week", "Asks GitHub only; you choose when to install",
+                new[] { "true", "On", "false", "Off" }, () => IniValue("checkUpdates", "false") == "true" ? "true" : "false",
+                v => Set("ini", "checkUpdates", v), null);
 
         Heading("Software");
         Row("Third-party notices", "mpv, Rainmeter, fonts, weather data", Button("Open  ›", delegate { OpenNotices(); }), null);
