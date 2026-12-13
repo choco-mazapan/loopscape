@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.Drawing.Text;
 using System.IO;
 using System.Threading;
@@ -20,7 +21,7 @@ static class Theme
     // gives one, and for a picture without a clear colour. Selected is a card tinted with it.
     public static readonly Color DefaultAccent = Color.FromArgb(96, 146, 255);
     public static Color Accent = DefaultAccent;
-    public static Color Selected = Mix(Color.FromArgb(37, 40, 47), DefaultAccent, 0.2f);
+    public static Color Selected = Mix(Card, DefaultAccent, 0.2f);
     public static readonly Color Text = Color.FromArgb(236, 238, 242);
     public static readonly Color Sub = Color.FromArgb(150, 156, 168);
     public static readonly Color Faint = Color.FromArgb(95, 100, 110);
@@ -970,6 +971,7 @@ static class Thumbs
     static readonly Dictionary<string, Image> done = new Dictionary<string, Image>(StringComparer.OrdinalIgnoreCase);
     static readonly Dictionary<string, string> newest = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);   // path -> key
     static readonly HashSet<string> queued = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    static readonly Dictionary<string, KeyValuePair<int, string>> dated = new Dictionary<string, KeyValuePair<int, string>>(StringComparer.OrdinalIgnoreCase);
     public static Control Owner;   // told to redraw when one is ready
     public static Size Max = new Size(320, 180);
     static int redrawPending;   // pictures finishing together share one redraw
@@ -977,8 +979,21 @@ static class Thumbs
     public static Image Get(string path)
     {
         if (string.IsNullOrEmpty(path)) return null;
-        string key = path;
-        try { key = path + "|" + File.GetLastWriteTimeUtc(path).Ticks; } catch { }
+        // the file's date (a picture made again under the same name gets a new key): asked at most once a second per
+        // picture, not on every paint of every tile
+        string key;
+        int t = Environment.TickCount;
+        lock (done)
+        {
+            KeyValuePair<int, string> seen;
+            if (dated.TryGetValue(path, out seen) && unchecked(t - seen.Key) < 1000) key = seen.Value;
+            else
+            {
+                key = path;
+                try { key = path + "|" + File.GetLastWriteTimeUtc(path).Ticks; } catch { }
+                dated[path] = new KeyValuePair<int, string>(t, key);
+            }
+        }
         lock (done)
         {
             Image img;
@@ -1026,9 +1041,23 @@ static class Thumbs
     }
 
     // Draws img to fill r (cropped to its shape), rounded
-    public static void DrawCover(Graphics g, Image img, Rectangle r, int radius, int alpha) { DrawCover(g, img, r, radius, alpha, false); }
-    // grey: in shades of grey (a style left out of the rotation)
-    public static void DrawCover(Graphics g, Image img, Rectangle r, int radius, int alpha, bool grey)
+    // grey: in shades of grey (a style left out of the rotation). Each faded/grey look's drawing settings are made once.
+    static readonly Dictionary<int, ImageAttributes> looks = new Dictionary<int, ImageAttributes>();
+    static ImageAttributes Look(int alpha, bool grey)
+    {
+        int k = alpha * 2 + (grey ? 1 : 0);
+        ImageAttributes ia;
+        if (looks.TryGetValue(k, out ia)) return ia;
+        var cm = grey ? new ColorMatrix(new[] {
+                     new[] { .3f, .3f, .3f, 0, 0 }, new[] { .59f, .59f, .59f, 0, 0 }, new[] { .11f, .11f, .11f, 0, 0 },
+                     new[] { 0f, 0, 0, 1, 0 }, new[] { 0f, 0, 0, 0, 1 } })
+                      : new ColorMatrix();
+        cm.Matrix33 = alpha / 255f;
+        ia = new ImageAttributes();
+        ia.SetColorMatrix(cm);
+        return looks[k] = ia;
+    }
+    public static void DrawCover(Graphics g, Image img, Rectangle r, int radius, int alpha, bool grey = false)
     {
         using (var clip = Theme.Round(r, radius))
         {
@@ -1042,20 +1071,7 @@ static class Thumbs
                 float w = img.Width * f, h = img.Height * f;
                 var dest = new RectangleF(r.X + (r.Width - w) / 2, r.Y + (r.Height - h) / 2, w, h);
                 if (alpha >= 255 && !grey) g.DrawImage(img, dest);
-                else
-                {
-                    var cm = new System.Drawing.Imaging.ColorMatrix();
-                    if (grey)
-                        cm = new System.Drawing.Imaging.ColorMatrix(new[] {
-                            new[] { .3f, .3f, .3f, 0, 0 }, new[] { .59f, .59f, .59f, 0, 0 }, new[] { .11f, .11f, .11f, 0, 0 },
-                            new[] { 0f, 0, 0, 1, 0 }, new[] { 0f, 0, 0, 0, 1 } });
-                    cm.Matrix33 = alpha / 255f;
-                    using (var ia = new System.Drawing.Imaging.ImageAttributes())
-                    {
-                        ia.SetColorMatrix(cm);
-                        g.DrawImage(img, Rectangle.Round(dest), 0, 0, img.Width, img.Height, GraphicsUnit.Pixel, ia);
-                    }
-                }
+                else g.DrawImage(img, Rectangle.Round(dest), 0, 0, img.Width, img.Height, GraphicsUnit.Pixel, Look(alpha, grey));
             }
             g.Clip = old;
             old.Dispose();
