@@ -581,18 +581,18 @@ static class Render
                     double s = Lerp(Lerp(0.0, 0.25, Smooth(0, 0.15, below)), Lerp(0.82, 1.0, Smooth(0, 0.08, below)), litAmt);
                     if (lit)
                     {
-                        double rip = Math.Sin(TAU * (X * (60 + 20 * k) + Yn * 90 - t * (k + 1)));
+                        double rip = Math.Sin(TAU * (X * (60 + 20 * k) + Yn * 90 - t * 3 * (k + 1)));
                         if (rip > 0.75) s *= 0.90;
                     }
                     R = Lerp(dR, lR, s); G = Lerp(dG, lG, s); B = Lerp(dB, lB, s);
-                    double shadow = Smooth(0.50, 0.66, nA.Sample(X * 0.8 + t, 0.3 + 0.15 * k));
-                    R *= 1 - 0.13 * shadow; G *= 1 - 0.15 * shadow; B *= 1 - 0.10 * shadow;
+                    double shadow = Smooth(0.46, 0.62, nA.Sample(X * 0.8 + 2 * t, 0.3 + 0.15 * k));
+                    R *= 1 - 0.30 * shadow; G *= 1 - 0.33 * shadow; B *= 1 - 0.24 * shadow;
                     double hz = (3 - k) * 0.17;
                     R = Lerp(R, skyR, hz); G = Lerp(G, skyG, hz); B = Lerp(B, skyB, hz);
                     break;
                 }
                 int cwn = (W + Cell - 1) / Cell;
-                int src = ((cx - (int)Math.Floor(t * 2 * cwn)) % cwn + cwn) % cwn;
+                int src = ((cx - (int)Math.Floor(t * cwn)) % cwn + cwn) % cwn;   // (at most a cell a frame: drifts, doesn't flicker)
                 if (Yn > 0.45 && Hash(src, cy, 30) < 0.0015) { R = Lerp(R, 1.0, 0.6); G = Lerp(G, 0.93, 0.6); B = Lerp(B, 0.78, 0.6); }
                 const int L = 8;
                 double bt = BayerT(cx, cy);
@@ -748,10 +748,11 @@ static class Render
                 {
                     double ramp = Math.Floor(X * 12) / 11;
                     R = G = B = ramp * 0.85;
-                    if (Yn > 0.90) { double hue = Frac(X + t); double hr, hg, hb; Palette(SpectrumBand, Lerp(-1.6, 1.3, hue), out hr, out hg, out hb); R = hr * 0.8; G = hg * 0.8; B = hb * 0.8; }
+                    if (Yn > 0.90) { double hue = 0.5 - 0.5 * Math.Cos(TAU * (X + 2 * t)); double hr, hg, hb; Palette(SpectrumBand, Lerp(-1.6, 1.3, hue), out hr, out hg, out hb); R = hr * 0.8; G = hg * 0.8; B = hb * 0.8; }   // (colours there and back: no seam)
                 }
-                double d = Frac(Yn - t);
-                double roll = 1 + 0.22 * Math.Exp(-Math.Pow((d - 0.5) / 0.06, 2));
+                // the bright band rolls down the screen three times a loop, with a fainter dark one after it
+                double d = Frac(Yn - 3 * t);
+                double roll = 1 + 0.38 * Math.Exp(-Math.Pow((d - 0.5) / 0.07, 2)) - 0.10 * Math.Exp(-Math.Pow((d - 0.36) / 0.05, 2));
                 double ex = (X - 0.5) * 2, ey = (Yn - 0.5) * 2;
                 double vig = 1 - 0.30 * Math.Pow(Clamp((ex * ex + ey * ey) / 2), 1.5);
                 double fl = 0.96 + 0.04 * Hash(cy, (int)Math.Floor(Frac(t) * 240), 33);
@@ -763,7 +764,7 @@ static class Render
                 // halftone moon going through its phases, maria texture, earthshine, halo, stars and drifting haze
                 double ax = X * W / H, mx = 0.62 * W / H, my = 0.44, R = 0.30;
                 double dx = (ax - mx) / R, dy = (Yn - my) / R, rr = dx * dx + dy * dy;
-                double haze = Smooth(0.52, 0.78, nB.Sample(X * 0.8 + t, Yn));
+                double haze = Smooth(0.46, 0.72, nB.Sample(X * 0.8 + 3 * t, Yn));
                 double a = 1.25 * Math.Sin(TAU * t);
                 double lum;
                 if (rr < 1)
@@ -774,7 +775,7 @@ static class Render
                     double m2 = nB.Sample(dx * 0.5 + 0.7, 0.5 + dy * 0.45);
                     double alb = 1 - 0.42 * Smooth(0.48, 0.62, m) - 0.12 * Smooth(0.5, 0.7, m2);
                     lum = alb * (0.75 + 0.25 * z) * Smooth(-0.03, 0.12, lit) * (0.6 + 0.4 * Clamp(lit)) + 0.06 * alb;
-                    lum *= 1 - 0.35 * haze;
+                    lum *= 1 - 0.50 * haze;
                 }
                 else
                 {
@@ -782,7 +783,7 @@ static class Render
                     lum = 0.15 * Math.Exp(-d * 4) * (0.55 + 0.45 * Math.Cos(a)) + 0.04 * haze * Math.Exp(-d * 1.5);
                     if (Hash(cx, cy, 31) < 0.010)
                     {
-                        double tw = 0.5 + 0.5 * Math.Sin(TAU * ((1 + (int)(Hash(cx, cy, 32) * 3)) * t + Hash(cx, cy, 34)));
+                        double tw = 0.5 + 0.5 * Math.Sin(TAU * ((4 + (int)(Hash(cx, cy, 32) * 5)) * t + Hash(cx, cy, 34)));
                         lum += (0.10 + 0.25 * Hash(cx, cy, 35)) * (0.4 + 0.6 * tw) * (1 - haze);
                     }
                 }

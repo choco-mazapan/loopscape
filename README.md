@@ -45,6 +45,10 @@ Each style is a 1080p video that loops without a visible jump.
 
 Gradient is also a day style.
 
+![Code rain](screenshots/code-rain.jpg)
+
+**Code rain** draws a city at night in letters, with code falling through it. It isn't part of the day/night rotation: pick it in **Settings → Wallpaper** or the tray menu, and Loopscape downloads it. It's made from [a photo by Rhododendrites](<https://commons.wikimedia.org/wiki/File:Manhattan_at_night_north_of_Rockefeller_Center_(11226).jpg>) and shared under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
+
 ### Night styles
 
 Dark styles rotate in at night.
