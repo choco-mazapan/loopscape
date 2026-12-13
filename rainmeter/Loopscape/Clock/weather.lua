@@ -136,7 +136,8 @@ function Update()
     -- No city set, city not found, Windows location off: say so instead of a blank widget.
     -- Other failures (offline, etc.) keep showing the last good reading.
     local e = t.error or ''
-    if lastDesc and not e:match('[Cc]ity') and not e:match('location') then return lastDesc end
+    -- (a DNS filter blocking the weather won't go away by itself either: the settings window says what to allow)
+    if lastDesc and not e:match('[Cc]ity') and not e:match('location') and not e:match('DNS filter') then return lastDesc end
     if e ~= '' then
       SKIN:Bang('!SetOption', 'MeasureWeatherTemp', 'String', '--')
       SKIN:Bang('!UpdateMeasure', 'MeasureWeatherTemp')
@@ -162,6 +163,8 @@ function Update()
   if fallback then
     via = via .. ' (' .. (WHY[t.locwhy] or WHY.nofix) .. ')'
   end
+  -- Windows found the PC but the city name service is blocked: the city stays empty, the tooltip says why
+  if t.namewhy == 'blocked' then via = via .. ' (a DNS filter blocks the city name)' end
   if fallback ~= pinShown then
 
     setPin(fallback)

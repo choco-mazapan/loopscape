@@ -3,7 +3,8 @@
 // the Windows location service (Windows asks for permission; the city name then comes from BigDataCloud).
 // When Windows has no position (location off, Microsoft's location server blocked, no fix), the weather comes for the
 // typed city instead, with locwhy= off / blocked / nofix (the widget shows a crossed-out pin; the settings window says
-// why). There is no IP-address lookup. Weather: Open-Meteo (free, no API key). All requests are HTTPS.
+// why). Names a DNS filter blocks (location server, city name, weather) go into weatherdns.txt for the settings
+// window to list. There is no IP-address lookup. Weather: Open-Meteo (free, no API key). All requests are HTTPS.
 // Weather is fetched at most once an hour (cached in weathercache.txt); a Windows location at most
 // once a day (lastlocation.txt), a typed city only when it changes (citylocation.txt). "force" skips the caches;
 // "nowcast" (the Rain widget) keeps the cache for 15 minutes only, so the rain for the next hours stays current.
@@ -33,14 +34,22 @@ static class WeatherFetch
 {
     static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
+    // Rainmeter stops this helper after 30 s (Clock.ini Timeout=30000): every wait is cut to what is left of 27 s, so
+    // a slow network still ends in an answer (cached weather or an error) rather than nothing
+    static readonly System.Diagnostics.Stopwatch run = System.Diagnostics.Stopwatch.StartNew();
+    static int Left(int most) { return (int)Math.Max(1000, Math.Min(most, 27000 - run.ElapsedMilliseconds)); }
+
     static string Get(string url)
     {
         var req = (HttpWebRequest)WebRequest.Create(url);
         req.UserAgent = "Loopscape-widget";
-        req.Timeout = 10000;
+        req.Timeout = req.ReadWriteTimeout = Left(10000);
+        string body;
         using (var resp = req.GetResponse())
         using (var r = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
-            return r.ReadToEnd();
+            body = r.ReadToEnd();
+        reached.Add(req.RequestUri.Host);   // (no longer blocked, if it was)
+        return body;
     }
     static double Num(string json, string key)
     {
@@ -119,6 +128,7 @@ static class WeatherFetch
         {
             string error;
             string[] fresh = Fetch(force, mode, cityQuery, out error);
+            SaveBlockedNames(mode);
             if (fresh != null)
             {
                 lines = fresh;
@@ -182,29 +192,62 @@ static class WeatherFetch
         return Regex.Replace(b.ToString(), "\\s+", " ").Trim();
     }
 
-    // Typed city -> coordinates with Open-Meteo's geocoder. "Paris, France" searches "Paris" and prefers a result
-    // whose country / region matches the rest. Saved in citylocation.txt (query, lat, lon, name) until the city changes.
-    // Windows finds a PC without GPS by asking Microsoft's location server about the Wi-Fi networks around it.
-    // A DNS filter (an ad or tracker blocklist) often answers for that server with 0.0.0.0 / :: or "no such name".
-    static bool LocationServerBlocked()
+    // Windows finds a PC without GPS by asking Microsoft's location server about the Wi-Fi networks around it, and the
+    // weather needs Open-Meteo and BigDataCloud. A DNS filter (an ad or tracker blocklist such as NextDNS, Pi-hole or
+    // AdGuard) often answers for a blocked name with 0.0.0.0 / ::, "no such name" or "no data".
+    // Checked only after something failed (or, for the location server, to shorten the wait for a fix; it is reported
+    // only when Windows then has no position).
+    const string LocationServer = "inference.location.live.net", NameServer = "api.bigdatacloud.net",
+                 WeatherServer = "api.open-meteo.com", CityServer = "geocoding-api.open-meteo.com";
+    // this run: the names found blocked, and the ones reached (Get) or not needed any more
+    static readonly System.Collections.Generic.List<string> blockedNames = new System.Collections.Generic.List<string>();
+    static readonly System.Collections.Generic.HashSet<string> reached = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    static void Report(string host) { if (!blockedNames.Contains(host)) blockedNames.Add(host); }
+    static bool Blocked(string host)
     {
+        bool b = IsBlocked(host);
+        if (b) Report(host);
+        return b;
+    }
+    static bool IsBlocked(string host)
+    {
+        if (run.ElapsedMilliseconds > 24000) return false;   // no time left to find out (see Left)
         try
         {
-            var ask = Dns.BeginGetHostAddresses("inference.location.live.net", null, null);
-            if (!ask.AsyncWaitHandle.WaitOne(3000)) return false;   // a slow resolver says nothing either way
+            var ask = Dns.BeginGetHostAddresses(host, null, null);
+            if (!ask.AsyncWaitHandle.WaitOne(Left(3000))) return false;   // a slow resolver says nothing either way
             var a = Dns.EndGetHostAddresses(ask);
             return a.Length == 0 || a.All(x => x.Equals(IPAddress.Any) || x.Equals(IPAddress.IPv6Any) || IPAddress.IsLoopback(x));
         }
         catch (System.Net.Sockets.SocketException e)
         {
-            // "no such name" is how some filters block. Not a block: "no data" (the name exists but has no address of
-            // a kind asked for, e.g. no IPv6 one; seen here while a resolver was picking up an allowlist change) and
-            // a resolver that's down or busy (the weather fetch after this needs DNS too, so an offline PC never
-            // gets as far as showing a reason)
-            return e.SocketErrorCode == System.Net.Sockets.SocketError.HostNotFound;
+            // "no such name" and "no data" (Pi-hole's NODATA mode, NextDNS while it picks up a change) are how filters
+            // block; a resolver that's down or busy is not a block (an offline PC fails the weather fetch too, so it
+            // never gets as far as showing a reason)
+            return e.SocketErrorCode == System.Net.Sockets.SocketError.HostNotFound || e.SocketErrorCode == System.Net.Sockets.SocketError.NoData;
         }
         catch { return false; }
     }
+    // weatherdns.txt: the names still blocked, one a line, for the settings window; removed when none. A name stays
+    // listed until a fetch reaches it or no longer needs it (a run that didn't try it says nothing about it).
+    static void SaveBlockedNames(string mode)
+    {
+        string p = StateFile("weatherdns.txt");
+        try
+        {
+            var names = new System.Collections.Generic.List<string>();
+            if (File.Exists(p)) names.AddRange(File.ReadAllLines(p).Select(l => l.Trim()).Where(l => l.Length > 0));
+            foreach (string b in blockedNames) if (!names.Contains(b)) names.Add(b);
+            names.RemoveAll(n => reached.Contains(n) && !blockedNames.Contains(n));
+            if (mode == "city") names.RemoveAll(n => n == LocationServer || n == NameServer);   // (only for Windows location)
+            if (names.Count > 0) File.WriteAllLines(p, names);
+            else if (File.Exists(p)) File.Delete(p);
+        }
+        catch { }
+    }
+
+    // Typed city -> coordinates with Open-Meteo's geocoder. "Paris, France" searches "Paris" and prefers a result
+    // whose country / region matches the rest. Saved in citylocation.txt (query, lat, lon, name) until the city changes.
 
     static bool Geocode(string query, bool force, out double lat, out double lon, out string name, out string error)
     {
@@ -218,6 +261,7 @@ static class WeatherFetch
                 if (p.Length >= 4 && p[0] == query.ToLowerInvariant())
                 {
                     lat = double.Parse(p[1], Inv); lon = double.Parse(p[2], Inv); name = p[3];
+                    reached.Add(CityServer);   // (not needed: a block there no longer matters)
                     return true;
                 }
             }
@@ -228,7 +272,11 @@ static class WeatherFetch
         string rest = comma >= 0 ? query.Substring(comma + 1).Trim().ToLowerInvariant() : "";
         string j;
         try { j = Get("https://geocoding-api.open-meteo.com/v1/search?count=10&language=en&format=json&name=" + Uri.EscapeDataString(head)); }
-        catch (Exception e) { error = "City lookup failed: " + e.Message.Replace('\n', ' '); return false; }
+        catch (Exception e)
+        {
+            error = Blocked(CityServer) ? "City lookup blocked by a DNS filter" : "City lookup failed: " + e.Message.Replace('\n', ' ');
+            return false;
+        }
         var res = Regex.Match(j, "\"results\"\\s*:\\s*\\[(.*)\\]", RegexOptions.Singleline);
         string pick = null;
         if (res.Success)
@@ -259,7 +307,7 @@ static class WeatherFetch
         ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
 
         double lat = double.NaN, lon = double.NaN;
-        string city = "", source = "", locNote = "", locWhy = "";
+        string city = "", source = "", locNote = "", locWhy = "", nameWhy = "";
         bool locationOff = false;
         if (mode == "city")
         {
@@ -296,7 +344,7 @@ static class WeatherFetch
         // 1) Windows location service (only works when Location is turned on in Settings). When Microsoft's location
         // server is blocked, a fix can only come from a GPS or Windows' own recent one: wait 3 s instead of 12, so a
         // fallback to the typed city still fits in Rainmeter's 30 s for the helper.
-        bool blocked = relocate && LocationServerBlocked();
+        bool blocked = relocate && IsBlocked(LocationServer);
         if (relocate) try
         {
             using (var w = new GeoCoordinateWatcher(GeoPositionAccuracy.Default))
@@ -304,7 +352,7 @@ static class WeatherFetch
                 w.Start(true);
                 // A fix can take a few seconds (Wi-Fi scan); keep pumping messages so updates arrive
                 var c = w.Position.Location;
-                for (int i = 0; i < (blocked ? 30 : 120) && (c.IsUnknown || w.Status != GeoPositionStatus.Ready); i++)
+                for (int i = 0; i < (blocked ? 30 : 120) && run.ElapsedMilliseconds < 20000 && (c.IsUnknown || w.Status != GeoPositionStatus.Ready); i++)
                 {
                     System.Windows.Forms.Application.DoEvents();
                     System.Threading.Thread.Sleep(100);
@@ -312,7 +360,7 @@ static class WeatherFetch
                     if (w.Status == GeoPositionStatus.Disabled) break;
                 }
                 bool started = w.Status == GeoPositionStatus.Ready;
-                if (started && !c.IsUnknown) { lat = c.Latitude; lon = c.Longitude; source = "windows"; }
+                if (started && !c.IsUnknown) { lat = c.Latitude; lon = c.Longitude; source = "windows"; reached.Add(LocationServer); reached.Add(CityServer); }
                 else locNote = "windows location unavailable (" + w.Permission + ", " + w.Status + ")";
                 locationOff = w.Permission == GeoPositionPermission.Denied || w.Status == GeoPositionStatus.Disabled;
             }
@@ -326,6 +374,7 @@ static class WeatherFetch
             && (savedSource.Length == 0 || savedSource.StartsWith("windows")))
         {
             lat = saved[0]; lon = saved[1]; city = savedCity; source = "windows-saved"; reused = true;
+            if (blocked) Report(LocationServer);   // (an older position stands in: Windows still can't find the PC)
         }
 
         // No position from Windows: why (off in Windows settings, Microsoft's location server blocked by a DNS filter,
@@ -335,6 +384,7 @@ static class WeatherFetch
         if (noFix)
         {
             locWhy = locationOff ? "off" : blocked ? "blocked" : "nofix";
+            if (blocked) Report(LocationServer);
             if (cityQuery.Length == 0)
             {
                 error = locWhy == "off" ? "Windows location is off - set a city in Settings" : "Windows can't find this PC - set a city in Settings";
@@ -352,7 +402,7 @@ static class WeatherFetch
                 city = Str(g, "city");
                 if (city.Length == 0) city = Str(g, "locality");
             }
-            catch { }
+            catch { if (Blocked(NameServer)) nameWhy = "blocked"; }
         }
 
         // Save a new fix (a reused older one keeps its date, so it runs out after a week and the typed city takes over;
@@ -396,6 +446,7 @@ static class WeatherFetch
             outp.Add("source=" + source);
             if (locNote.Length > 0) outp.Add("locnote=" + locNote);
             if (locWhy.Length > 0) outp.Add("locwhy=" + locWhy);
+            if (nameWhy.Length > 0) outp.Add("namewhy=" + nameWhy);
             // when the weather was fetched (not when it was last printed from the cache)
             outp.Add("time=" + DateTime.Now.ToString("HH:mm", Inv));
 
@@ -443,6 +494,6 @@ static class WeatherFetch
             catch { }
             return outp.ToArray();
         }
-        catch (Exception e) { error = e.Message.Replace('\n', ' '); return null; }
+        catch (Exception e) { error = Blocked(WeatherServer) ? "Weather blocked by a DNS filter" : e.Message.Replace('\n', ' '); return null; }
     }
 }
