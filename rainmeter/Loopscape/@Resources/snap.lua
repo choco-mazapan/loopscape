@@ -1613,7 +1613,7 @@ function applyStashed(set) fadeStart = nil; shown = set; applyColours(set) end
 -- instant = the wallpaper was just swapped (Loopscape calls ThemeNow): read now and apply without a fade
 function checkTheme(instant)
   local now = os.clock()
-  if instant then fadeStart = nil; lastThemeRead = 0 end
+  if instant then fadeStart = nil; lastThemeRead = -math.huge end   -- (os.clock can start near 0)
   if fadeStart then
     local t = math.min(1, (now - fadeStart) / FADE)
     local cur = {}
