@@ -18,7 +18,7 @@ param(
   [string]$BundledFormat = 'hevc',
   [string]$MpvDir = "$env:ProgramFiles\MPV Player",
   [string]$RainmeterSetup = '',
-  [string[]]$Bundled = @('riso', 'shore', 'pixelclouds', 'aurora'),
+  [string[]]$Bundled = @(),       # default: build\deps.json bundledStyles
   [string]$Out = (Join-Path $PSScriptRoot 'stage')
 )
 $ErrorActionPreference = 'Stop'
@@ -26,6 +26,7 @@ $root = Split-Path $PSScriptRoot -Parent
 $built = Join-Path $PSScriptRoot 'out'
 if (-not $LoopMp4) { $LoopMp4 = Join-Path $StylesDir 'loop.mp4' }
 if (-not $StillsZip) { $StillsZip = Join-Path $StylesDir 'stills.zip' }
+if (-not $Bundled) { $Bundled = @((Get-Content (Join-Path $PSScriptRoot 'deps.json') -Raw | ConvertFrom-Json).bundledStyles) }
 & (Join-Path $PSScriptRoot 'build.ps1') -OutDir $built | Out-Null
 & (Join-Path $root 'live\renderer\build.ps1') | Out-Null
 
