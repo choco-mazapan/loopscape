@@ -224,6 +224,7 @@ class SettingsForm : Form
         if (hi.Outcome == Outcome.Absent) { loopscapeAway = true; Say("Loopscape isn't running: changes are saved and show when it starts.", false); }
         else if (hi.Outcome == Outcome.Error) Say(hi.Text, true);
 
+        UpdateAccent();
         ShowPage(page);
         poll.Interval = 1000;
         poll.Tick += delegate { Poll(); };
@@ -373,10 +374,39 @@ class SettingsForm : Form
         return changed;
     }
 
+    // The accent colour follows the wallpaper on screen (Theme.SetAccentFrom): looked at every second, and worked out
+    // again only when the playing style's picture changes
+    string accentFor, accentStamps;
+    int accentTries;
+    void UpdateAccent()
+    {
+        // only when something that picks the picture changed, or a picture is still loading (a file's date is cheap)
+        string stamps = Files.Stamp(Path.Combine(Files.State, "wallstatus.txt")) + "|" + Files.Stamp(Files.Inc) + "|" +
+                        Files.Stamp(Files.Ini) + "|" + Files.Stamp(Path.Combine(Files.Colors, "colors.txt"));
+        if (stamps == accentStamps) return;
+        string style = PlayingStyle(), still = style.Length > 0 ? StillOf(style) : null;
+        string key = still ?? "";
+        try { if (still != null) key += "|" + File.GetLastWriteTimeUtc(still).Ticks; } catch { }
+        if (key == accentFor) { accentStamps = stamps; return; }
+        Bitmap img = null;
+        if (still != null && File.Exists(still))
+        {
+            img = Thumbs.Get(still) as Bitmap;
+            // still loading: the next look gets it. A picture that hasn't come in 10 seconds won't: blue meanwhile.
+            if (img == null && ++accentTries < 10) return;
+        }
+        accentTries = 0;
+        accentFor = key;
+        accentStamps = stamps;
+        if (Theme.SetAccentFrom(img)) Invalidate(true);
+    }
+
     // Something changed the files (the tray menu, Loopscape, a widget): show it
     void Poll()
     {
-        if (modal > 0 || dragging || !Visible || WindowState == FormWindowState.Minimized) return;
+        if (!Visible || WindowState == FormWindowState.Minimized) return;
+        UpdateAccent();   // (also while typing or in a menu: it only repaints)
+        if (modal > 0 || dragging) return;
         var f = ActiveControl as ComboBox;
         if (f != null && f.DroppedDown) return;
         if (ActiveControl is TextBox) return;
@@ -722,7 +752,7 @@ class SettingsForm : Form
             var r = new Rectangle(0, 0, Width - 1, Height - 1);
             if (Current || hot)
                 using (var p = Theme.Round(r, Theme.Px(6)))
-                using (var b = new SolidBrush(Current ? Theme.Card : Color.FromArgb(30, 33, 39))) g.FillPath(b, p);
+                using (var b = new SolidBrush(Current ? Theme.Selected : Color.FromArgb(30, 33, 39))) g.FillPath(b, p);
             // the page you're on: a filled row and a brighter, heavier name (no marker bar)
             if (Focused && ShowFocusCues)
                 using (var p = Theme.Round(r, Theme.Px(6)))
@@ -1191,8 +1221,8 @@ class SettingsForm : Form
         {
             var tiles = new List<Tile>();
             foreach (string s in group.List)
-                if (StyleInfo.OnDisk(s) || cat.Contains(s)) tiles.Add(StyleTile(s, mode, ex, ts));
-            if (group.Extra != null && StyleInfo.OnDisk(group.Extra)) tiles.Add(StyleTile(group.Extra, mode, ex, ts));
+                if (StyleInfo.OnDisk(s) || cat.Contains(s)) tiles.Add(StyleTile(s, mode, playing, ex, ts));
+            if (group.Extra != null && StyleInfo.OnDisk(group.Extra)) tiles.Add(StyleTile(group.Extra, mode, playing, ex, ts));
             if (tiles.Count == 0) continue;
             Heading(group.Head);
             Grid(tiles);
@@ -1204,7 +1234,7 @@ class SettingsForm : Form
             Heading("More styles");
             AddText("Not in rotation. Pick one to play it.", Theme.Sub);
             var tiles = new List<Tile>();
-            foreach (string s in yours) tiles.Add(StyleTile(s, mode, ex, ts));
+            foreach (string s in yours) tiles.Add(StyleTile(s, mode, playing, ex, ts));
             Grid(tiles);
         }
     }
@@ -1223,7 +1253,7 @@ class SettingsForm : Form
         }
     }
 
-    Tile StyleTile(string id, string mode, HashSet<string> ex, Size ts)
+    Tile StyleTile(string id, string mode, string playing, HashSet<string> ex, Size ts)
     {
         bool inRotation = StyleInfo.Builtin(id);
         bool here = id == "rotate" || StyleInfo.OnDisk(id);
@@ -1233,6 +1263,7 @@ class SettingsForm : Form
             Title = StyleInfo.Pretty(id),
             ImagePath = StillOf(id),
             Selected = id == mode,
+            Playing = id == playing,
             Faded = ex.Contains(id),
             Struck = ex.Contains(id),
             // only what's out of the ordinary is marked (every day and night style is in the rotation unless left out)
