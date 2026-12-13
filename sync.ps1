@@ -68,15 +68,29 @@ foreach ($w in $widgets) {
 }
 # The old settings panel (replaced by the settings window in 1.2): close it if Rainmeter has it open, then remove it,
 # as the installer does (installer\Loopscape.iss RemoveOldSettingsPanel)
+# Only once Rainmeter.ini says it's closed (deleting a skin Rainmeter has open makes it complain), and only its own
+# files: anything else in the folder stays.
 $oldPanel = Join-Path $skinDst 'Settings'
-if (Test-Path $oldPanel) {
-  $changed.Add('removed the old settings panel (Settings)')
-  if (-not $DryRun) {
-    if ((Test-Path $rm) -and (Get-Process Rainmeter -ErrorAction SilentlyContinue)) { & $rm '!DeactivateConfig' 'Loopscape\Settings'; Start-Sleep -Seconds 1 }
-    Remove-Item -LiteralPath $oldPanel -Recurse -Force
+$removedPanel = $false
+function Test-OldPanelOpen {
+  $ini = Join-Path $env:APPDATA 'Rainmeter\Rainmeter.ini'
+  (Test-Path $ini) -and ([IO.File]::ReadAllText($ini) -match '(?ms)^\[Loopscape\\Settings\]\s*\r?\nActive=([1-9])')
+}
+if ((Test-Path $oldPanel) -and -not $DryRun) {
+  if ((Test-OldPanelOpen) -and (Get-Process Rainmeter -ErrorAction SilentlyContinue) -and (Test-Path $rm)) {
+    & $rm '!DeactivateConfig' 'Loopscape\Settings'
+    for ($i = 0; $i -lt 25 -and (Test-OldPanelOpen); $i++) { Start-Sleep -Milliseconds 200 }
+  }
+  if (Test-OldPanelOpen) { 'The old settings panel is still open in Rainmeter: close it (or start Rainmeter) and sync again to remove it.' }
+  else {
+    foreach ($f in 'Settings.ini', 'settings.lua') { Remove-Item -LiteralPath (Join-Path $oldPanel $f) -Force -ErrorAction SilentlyContinue }
+    if (-not (Get-ChildItem -LiteralPath $oldPanel -Force)) { Remove-Item -LiteralPath $oldPanel -Force }
     Remove-Item -LiteralPath (Join-Path $skinDst '@Resources\Layout\Settings.inc') -Force -ErrorAction SilentlyContinue
+    $changed.Add('removed the old settings panel (Settings)')
+    $removedPanel = $true
   }
 }
+elseif (Test-Path $oldPanel) { $changed.Add('removed the old settings panel (Settings)') }
 # A new widget folder: Rainmeter only knows the configs it found at start, so it has to rescan (step 4)
 $newConfigs = @(Get-ChildItem $skinSrc -Directory | Where-Object { $_.Name -ne '@Resources' -and -not (Test-Path (Join-Path $skinDst $_.Name)) })
 # Tracked files only, so nothing left over in the working copy (an old build, a test file) is installed
@@ -139,7 +153,7 @@ if (-not $DryRun -and (Get-OurLoopscape).Count -eq 0) {
 if (-not $DryRun -and $changed.Count -gt 0 -and (Test-Path $rm)) {
   $rmIni = Join-Path $env:APPDATA 'Rainmeter\Rainmeter.ini'
   $rmText = if (Test-Path $rmIni) { [IO.File]::ReadAllText($rmIni) } else { '' }
-  if ($newConfigs.Count -gt 0) { & $rm !RefreshApp; Start-Sleep -Seconds 2 }
+  if ($newConfigs.Count -gt 0 -or $removedPanel) { & $rm !RefreshApp; Start-Sleep -Seconds 2 }   # (rescan the skin folders)
   foreach ($cfg in (Get-ChildItem $skinSrc -Directory | Where-Object Name -ne '@Resources' | ForEach-Object { "Loopscape\$($_.Name)" })) {
     # only configs that are open (refreshing a closed one is an error in Rainmeter's log)
     if ($rmText -match "(?ms)^\[$([regex]::Escape($cfg))\]\s*\r?\nActive=([1-9])") { & $rm !Refresh $cfg }

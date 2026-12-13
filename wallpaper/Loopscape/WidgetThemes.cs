@@ -554,7 +554,12 @@ static class WidgetThemes
 
     // Run a snap.lua function in each visible widget right away, e.g. ThemeNow() (read bgtheme.txt, apply without the
     // colour fade) or PlaceNow() (read wallstyle.txt and move to the style's spot)
-    public static void Push(string call) { try { Push(call, new List<string>(Widgets().Keys)); } catch { } }
+    // From the playback thread (PlaceNow before a crossfade): sent from a pool thread, so a busy Rainmeter can't hold
+    // the fade up
+    public static void Push(string call)
+    {
+        ThreadPool.QueueUserWorkItem(delegate { try { Push(call, new List<string>(Widgets().Keys)); } catch { } });
+    }
     // Sent straight to Rainmeter's window (Loopscape.RainmeterBang), not by starting Rainmeter.exe: during a wallpaper
     // change this can run every 50 ms. Nothing to do when Rainmeter isn't running.
     static void Push(string call, List<string> cfgs)

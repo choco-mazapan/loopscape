@@ -378,6 +378,21 @@ begin
   DelTree(oldDir, True, True, True);
 end;
 
+function FindWindowW(className, title: String): HWND; external 'FindWindowW@user32.dll stdcall';
+
+// The old panel's window: Rainmeter titles a skin's window with the path of its .ini, and versions 1.2 to 1.3.0 of
+// Loopscape renamed this one "Loopscape Settings". Checked as well as Rainmeter.ini, which may be another file.
+function OldPanelWindowOpen: Boolean;
+begin
+  Result := (FindWindowW('RainmeterMeterWindow', SkinDir + '\Settings\Settings.ini') <> 0) or
+            (FindWindowW('RainmeterMeterWindow', 'Loopscape Settings') <> 0);
+end;
+
+function OldPanelActiveInIni: Boolean;
+begin
+  Result := FileExists(RainmeterIni) and (GetIniString('Loopscape\Settings', 'Active', '0', RainmeterIni) <> '0');
+end;
+
 // Versions before 1.3.1 installed the old settings panel (Skins\Loopscape\Settings, a Rainmeter skin), which the
 // settings window replaced in 1.2. Remove it, once Rainmeter has it closed: an open panel could write old values over
 // new ones, and deleting a skin Rainmeter has open makes it complain at its next refresh. Runs after the new files are
@@ -394,8 +409,8 @@ begin
   closed := True;
   if RainmeterRunning then
   begin
-    // a running Rainmeter writes Active=0 to Rainmeter.ini once it has closed the panel
-    if FileExists(ini) and (GetIniString('Loopscape\Settings', 'Active', '0', ini) <> '0') then
+    // a running Rainmeter writes Active=0 to Rainmeter.ini once it has closed the panel, and its window goes
+    if OldPanelActiveInIni or OldPanelWindowOpen then
     begin
       closed := False;
       if rm <> '' then
@@ -403,7 +418,7 @@ begin
         Exec(rm, '!DeactivateConfig "Loopscape\Settings"', '', SW_HIDE, ewWaitUntilTerminated, rc);
         for i := 1 to 25 do
         begin
-          if GetIniString('Loopscape\Settings', 'Active', '0', ini) = '0' then
+          if not OldPanelActiveInIni and not OldPanelWindowOpen then
           begin
             closed := True;
             Break;
@@ -420,7 +435,10 @@ begin
     Log('The old settings panel is still open; leaving it for the next update');
     Exit;
   end;
-  if DirExists(dir) and not DelTree(dir, True, True, True) then Log('Couldn''t remove the old settings panel: ' + dir);
+  // only the files it shipped with: anything else someone put there stays (and keeps the folder)
+  DeleteFile(dir + '\Settings.ini');
+  DeleteFile(dir + '\settings.lua');
+  if DirExists(dir) and not RemoveDir(dir) then Log('Kept the old settings panel''s folder, which holds other files: ' + dir);
   DeleteFile(SkinDir + '\@Resources\Layout\Settings.inc');
 end;
 
