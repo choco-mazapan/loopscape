@@ -77,21 +77,25 @@ The user is usually not technical: explain in plain words, run the commands your
   is farther), so it suits a misty forest or valley with dark trees in front and pale fog behind. `--fog-strength`
   (0–3, default 1) sets how much the fog changes and `--fog-scale` (0.1–10) above 1 makes the banks smaller and
   slower. Seamless like the clouds, with finer wisps drifting the other way so the fog changes shape as it moves.
+- `--speed` (1–8, default 3) sets how lively the still-camera effects below are (fog, clouds, sunbeams, sway,
+  ripple): pulses, gusts and ripples go round that many times per loop, and fog and clouds drift that much faster.
+  Every wallpaper should show something moving within a few seconds; `1` is very calm and easy to miss.
 - `--motion sunbeams --shaft X0 Y0 X1 Y1` (one `--shaft` per shaft): the camera stays still; shafts of sunlight
-  from a window brighten and dim as if thin cloud passed the sun, with specks of dust turning slowly in them. Each
+  from a window brighten and dim as if thin cloud passed the sun, brighter ribbons drift slowly across them, and
+  specks of dust sink through them. Each
   shaft runs from the window (X0, Y0) to where the light lands (X1, Y1), as screen fractions; only the lit parts of
   it change, so things standing in the shaft stay put. Suits a dim interior with clear shafts already in the photo.
-  `--shaft-width` (0.01–0.4 of the screen width, default 0.08), `--shaft-strength` (0–2, default 1), `--dust` (0–40
-  specks, default 16).
+  `--shaft-width` (0.01–0.4 of the screen width, default 0.08), `--shaft-strength` (0–2, default 1), `--dust` (0–80
+  specks, default 30).
 - `--motion sway`: the camera stays still; tall grass or wheat bends in slow waves of wind, its tips moving most.
   Above `--horizon` (screen fraction, default 0.6) the stems are dark against a lighter sky and move over it; below
   it everything sways. Suits grass or wheat against a sunset sky. `--sway-root` (default 1, the bottom) is where the
-  stems grow from, `--sway-px` (0–12, default 7) how far the tips move, `--sway-wavelength` (320–900, default 520)
+  stems grow from, `--sway-px` (0–28, default 18) how far the tips move, `--sway-wavelength` (320–900, default 520)
   how big the gusts are.
 - `--motion ripple`: the camera stays still; slow rings spread across a pond from `--ripple-center X Y` (default
   `0.55 0.55`) and bend the view of what's under the water, so fish wobble but stay where they are. Suits fish or
   stones seen from above. `--ripple-radius` (0.12–0.4 of the screen width, default 0.24), `--ripple-px` (0–8, default
-  4.5, how much the view bends), `--ripple-wavelength` (80–220, default 125, ring spacing).
+  8, how much the view bends), `--ripple-wavelength` (80–220, default 125, ring spacing).
 - `--motion coderain` (with an ASCII preset, usually `ascii-terminal`): falling code. Streams of characters fall
   slowly down the columns in pale green, each with a bright leading letter and a fading tail, while the letters
   themselves trace the photo, so the picture holds still and the rain lights it. Suits a night photo with bright

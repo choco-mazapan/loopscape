@@ -42,4 +42,12 @@ Online services used while running (no account or API key; nothing about you is 
   BigDataCloud reverse geocoding     https://www.bigdatacloud.com/  (only if you choose "Windows location")
   GitHub Releases                    https://github.com/choco-mazapan/loopscape/releases  (style downloads)
 
-The wallpaper videos were rendered by this project (wallpaper\styles\Render.cs) and are covered by its MIT license.
+The wallpaper videos were rendered by this project (wallpaper\styles\Render.cs) and are covered by its MIT license,
+except Code rain:
+
+Code rain (wallpaper video and still, and the live version's data in live\styles\code-rain)
+  Made from the photo "Manhattan at night north of Rockefeller Center (11226)" by Rhododendrites
+  https://commons.wikimedia.org/wiki/File:Manhattan_at_night_north_of_Rockefeller_Center_(11226).jpg
+  Creative Commons Attribution-ShareAlike 4.0  -  https://creativecommons.org/licenses/by-sa/4.0/
+  Changes: cropped, redrawn as coloured letters, and animated with falling code. The result is shared under the same
+  licence (CC BY-SA 4.0).

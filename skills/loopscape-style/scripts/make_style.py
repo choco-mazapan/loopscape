@@ -193,13 +193,13 @@ def _tile_noise(seed, power=2.6):
 CLOUD_DRIFT = 4         # the clouds drift 1/CLOUD_DRIFT of a tile per loop (slow) and still join up seamlessly
 
 
-def _loop_spectrum(tex):
+def _loop_spectrum(tex, speed=1):
     """For a slow drift that still loops: every horizontal wave of the pattern turns a whole number of times per
     loop, as close as it can to the slow drift's speed. Fine detail drifts at about that speed; the broadest shapes
     change outline slowly instead of sliding (suggested by ChatGPT gpt-6.2-astra)."""
     f = np.fft.rfft2(tex)
     f[:, -1] = 0                                            # the Nyquist column can't turn and stay real
-    turns = np.rint(np.arange(f.shape[1]) / CLOUD_DRIFT)
+    turns = np.rint(np.arange(f.shape[1]) * speed / CLOUD_DRIFT)   # --speed: that many times faster
     return f, turns
 
 
@@ -268,14 +268,14 @@ def clouds_prepare(src, pad, opt):
     yh = float(np.percentile(rows, 5)) if (rows < ph).any() else 0.4 * ph
     d = np.maximum(ys - yh, 0.04 * H)                       # rows below the horizon (land above it counts as far)
     d_b = max(ph - yh, 0.04 * H)
-    rate = CLOUD_TILE / (2.5 * W) * opt["scale"]            # at the bottom, one tile is 2.5 screens wide
+    rate = CLOUD_TILE / (1.25 * W) * opt["scale"]           # at the bottom, one tile is 1.25 screens wide
     z_b = 60.0 * opt["scale"]                               # ground depth (texels) at the bottom of the screen
     z = z_b * d_b / d                                       # depth grows towards the horizon
     gu = (xs - pw / 2) * z * rate / z_b
     fade = np.exp(-(z - z_b) / (25 * z_b))                  # the farthest shadows fade a little (haze)
     sscale = CLOUD_TILE / (1.3 * W) * opt["scale"]
-    return dict(img=img, land=land[..., None], tex=_loop_spectrum(_tile_noise(11, power=3.4)),
-                sky_tex=_loop_spectrum(_tile_noise(7)),
+    return dict(img=img, land=land[..., None], tex=_loop_spectrum(_tile_noise(11, power=3.4), opt["speed"]),
+                sky_tex=_loop_spectrum(_tile_noise(7), opt["speed"]),
                 gu=gu, gv=z + 0 * xs, fade=fade + 0 * xs,
                 su=xs * sscale * 0.5 + 0 * ys, sv=ys * sscale * 0.7 + 0 * xs + 97)   # sky: big, soft gaps
 
@@ -292,8 +292,8 @@ def clouds_frame(phase):
 
     # land: soft shadows where clouds pass overhead
     # big simple cloud shapes, soft-edged like shadows of high clouds; mostly sun, some shade
-    cover = _smooth(0.45, 0.80, _sample(_loop_tex(p["tex"], phase), p["gu"], p["gv"])) * p["fade"]
-    shadow = up(_blur(cover, 3.0 * _k())) * p["land"] * (0.26 * o["shadows"])
+    cover = _smooth(0.38, 0.65, _sample(_loop_tex(p["tex"], phase), p["gu"], p["gv"])) * p["fade"]
+    shadow = up(_blur(cover, 3.0 * _k())) * p["land"] * (0.44 * o["shadows"])
     # sky: a broad sun glow that shows through the gaps between clouds drifting past it
     bx, by = o["sun"]
     lx, ly = ((pw - W) // 2 + bx * W) / CLOUD_DOWN, ((ph - H) // 2 + by * H) / CLOUD_DOWN
@@ -326,13 +326,15 @@ def fog_prepare(src, pad, opt):
     ts = np.clip((sharp - lo) / span, 0, 1)
     # the blurred map says how far away a place is; the sharp one keeps dark branches and trunks in front of pale
     # fog still, since the blur alone would let the fog wash over them
-    where = (0.15 + 0.85 * t ** 0.8) * _smooth(0.0, 0.45, ts)
+    # strongest on the mid-distance trees (where fog thickening or thinning changes the most); little on the dark
+    # trees in front and on open fog or sky, which are already fog-coloured (suggested by ChatGPT gpt-6.2-astra)
+    where = _smooth(0.06, 0.30, ts) * _smooth(0.10, 0.35, t) * (1 - 0.85 * _smooth(0.75, 0.97, t))
     if hi - lo < 0.05:              # one flat brightness: no near and far to tell apart, so no fog to move
         where = np.zeros_like(lum)
     sw, sh = pw // CLOUD_DOWN + 1, ph // CLOUD_DOWN + 1
     xs = np.arange(sw, dtype=np.float32)[None, :] * CLOUD_DOWN
     ys = np.arange(sh, dtype=np.float32)[:, None] * CLOUD_DOWN
-    s = CLOUD_TILE / (1.6 * W) * opt["scale"]
+    s = CLOUD_TILE / (0.9 * W) * opt["scale"]       # banks a bit under a screen wide: their fronts show
     # banks of fog: long and low (squashed 3:1), so they read as lying in the valley rather than as cloud overhead
     # the fog's own colour: the median of bright, smooth places (open fog, not sky seen through branches or the
     # bright edge of a trunk); failing that, the brightest single pixel
@@ -340,8 +342,8 @@ def fog_prepare(src, pad, opt):
     color = (np.median(img[haze], axis=0) if haze.sum() > 100
              else img.reshape(-1, 3)[np.argmax(sharp)])
     return dict(img=img, where=np.clip(where, 0, 1)[..., None], color=color.astype(np.float32),
-                tex=_loop_spectrum(_tile_noise(23, power=3.0)),
-                wisp=_loop_spectrum(_tile_noise(5, power=2.4)),
+                tex=_loop_spectrum(_tile_noise(23, power=3.0), opt["speed"]),
+                wisp=_loop_spectrum(_tile_noise(5, power=2.4), opt["speed"]),
                 u=xs * s + 0 * ys, v=ys * s * 3.0 + 0 * xs + 41,
                 wu=xs * s * 2.3 + 0 * ys + 113, wv=ys * s * 6.0 + 0 * xs + 7)
 
@@ -355,8 +357,7 @@ def fog_frame(phase):
     bank = _sample(_loop_tex(p["tex"], phase), p["u"], p["v"])
     wisp = _sample(_loop_tex(p["wisp"], -phase), p["wu"], p["wv"])
     n = 0.75 * bank + 0.25 * wisp
-    d = (n - 0.5) * 2.2                                     # about -1..1: thicker (+) or thinner (-) than usual
-    d = np.sign(d) * np.abs(d) ** 1.2
+    d = 2 * _smooth(0.32, 0.68, n) - 1                      # -1..1: thicker (+) or thinner (-) than usual
     im = Image.fromarray(d.astype(np.float32), "F").resize((small[0] * CLOUD_DOWN, small[1] * CLOUD_DOWN),
                                                            Image.BICUBIC)
     d = np.asarray(im, np.float32)[:ph, :pw, None] * p["where"] * o["strength"]
@@ -364,8 +365,8 @@ def fog_frame(phase):
     img = p["img"]
     # thicker fog veils everything towards the fog's colour; thinner fog shows what's behind it more clearly (further
     # from the fog's colour). Either way a patch of pure fog stays as it is, so the fog never leaves holes in itself.
-    thick = np.clip(d, 0, 1) * 0.6
-    thin = np.clip(-d, 0, 1) * 0.9
+    thick = np.clip(d, 0, 1) * 0.7
+    thin = np.clip(-d, 0, 1) * 0.8
     img = img + (fog - img) * thick
     # stretch away from the fog colour only as far as every channel stays in 0..1, so detail and hue survive
     diff = img - fog
@@ -427,6 +428,7 @@ def sunbeams_prepare(src, pad, opt):
     sw, sh = pw // q + 1, ph // q + 1
     yy, xx = np.mgrid[0:sh, 0:sw].astype(np.float32) * q
     band = np.zeros((sh, sw), np.float32)
+    acrosses, weights = [], []     # each shaft's own across-coordinate (1080p pixels) and soft mask, for the rays
     shafts = []
     for x0, y0, x1, y1 in opt["shafts"]:
         ax, ay = _screen_xy(x0, y0)
@@ -438,56 +440,89 @@ def sunbeams_prepare(src, pad, opt):
         half = opt["width"] * W / 2 * (0.6 + 0.4 * np.clip(s, 0, 1))  # wider as it goes
         across = 1 - _smooth(0.55, 1.0, np.abs(t) / half)
         along = _smooth(-0.02, 0.06, s) * (1 - _smooth(1.0, 1.12, s))   # past the end: the patch on the floor
-        band = np.maximum(band, across * along)
+        here = across * along
+        acrosses.append(t / _k())
+        weights.append(here)
+        band = np.maximum(band, here)
         shafts.append((ax, ay, ux, uy, length))
-    band = np.asarray(Image.fromarray(band, "F").resize((sw * q, sh * q), Image.BICUBIC), np.float32)[:ph, :pw]
+    def up(a, how=Image.BICUBIC):
+        return np.asarray(Image.fromarray(a.astype(np.float32), "F").resize((sw * q, sh * q), how), np.float32)[:ph, :pw]
+    band = up(band)
+    # where shafts overlap, each keeps its own rays and they're mixed by how much of each shaft is there (mixing the
+    # coordinates themselves would leave a crease)
+    total = np.maximum(sum(weights), 1e-6)
+    shares = [up(w / total, Image.BILINEAR) for w in weights]
+    acrosses = [up(a, Image.BILINEAR) for a in acrosses]
     lum = _blur(img @ np.array([0.299, 0.587, 0.114], np.float32), 4 * _k())
     lo, hi = np.percentile(lum[band > 0.5], (20, 90)) if (band > 0.5).sum() > 100 else (0.3, 0.8)
     lit = band * _smooth(lo, max(hi, lo + 0.05), lum)
-    ys, xs = np.nonzero(lit > 0.25)             # where dust starts: well inside the light
-    ya, xa = np.nonzero(lit > 0.002)            # all of the light, so it never stops at a straight edge
-    m = int(30 * _k())                          # room for the dust's loops and glow
+    # where dust starts: in the light, but not its brightest middle, which is already as bright as it goes (a speck
+    # there wouldn't show)
+    inside = band > 0.3
+    soft = inside & (lum < np.percentile(lum[inside], 60)) if inside.sum() > 100 else inside
+    ys, xs = np.nonzero(soft if soft.any() else inside)
+    ya, xa = np.nonzero(band > 0.002)           # all of the light, so it never stops at a straight edge
+    m = int(30 * _k())                          # room for the glow (dust is drawn only where the light is)
     box = ((max(0, xa.min() - m), max(0, ya.min() - m), min(pw, xa.max() + 1 + m), min(ph, ya.max() + 1 + m))
            if len(xa) else (0, 0, 1, 1))
-    # dust: motes scattered in the lit shafts, each turning slowly round its own small loop
+    # dust: motes scattered in the lit shafts, each sinking slowly through the light along its own slanted path
+    # (fading in at the top of it and out at the bottom, so it can start again), turning round a small loop as it goes
     rng = np.random.default_rng(3)
     motes = []
     if len(xs):
         for j in rng.choice(len(xs), size=min(opt["dust"], len(xs)), replace=False):
             motes.append((float(xs[j]), float(ys[j]), float(rng.uniform(0, 2 * math.pi)),
-                          int(rng.integers(1, 3)), float(rng.uniform(0.6, 1.0))))
-    return dict(img=img, lit=lit.astype(np.float32), box=box, motes=motes)
+                          int(rng.integers(1, 3)), float(rng.uniform(0.6, 1.0)),
+                          int(rng.integers(1, 3)) * opt["speed"],           # trips down its path per loop
+                          float(rng.uniform(70, 150)), float(rng.uniform(-0.5, 0.5)),   # path length (1080p px), slant
+                          float(rng.random())))                             # where on its path it starts
+    x0, y0, x1, y1 = box
+    return dict(img=img, lit=lit.astype(np.float32), band=band.astype(np.float32), box=box, motes=motes,
+                rays=[((a[y0:y1, x0:x1] * (2 * math.pi)).astype(np.float32), w[y0:y1, x0:x1].copy())
+                      for a, w in zip(acrosses, shares)])
 
 
 def sunbeams_frame(i, n):
     p, o = G["extra_prep"], G["extra"][1]
     th = 2 * math.pi * i / n
+    sp = o["speed"]
     # thin cloud passing the sun: the shafts fade a little and come back, never quite gone
-    pulse = 0.62 * math.cos(th) + 0.38 * math.cos(2 * th + 0.8)                # about -1..1
+    pulse = 0.62 * math.cos(sp * th) + 0.38 * math.cos(2 * sp * th + 0.8)      # about -1..1
     x0, y0, x1, y1 = p["box"]
     img = p["img"].copy()
     part = img[y0:y1, x0:x1]
-    g = p["lit"][y0:y1, x0:x1] * (0.38 * o["strength"] * pulse)
+    # rays: a broad brighter ribbon along each shaft (light through dusty air) drifting slowly sideways, with weaker
+    # ones going the other way so it shimmers rather than slides past like stripes; several dots wide, so the print
+    # shows them (sizes and weights suggested by ChatGPT gpt-6.2-astra)
+    rays = 0
+    for k_, (a, share) in enumerate(p["rays"]):
+        ph_ = 1.7 * k_                                      # each shaft its own pattern
+        rays = rays + share * (0.60 * np.sin(a / 90 + 2 * sp * th + ph_) + 0.30 * np.sin(a / 58 - sp * th + 1.0 + ph_)
+                               + 0.10 * np.sin(a / 38 + 3 * sp * th + 2.0 + ph_))
+    g = np.clip(p["lit"][y0:y1, x0:x1] * (o["strength"] * (0.26 * pulse + 0.42 * rays)), -0.9, 0.9)
     tint = np.array([1.0, 0.95, 0.84], np.float32)
     part = part + (1 - part) * np.clip(g, 0, None)[..., None] * tint           # brighter: screened, so no clipping
     part = part * (1 + np.clip(g, None, 0))[..., None]                         # dimmer
-    # dust: soft specks drifting round small loops, glinting as they turn, brighter while the sun is stronger
+    # dust: soft specks sinking through the light and turning round small loops, glinting as they turn, brighter
+    # while the sun is stronger; about as big as a dot, so the dots show them
     k = _k()
-    sig = 3.2 * k
+    sig = max(3.2 * k, 0.42 * G["cfg"].get("cell", 8))     # (the cell is already in this size's pixels)
     r = int(3 * sig) + 1
     light = np.zeros(part.shape[:2], np.float32)
-    for mx, my, ph, m, b in p["motes"]:
-        cx = mx + k * (16 * math.sin(th + ph) + 4 * math.sin(2 * th - ph)) - x0
-        cy = my + k * (9 * math.cos(th + ph)) - y0
+    for mx, my, ph, m, b, trips, run, slant, start in p["motes"]:
+        f = (start + trips * i / n) % 1                                   # how far down its path
+        fade = math.sin(math.pi * f) ** 2              # gone, and still, at the moment it starts again
+        cx = mx + k * (16 * math.sin(sp * th + ph) + 4 * math.sin(2 * sp * th - ph) + slant * run * (f - 0.5)) - x0
+        cy = my + k * (9 * math.cos(sp * th + ph) + run * (f - 0.5)) - y0
         ix, iy = int(cx), int(cy)
         ya, yb, xa, xb = max(iy - r, 0), min(iy + r + 1, light.shape[0]), max(ix - r, 0), min(ix + r + 1, light.shape[1])
         if ya >= yb or xa >= xb:
             continue
         yv = np.arange(ya, yb, dtype=np.float32)[:, None] - cy
         xv = np.arange(xa, xb, dtype=np.float32)[None, :] - cx
-        glint = b * (0.55 + 0.45 * math.cos(m * th + 2 * ph))
+        glint = b * fade * (0.55 + 0.45 * math.cos(m * sp * th + 2 * ph))
         light[ya:yb, xa:xb] += glint * np.exp(-(xv * xv + yv * yv) / (2 * sig * sig))
-    light *= 0.24 * o["strength"] * (0.7 + 0.3 * pulse) * np.clip(p["lit"][y0:y1, x0:x1] * 1.5, 0, 1)
+    light *= 0.6 * o["strength"] * (0.7 + 0.3 * pulse) * np.clip(p["band"][y0:y1, x0:x1] * 2, 0, 1)
     part = 1 - (1 - part) * (1 - np.clip(light, 0, 1)[..., None] * tint)
     img[y0:y1, x0:x1] = part
     return styled(_to_u8(img))
@@ -514,7 +549,8 @@ def sway_prepare(src, pad, opt):
     rows = np.arange(ph, dtype=np.float32)[:, None]
     above = (1 - _smooth(hy - 0.02 * H, hy + 0.01 * H, rows)).astype(np.float32)   # 1 in the sky
     gx, gy = _grid(0, 0, pw, ph)
-    height = np.clip((ry - gy) / max(ry, 1), 0, 1)[:, None] ** 1.3                 # 0 at the roots, 1 at the top
+    # 0 at the roots, 1 from the horizon up (where the tips are against the sky): the full --sway-px where it shows
+    height = np.clip((ry - gy) / max(ry - hy, 0.10 * H), 0, 1)[:, None] ** 1.4
     X, Y = gx[None, :] / k, gy[:, None] / k                                       # 1080p-sized coordinates
     lam = opt["wavelength"]
     a0 = 2 * math.pi * (X + 0.32 * Y) / lam
@@ -523,15 +559,18 @@ def sway_prepare(src, pad, opt):
     wide = np.asarray(wide.filter(ImageFilter.GaussianBlur(1.5 * k)), np.float32)[..., None] / 255
     wide = np.maximum(wide, stalk[..., None])
     back = img * (1 - wide) + sky * wide        # the photo with the stalks taken out (a little wider than they are)
+    edge = 1.5 * k * opt["px"] + 2
+    sides = _smooth(0, edge, np.minimum(gx, pw - gx))[None, :]      # fades out the sway at the left and right edges
     return dict(src=_to_u8(img), stalk=Image.fromarray(stalk, "F"), back=back, above=above[..., None],
-                gx=gx, gy=gy, amp=k * opt["px"] * height, a0=a0, b0=b0)
+                gx=gx, gy=gy, amp=k * opt["px"] * height * sides, a0=a0, b0=b0)
 
 
 def sway_frame(i, n):
     p = G["extra_prep"]
     th = 2 * math.pi * i / n
     # two broad gusts travelling with the wind; a stem's lean grows towards its tip
-    dx = p["amp"] * (0.78 * np.sin(p["a0"] - th) + 0.22 * np.sin(p["b0"] - 2 * th))
+    sp = G["extra"][1]["speed"]
+    dx = p["amp"] * (0.78 * np.sin(p["a0"] - sp * th) + 0.22 * np.sin(p["b0"] - 2 * sp * th))
     sx = p["gx"][None, :] - dx                      # each pixel shows the photo from upwind of it
     sy = np.broadcast_to(p["gy"][:, None], sx.shape)
     moved = np.asarray(_warp(p["src"], p["gx"], p["gy"], sx, sy), np.float32)[:G["pad"][1], :G["pad"][0]] / 255
@@ -566,18 +605,31 @@ def ripple_prepare(src, pad, opt):
     rr = np.maximum(rho, 1)
     return dict(img=src.resize((pw, ph), Image.BICUBIC), gx=gx, gy=gy, box=(x0, y0),
                 ux=u / rr, uy=q * v / rr, amp=k * opt["px"] * env, r1=2 * math.pi * rho / lam,
-                r2=2 * math.pi * rho / (1.6 * lam))
+                r2=2 * math.pi * rho / (1.6 * lam), env=env, shine=min(opt["px"] / 7, 1))
 
 
 def ripple_frame(i, n):
     p = G["extra_prep"]
     th = 2 * math.pi * i / n
-    wave = 0.80 * np.sin(p["r1"] - 2 * th) + 0.20 * np.sin(p["r2"] - th + 0.9)    # rings spreading outwards
+    sp = G["extra"][1]["speed"]
+    wave = 0.80 * np.sin(p["r1"] - 2 * sp * th) + 0.20 * np.sin(p["r2"] - sp * th + 0.9)   # rings spreading outwards
     d = p["amp"] * wave
     sx = p["gx"][None, :] + d * p["ux"]
     sy = p["gy"][:, None] + d * p["uy"]
     img = p["img"].copy()
-    img.paste(_warp(p["img"], p["gx"], p["gy"], sx, sy, box=p["box"]), p["box"])
+    part = _warp(p["img"], p["gx"], p["gy"], sx, sy, box=p["box"])
+    # each ring catches the light on one side and is in shade on the other, so the rings show on smooth water too,
+    # where bending the view changes nothing (suggested by ChatGPT gpt-6.2-astra)
+    g = 0.14 * p["shine"] * p["env"] * np.cos(p["r1"] - 2 * sp * th) * (0.65 + 0.35 * p["ux"])
+    # from the grid to each pixel's centre, along the same grid lines as the warp, so they line up exactly
+    x0, y0 = p["box"]
+    px = x0 + 0.5 + np.arange(part.size[0])
+    py = y0 + 0.5 + np.arange(part.size[1])
+    g = np.stack([np.interp(px, p["gx"], row) for row in g])
+    g = np.stack([np.interp(py, p["gy"], col) for col in g.T], 1).astype(np.float32)[..., None]
+    a = np.asarray(part, np.float32) / 255
+    a = np.where(g > 0, 1 - (1 - a) * (1 - g), a * (1 + g))
+    img.paste(_to_u8(a), p["box"])
     return styled(img)
 
 
@@ -864,21 +916,25 @@ def main():
                                                                     "screen width, 0.01-0.4 (default 0.08)")
     a.add_argument("--shaft-strength", type=float, default=1.0, help="--motion sunbeams: how much the light changes, "
                                                                       "0-2 (default 1)")
-    a.add_argument("--dust", type=int, default=16, help="--motion sunbeams: dust specks in the light, 0-40 (default 16)")
+    a.add_argument("--dust", type=int, default=30, help="--motion sunbeams: dust specks in the light, 0-80 (default 30)")
+    a.add_argument("--speed", type=int, default=3,
+                   help="--motion fog, clouds, sunbeams, sway and ripple: how fast the effect moves, 1-8 (default 3; "
+                        "1 is very calm, easy to miss). Pulses, gusts and ripples go round that many times per loop; "
+                        "fog and clouds drift that much faster")
     a.add_argument("--horizon", type=float, default=0.6, help="--motion sway: where the sky ends, a fraction of the "
                                                                "screen height (default 0.6)")
     a.add_argument("--sway-root", type=float, default=1.0, help="--motion sway: where the stems are rooted, a fraction "
                                                                  "of the screen height (default 1, the bottom)")
-    a.add_argument("--sway-px", type=float, default=7.0, help="--motion sway: how far the tips sway, in 1080p pixels, "
-                                                               "0-12 (default 7)")
+    a.add_argument("--sway-px", type=float, default=18.0, help="--motion sway: how far the tips sway, in 1080p pixels, "
+                                                                "0-28 (default 18)")
     a.add_argument("--sway-wavelength", type=float, default=520, help="--motion sway: gust size in 1080p pixels, "
                                                                        "320-900 (default 520)")
     a.add_argument("--ripple-center", nargs=2, type=float, default=(0.55, 0.55), metavar=("X", "Y"),
                    help="--motion ripple: where the rings start, as fractions of the screen (default 0.55 0.55)")
     a.add_argument("--ripple-radius", type=float, default=0.24, help="--motion ripple: how far the rings spread, a "
                                                                       "fraction of the screen width, 0.12-0.4 (default 0.24)")
-    a.add_argument("--ripple-px", type=float, default=4.5, help="--motion ripple: how much they bend the view, in 1080p "
-                                                                 "pixels, 0-8 (default 4.5)")
+    a.add_argument("--ripple-px", type=float, default=8.0, help="--motion ripple: how much they bend the view, in 1080p "
+                                                                 "pixels, 0-8 (default 8)")
     a.add_argument("--rain-laps", type=int, default=1, help="--motion coderain: how many times each stream falls "
                    "per loop, 1-3 (default 1; more = faster)")
     a.add_argument("--rain-strength", type=float, default=1.0, help="--motion coderain: how bright the streams are, "
@@ -957,14 +1013,16 @@ def main():
         if not all(math.isfinite(v) for v in (*o.sun, o.shadows, o.sun_strength)):
             fail("--sun, --shadows and --sun-strength need ordinary numbers")
         clouds = dict(sun=tuple(o.sun), shadows=max(0.0, o.shadows), sun_strength=max(0.0, o.sun_strength),
-                      scale=o.cloud_scale)
+                      scale=o.cloud_scale, speed=o.speed)
+    if not 1 <= o.speed <= 8:
+        fail("--speed must be a whole number from 1 to 8")
     fog = None
     if o.motion == "fog":
         if is_video:
             fail("--motion fog is for photos")
         if not 0.1 <= o.fog_scale <= 10 or not 0 <= o.fog_strength <= 3:   # also rejects nan
             fail("--fog-scale must be from 0.1 to 10 and --fog-strength from 0 to 3")
-        fog = dict(strength=o.fog_strength, scale=o.fog_scale)
+        fog = dict(strength=o.fog_strength, scale=o.fog_scale, speed=o.speed)
     extra = None
     if o.motion in ("sunbeams", "sway", "ripple"):
         if is_video:
@@ -976,22 +1034,23 @@ def main():
                      "lands, as fractions of the screen (e.g. --shaft 0.62 0.1 0.3 0.85)")
             if any(math.hypot(s[2] - s[0], s[3] - s[1]) < 0.02 for s in o.shaft):
                 fail("each --shaft must go somewhere: its two ends are too close together")
-            if not (inside(o.shaft_width, 0.01, 0.4) and inside(o.shaft_strength, 0, 2) and inside(o.dust, 0, 40)):
-                fail("--shaft-width must be 0.01-0.4, --shaft-strength 0-2 and --dust 0-40")
+            if not (inside(o.shaft_width, 0.01, 0.4) and inside(o.shaft_strength, 0, 2) and inside(o.dust, 0, 80)):
+                fail("--shaft-width must be 0.01-0.4, --shaft-strength 0-2 and --dust 0-80")
             extra = ("sunbeams", dict(shafts=[tuple(s) for s in o.shaft], width=o.shaft_width,
-                                      strength=o.shaft_strength, dust=o.dust))
+                                      strength=o.shaft_strength, dust=o.dust, speed=o.speed))
         elif o.motion == "sway":
-            if not (inside(o.horizon, 0, 1) and inside(o.sway_root, 0.05, 1.5) and inside(o.sway_px, 0, 12)
+            if not (inside(o.horizon, 0, 1) and inside(o.sway_root, 0.05, 1.5) and inside(o.sway_px, 0, 28)
                     and inside(o.sway_wavelength, 320, 900)):
-                fail("--horizon must be 0-1, --sway-root 0.05-1.5, --sway-px 0-12 and --sway-wavelength 320-900")
-            extra = ("sway", dict(horizon=o.horizon, root=o.sway_root, px=o.sway_px, wavelength=o.sway_wavelength))
+                fail("--horizon must be 0-1, --sway-root 0.05-1.5, --sway-px 0-28 and --sway-wavelength 320-900")
+            extra = ("sway", dict(horizon=o.horizon, root=o.sway_root, px=o.sway_px, wavelength=o.sway_wavelength,
+                                  speed=o.speed))
         else:
             if not (all(inside(v, 0, 1) for v in o.ripple_center) and inside(o.ripple_radius, 0.12, 0.4)
                     and inside(o.ripple_px, 0, 8) and inside(o.ripple_wavelength, 80, 220)):
                 fail("--ripple-center must be 0-1, --ripple-radius 0.12-0.4, --ripple-px 0-8 and "
                      "--ripple-wavelength 80-220")
             extra = ("ripple", dict(center=tuple(o.ripple_center), radius=o.ripple_radius, px=o.ripple_px,
-                                    wavelength=o.ripple_wavelength))
+                                    wavelength=o.ripple_wavelength, speed=o.speed))
     if o.motion == "coderain":
         if is_video:
             fail("--motion coderain is for photos")
