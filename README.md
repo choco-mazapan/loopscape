@@ -152,6 +152,8 @@ This month with today circled. Scroll over it to see other months. The week star
 
 Click the Loopscape tray icon to open the settings window, or right-click it for the menu (its *Settings* item, and each widget's right-click menu, open the same window). Every setting is there, on pages down the left side: Wallpaper, Colors, Playback, Widgets, Options, Look, Profiles and About. Changes apply as you make them; there's no Save button. If Loopscape isn't running, the window still saves your choices, and you see them when it starts. Earlier versions had these settings in a panel drawn by Rainmeter.
 
+To find a setting, type in the **Search settings** box above the pages (or press Ctrl+F). Each page shows how many things on it match, pages with none are dimmed, and every match is marked in yellow; a list with a matching choice inside gets a yellow edge. Enter goes to the next page with a match, and Esc clears the search.
+
 ### Pick and rotate styles
 
 - **Pick a style:** Settings → Wallpaper, or the tray menu's *Change wallpaper*. Right-click a style in Settings to leave it out of rotation. *Rotate styles* on the same page switches between rotating and keeping one style.
