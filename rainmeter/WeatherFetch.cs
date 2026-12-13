@@ -197,9 +197,11 @@ static class WeatherFetch
         }
         catch (System.Net.Sockets.SocketException e)
         {
-            // "no such name" is how some filters block; a resolver that's down or busy is not a block (the weather
-            // fetch after this needs DNS too, so an offline PC never gets as far as showing a reason)
-            return e.SocketErrorCode == System.Net.Sockets.SocketError.HostNotFound || e.SocketErrorCode == System.Net.Sockets.SocketError.NoData;
+            // "no such name" is how some filters block. Not a block: "no data" (the name exists but has no address of
+            // a kind asked for, e.g. no IPv6 one; seen here while a resolver was picking up an allowlist change) and
+            // a resolver that's down or busy (the weather fetch after this needs DNS too, so an offline PC never
+            // gets as far as showing a reason)
+            return e.SocketErrorCode == System.Net.Sockets.SocketError.HostNotFound;
         }
         catch { return false; }
     }
