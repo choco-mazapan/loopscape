@@ -1255,7 +1255,7 @@ class SettingsForm : Form
         if (yours.Count > 0)
         {
             Heading("More styles");
-            AddText("Not in rotation. Pick one to play it.", Theme.Sub);
+            AddText("Not in rotation", Theme.Sub);
             var tiles = new List<Tile>();
             foreach (string s in yours) tiles.Add(StyleTile(s, mode, playing, ex, ts));
             Grid(tiles);
@@ -1483,7 +1483,7 @@ class SettingsForm : Form
         var styles = ColorStyles.Where(s => all.ContainsKey(s) || StyleInfo.OnDisk(s)).ToList();
         if (styles.Count == 0)
         {
-            AddText("No colour options yet. Loopscape lists them the first time it runs with a style that has them (Halftone, Riso waves, Halftone moon, Code rain).", Theme.Sub);
+            AddText("No colour options yet: play Halftone, Riso waves, Halftone moon or Code rain once", Theme.Sub);
             return;
         }
         if (!styles.Contains(colorStyle)) colorStyle = styles[0];
@@ -1509,7 +1509,7 @@ class SettingsForm : Form
         bool isCustom = chosen.StartsWith("custom-");
 
         Heading(StyleInfo.Pretty(colorStyle) + " colours");
-        if (opts.Count == 0) AddText("Loopscape hasn't listed this style's colours yet: play it once and they appear here.", Theme.Sub);
+        if (opts.Count == 0) AddText("Play this style once to see its colours", Theme.Sub);
         var tiles = new List<Tile>();
         Size ts = TileSize(width >= Theme.Px(760) ? 4 : 3, false);
         foreach (var o in opts)
@@ -1545,7 +1545,7 @@ class SettingsForm : Form
         Heading("Your colours");
         var info = Custom[colorStyle];
         var colors = CustomFor(colorStyle, opts);
-        AddText(info.Note + ". Click a colour to change it.", Theme.Sub);
+        AddText(info.Note, Theme.Sub);
         string inkNote = LightInkNote(colorStyle, colors);
         if (inkNote != null) AddText(inkNote, Theme.Warn);
         int cx = x0;
@@ -1654,7 +1654,7 @@ class SettingsForm : Form
         try { if (Clipboard.ContainsText()) text = Clipboard.GetText(); } catch { }
         if (text == null || text.Length > 2000 || ReadCodes(text, colors, Pasted) == null)
         {
-            Say("Copy " + colors.Length + " colour codes first, like #05070d #0b1b3a ...", true);
+            Say("No " + colors.Length + " colour codes on the clipboard", true);
             return;
         }
         codeFor = Pasted; codeText = text; codeFrom = "btn:Colors:Paste codes"; codeStyle = colorStyle; codeOpened = true;
@@ -1694,7 +1694,7 @@ class SettingsForm : Form
         bool pasted = k == Pasted;
         string what = k >= 0 ? (info.Names[k].Length <= 1 ? "colour " + info.Names[k] : info.Names[k]) : null;
         string label = pasted ? "Use the pasted colours?" : "Colour code for " + what;
-        string hint = pasted ? "They're shown above" : "Like #FF8800, #f80 or 255, 136, 0";
+        string hint = null;
         var box = new Panel { BackColor = Theme.Back, Height = Theme.Px(32) };
         // (pasted: no box, the codes stay as they were copied)
         var tb = new TextBox
@@ -1720,7 +1720,7 @@ class SettingsForm : Form
         Action apply = () =>
         {
             var list = ReadCodes(typed(), colors, k);
-            if (list == null) { Say("Not a colour code (like #FF8800)", true); tb.Focus(); return; }
+            if (list == null) { Say("Not a colour code", true); tb.Focus(); return; }
             codeFor = NoCode; codeText = null; focusNext = codeFrom; codeFrom = null;
             if (!list.SequenceEqual(colors)) ChooseCustom(colorStyle, list);
             RebuildSoon();
@@ -1746,7 +1746,7 @@ class SettingsForm : Form
         if (pasted) tb.Dispose();
         box.Width = bx - Theme.Px(8);
         int first = content.Controls.Count;
-        var band = AskBand();
+        var band = AskBand(hint != null);
         Row(label, hint, box, null);
         for (int i = first; i < content.Controls.Count; i++)
             if (content.Controls[i] is Label || content.Controls[i] == box) content.Controls[i].BackColor = Theme.Hover;
@@ -2058,8 +2058,7 @@ class SettingsForm : Form
         }
         catch { return; }
         if (names.Length == 0) return;
-        AddText("Your DNS filter or ad blocker (such as NextDNS, Pi-hole or AdGuard) blocks what the weather needs. " +
-                "Add " + (names.Length == 1 ? "this" : "these") + " to its allowlist:", Theme.Warn);
+        AddText("Your DNS filter blocks the weather. Add " + (names.Length == 1 ? "this" : "these") + " to its allowlist:", Theme.Warn);
         AddText(string.Join("\n", names), Theme.Text);
         var copy = Button(names.Length == 1 ? "Copy address" : "Copy addresses", delegate
         {
@@ -2098,8 +2097,8 @@ class SettingsForm : Form
             {
                 used = now.ContainsKey("city") && now["city"].Length > 0 ? now["city"] : "your typed city";
                 AddText(why == "off" ? "Windows location is off in Windows Settings, so the weather is for " + used + "."
-                      : why == "blocked" ? "Windows location is blocked (see below), so the weather is for " + used + "."
-                      : "Windows couldn't find where this PC is, so the weather is for " + used + " for now.", Theme.Warn);
+                      : why == "blocked" ? "Windows location is blocked, so the weather is for " + used + "."
+                      : "Windows couldn't find this PC, so the weather is for " + used + ".", Theme.Warn);
             }
         }
         WeatherDnsNote();
@@ -2126,7 +2125,7 @@ class SettingsForm : Form
         city.Leave += delegate { saveCity(); };
         saveCityNow = saveCity;   // a city typed and the window closed without Enter is saved too
         // (only asked for when the weather is for a typed city)
-        if (!windows) Row("City", "e.g. Paris, France, then Enter", city, null);
+        if (!windows) Row("City", null, city, null);
         else city.Dispose();
 
         Heading("Placement");
@@ -2307,7 +2306,7 @@ class SettingsForm : Form
             {
                 bool del = askKind == "delete";
                 label = (del ? "Delete " : "Overwrite ") + name + "?";
-                hint = del ? "This can't be undone." : "It gets the settings you have now.";
+                hint = del ? "Can't be undone" : null;
                 var yes = Button(del ? "Delete" : "Overwrite", delegate
                 {
                     if (!AnswerOk()) return;
@@ -2328,7 +2327,7 @@ class SettingsForm : Form
             {
                 bool rename = askKind == "rename";
                 label = rename ? "Rename " + name : "Save profile " + n + " as";
-                hint = "Enter to " + (rename ? "rename" : "save") + ", Esc to cancel";
+                hint = null;
                 var tb = new TextBox
                 {
                     Name = "profile:" + n + ":name", Text = askText ?? name, Width = Theme.Px(200), MaxLength = 32,
@@ -2398,7 +2397,7 @@ class SettingsForm : Form
             foreach (var b in buttons) { b.Location = new Point(bx, b.Top); box.Controls.Add(b); bx += b.Width + Theme.Px(8); }
             box.Width = bx - Theme.Px(8);
             int first = content.Controls.Count;
-            var band = asking ? AskBand() : null;
+            var band = asking ? AskBand(hint != null) : null;
             Row(label, hint, box, null);
             if (asking)
             {
@@ -2414,9 +2413,10 @@ class SettingsForm : Form
     }
 
     // The row that's asking sits on a lighter band, so it reads as one question with its answers
-    Control AskBand()
+    // (hint: the row has a line under its label, and is taller: Row)
+    Control AskBand(bool hint)
     {
-        var band = new BandPanel { Location = new Point(x0 - Theme.Px(10), y + Theme.Px(2)), Size = new Size(width + Theme.Px(20), Theme.Px(54)) };
+        var band = new BandPanel { Location = new Point(x0 - Theme.Px(10), y + Theme.Px(2)), Size = new Size(width + Theme.Px(20), Theme.Px(hint ? 54 : 40)) };
         content.Controls.Add(band);
         return band;
     }
@@ -2458,7 +2458,7 @@ class SettingsForm : Form
             if (Command("update", false, "Loopscape isn't running").Ok)
                 Say("Checking for updates...", false);
         }), null);
-        Setting("checkUpdates", "Check for updates every week", "Asks GitHub only; you choose when to install",
+        Setting("checkUpdates", "Check for updates every week", null,
                 new[] { "true", "On", "false", "Off" }, () => IniValue("checkUpdates", "false") == "true" ? "true" : "false",
                 v => Set("ini", "checkUpdates", v), null);
 
