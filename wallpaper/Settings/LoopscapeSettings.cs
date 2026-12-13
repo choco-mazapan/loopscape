@@ -357,6 +357,7 @@ class SettingsForm : Form
     {
         return watched ?? (watched = new[] {
             Files.Inc, Files.Ini, Path.Combine(Files.State, "wallstatus.txt"), Path.Combine(Files.State, "updatestatus.txt"),
+            Path.Combine(Files.State, "weathernow.txt"),
             Path.Combine(Files.Res, "Profile1.ini"), Path.Combine(Files.Res, "Profile2.ini"), Path.Combine(Files.Res, "Profile3.ini"),
             Path.Combine(Files.Res, "ColorSets.txt"), Path.Combine(Files.Colors, "colors.txt"), Files.Styles });
     }
@@ -1877,6 +1878,25 @@ class SettingsForm : Form
         Pick("WeatherUnit", "Temperature", null, new[] { "fahrenheit", "°F", "celsius", "°C" }, "fahrenheit", null);
         Pick("WeatherLocation", "Weather location", null, new[] { "city", "City", "windows", "Windows location" }, "city", null);
         bool windows = Inc("WeatherLocation", "city") == "windows";
+        // Windows gave no position on the last weather fetch: the widget shows the typed city with a crossed-out pin;
+        // say why here (WeatherFetch writes locwhy= and the city into weathernow.txt)
+        if (windows)
+        {
+            var now = Files.ReadPairs(Path.Combine(Files.State, "weathernow.txt"));
+            string why, used, at;
+            DateTime when;
+            // (only from a recent fetch: the widget itself stops showing a reading that is 6 hours old)
+            if (now.TryGetValue("locwhy", out why) && now.TryGetValue("fetched", out at)
+                && DateTime.TryParseExact(at, "yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture, DateTimeStyles.None, out when)
+                && (DateTime.Now - when).TotalHours < 6)
+            {
+                used = now.ContainsKey("city") && now["city"].Length > 0 ? now["city"] : "your typed city";
+                AddText(why == "off" ? "Windows location is off in Windows Settings, so the weather is for " + used + "."
+                      : why == "blocked" ? "Windows location isn't working: a DNS filter or ad blocker is blocking Microsoft's location server " +
+                                           "(inference.location.live.net). Until it's allowed, the weather is for " + used + "."
+                      : "Windows couldn't find where this PC is, so the weather is for " + used + " for now.", Theme.Warn);
+            }
+        }
         var city = new TextBox
         {
             Name = "set:WeatherCity", Text = Inc("WeatherCity", ""), Width = Theme.Px(230), MaxLength = 80,

@@ -1,7 +1,9 @@
 // WeatherFetch - prints the current weather as key=value lines for the Rainmeter widget.
 // Location: the city typed in the widget Settings (looked up once with Open-Meteo's geocoder), or, if chosen there,
 // the Windows location service (Windows asks for permission; the city name then comes from BigDataCloud).
-// There is no IP-address lookup. Weather: Open-Meteo (free, no API key). All requests are HTTPS.
+// When Windows has no position (location off, Microsoft's location server blocked, no fix), the weather comes for the
+// typed city instead, with locwhy= off / blocked / nofix (the widget shows a crossed-out pin; the settings window says
+// why). There is no IP-address lookup. Weather: Open-Meteo (free, no API key). All requests are HTTPS.
 // Weather is fetched at most once an hour (cached in weathercache.txt); a Windows location at most
 // once a day (lastlocation.txt), a typed city only when it changes (citylocation.txt). "force" skips the caches;
 // "nowcast" (the Rain widget) keeps the cache for 15 minutes only, so the rain for the next hours stays current.
@@ -182,6 +184,26 @@ static class WeatherFetch
 
     // Typed city -> coordinates with Open-Meteo's geocoder. "Paris, France" searches "Paris" and prefers a result
     // whose country / region matches the rest. Saved in citylocation.txt (query, lat, lon, name) until the city changes.
+    // Windows finds a PC without GPS by asking Microsoft's location server about the Wi-Fi networks around it.
+    // A DNS filter (an ad or tracker blocklist) often answers for that server with 0.0.0.0 / :: or "no such name".
+    static bool LocationServerBlocked()
+    {
+        try
+        {
+            var ask = Dns.BeginGetHostAddresses("inference.location.live.net", null, null);
+            if (!ask.AsyncWaitHandle.WaitOne(3000)) return false;   // a slow resolver says nothing either way
+            var a = Dns.EndGetHostAddresses(ask);
+            return a.Length == 0 || a.All(x => x.Equals(IPAddress.Any) || x.Equals(IPAddress.IPv6Any) || IPAddress.IsLoopback(x));
+        }
+        catch (System.Net.Sockets.SocketException e)
+        {
+            // "no such name" is how some filters block; a resolver that's down or busy is not a block (the weather
+            // fetch after this needs DNS too, so an offline PC never gets as far as showing a reason)
+            return e.SocketErrorCode == System.Net.Sockets.SocketError.HostNotFound || e.SocketErrorCode == System.Net.Sockets.SocketError.NoData;
+        }
+        catch { return false; }
+    }
+
     static bool Geocode(string query, bool force, out double lat, out double lon, out string name, out string error)
     {
         lat = lon = double.NaN; name = ""; error = null;
@@ -235,7 +257,8 @@ static class WeatherFetch
         ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
 
         double lat = double.NaN, lon = double.NaN;
-        string city = "", source = "", locNote = "";
+        string city = "", source = "", locNote = "", locWhy = "";
+        bool locationOff = false;
         if (mode == "city")
         {
             if (!Geocode(cityQuery, force, out lat, out lon, out city, out error)) return null;
@@ -268,7 +291,10 @@ static class WeatherFetch
             lat = saved[0]; lon = saved[1]; city = savedCity; source = (savedSource.Length > 0 ? savedSource : "windows") + "-saved";
         }
 
-        // 1) Windows location service (only works when Location is turned on in Settings)
+        // 1) Windows location service (only works when Location is turned on in Settings). When Microsoft's location
+        // server is blocked, a fix can only come from a GPS or Windows' own recent one: wait 3 s instead of 12, so a
+        // fallback to the typed city still fits in Rainmeter's 30 s for the helper.
+        bool blocked = relocate && LocationServerBlocked();
         if (relocate) try
         {
             using (var w = new GeoCoordinateWatcher(GeoPositionAccuracy.Default))
@@ -276,7 +302,7 @@ static class WeatherFetch
                 w.Start(true);
                 // A fix can take a few seconds (Wi-Fi scan); keep pumping messages so updates arrive
                 var c = w.Position.Location;
-                for (int i = 0; i < 150 && (c.IsUnknown || w.Status != GeoPositionStatus.Ready); i++)
+                for (int i = 0; i < (blocked ? 30 : 120) && (c.IsUnknown || w.Status != GeoPositionStatus.Ready); i++)
                 {
                     System.Windows.Forms.Application.DoEvents();
                     System.Threading.Thread.Sleep(100);
@@ -286,21 +312,36 @@ static class WeatherFetch
                 bool started = w.Status == GeoPositionStatus.Ready;
                 if (started && !c.IsUnknown) { lat = c.Latitude; lon = c.Longitude; source = "windows"; }
                 else locNote = "windows location unavailable (" + w.Permission + ", " + w.Status + ")";
+                locationOff = w.Permission == GeoPositionPermission.Denied || w.Status == GeoPositionStatus.Disabled;
             }
         }
         catch (Exception e) { locNote = "windows location error: " + e.Message; }
 
-        // Windows had no fix this time: an older saved position (even past LocationHours) is better than nothing
-        if (relocate && double.IsNaN(lat) && saved != null && savedAge < TimeSpan.FromDays(7)
+        // Windows had no fix this time: an older saved position (up to a week, kept with its own date) is better than
+        // the typed city, unless location was turned off since
+        bool reused = false;
+        if (relocate && double.IsNaN(lat) && !locationOff && saved != null && savedAge < TimeSpan.FromDays(7)
             && (savedSource.Length == 0 || savedSource.StartsWith("windows")))
         {
-            lat = saved[0]; lon = saved[1]; city = savedCity; source = "windows-saved";
+            lat = saved[0]; lon = saved[1]; city = savedCity; source = "windows-saved"; reused = true;
         }
 
-        if (double.IsNaN(lat)) { error = "Windows location is off - set a city in Settings"; return null; }
+        // No position from Windows: why (off in Windows settings, Microsoft's location server blocked by a DNS filter,
+        // or just no fix), for the widget's tooltip and the settings window. The weather then comes for the typed
+        // city, if there is one (below, after this block: nothing is saved as a Windows position).
+        bool noFix = double.IsNaN(lat);
+        if (noFix)
+        {
+            locWhy = locationOff ? "off" : blocked ? "blocked" : "nofix";
+            if (cityQuery.Length == 0)
+            {
+                error = locWhy == "off" ? "Windows location is off - set a city in Settings" : "Windows can't find this PC - set a city in Settings";
+                return null;
+            }
+        }
 
         // Windows location gives only coordinates: look up the city name (BigDataCloud, free, no key)
-        if (city.Length == 0)
+        if (!noFix && city.Length == 0)
         {
             try
             {
@@ -312,9 +353,9 @@ static class WeatherFetch
             catch { }
         }
 
-        // Save where we are with a fresh timestamp, even if Windows had no fix and an older position was reused:
-        // the next location lookup is then LocationHours away, not on the next hourly weather fetch
-        if (relocate)
+        // Save a new fix (a reused older one keeps its date, so it runs out after a week and the typed city takes over;
+        // Windows is asked again on each weather fetch until then)
+        if (relocate && !noFix && !reused)
         {
             try
             {
@@ -322,6 +363,11 @@ static class WeatherFetch
                                          "," + source.Replace("-saved", "") + "," + city.Replace('\r', ' ').Replace('\n', ' '));
             }
             catch { }
+        }
+        if (noFix)
+        {
+            if (!Geocode(cityQuery, force, out lat, out lon, out city, out error)) return null;
+            source = "city-fallback";
         }
         }   // windows mode
 
@@ -347,6 +393,7 @@ static class WeatherFetch
             outp.Add("city=" + city);
             outp.Add("source=" + source);
             if (locNote.Length > 0) outp.Add("locnote=" + locNote);
+            if (locWhy.Length > 0) outp.Add("locwhy=" + locWhy);
             // when the weather was fetched (not when it was last printed from the cache)
             outp.Add("time=" + DateTime.Now.ToString("HH:mm", Inv));
 
@@ -389,7 +436,7 @@ static class WeatherFetch
                     "date=" + DateTime.Now.ToString("yyyy-MM-dd", Inv) + "\r\nfetched=" + DateTime.Now.ToString("yyyy-MM-ddTHH:mm:ss", Inv) +
                     "\r\ncode=" + Num(c, "weather_code").ToString("0", Inv) + "\r\nisday=" + Num(c, "is_day").ToString("0", Inv) +
                     "\r\nsunrise=" + sunrise + "\r\nsunset=" + sunset + "\r\nsunrise2=" + sunrise2 +
-                    "\r\nutcoffset=" + utcOffset + "\r\n");
+                    "\r\nutcoffset=" + utcOffset + "\r\n" + (locWhy.Length > 0 ? "locwhy=" + locWhy + "\r\ncity=" + city + "\r\n" : ""));
             }
             catch { }
             return outp.ToArray();

@@ -26,6 +26,16 @@ local function redraw()
   SKIN:Bang('!Redraw')
 end
 
+-- Why Windows gave no position (WeatherFetch locwhy=), for the tooltip; the settings window says more
+WHY = { off = 'Windows location is off', blocked = 'a DNS filter blocks Windows location', nofix = "Windows couldn't find this PC" }
+
+-- Shows or hides the crossed-out pin after the city (Clock.ini: CityPinW is its width with the gap, 0 when hidden)
+function setPin(on)
+  pinShown = on
+  local px = on and SKIN:ParseFormula(SKIN:ReplaceVariables('(#WeatherDescSize#+(3*#Scale#))')) or 0
+  SKIN:Bang('!SetVariable', 'CityPinW', tostring(px))
+end
+
 local function classify(code, day)
   if code == 0 then return (day and 'clear-day' or 'clear-night'), 'Clear' end
   if code == 1 then return (day and 'clear-day' or 'clear-night'), 'Mostly clear' end
@@ -132,6 +142,7 @@ function Update()
       SKIN:Bang('!UpdateMeasure', 'MeasureWeatherTemp')
       SKIN:Bang('!SetOption', 'MeterWeatherDesc', 'Text', e)
       SKIN:Bang('!SetOption', 'MeterWeatherCity', 'Text', '')
+      if pinShown then setPin(false) end
       redraw()
       lastDesc = nil
       return e
@@ -144,7 +155,17 @@ function Update()
   local where = (t.city and t.city ~= '') and (t.city .. ', ') or ''
   local via = (t.source == 'city') and 'your city in Settings'
            or (t.source == 'windows') and 'Windows location'
+           or (t.source == 'city-fallback') and 'your typed city'
            or 'recent Windows location'
+  -- Windows had no position: the typed city stands in, marked with the crossed-out pin; the tooltip says why in short
+  local fallback = t.source == 'city-fallback'
+  if fallback then
+    via = via .. ' (' .. (WHY[t.locwhy] or WHY.nofix) .. ')'
+  end
+  if fallback ~= pinShown then
+
+    setPin(fallback)
+  end
 
   SKIN:Bang('!SetOption', 'MeasureWeatherTemp', 'String', tostring(temp))
   SKIN:Bang('!UpdateMeasure', 'MeasureWeatherTemp')
