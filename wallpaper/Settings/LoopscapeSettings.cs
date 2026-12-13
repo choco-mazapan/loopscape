@@ -1570,13 +1570,20 @@ class SettingsForm : Form
         if (codeFor != NoCode && codeFor < colors.Length && !indexing) CodeRow(colors, chips);
 
         int bx = x0;
-        var type = Button("Type a code...", delegate { StartCode(-1, "btn:Colors:Type a code..."); });
+        // All the colours at once go by the clipboard, not typing: Copy codes gives "#05070d #0b1b3a ...", and Paste
+        // codes reads any text with that many codes in it (to share colours, or bring them from a palette site)
+        var copy = Button("Copy codes", delegate
+        {
+            try { Clipboard.SetText(string.Join(" ", colors.Select(c => "#" + c).ToArray())); Say("Copied " + colors.Length + " colour codes", false); }
+            catch { Say("Couldn't copy", true); }
+        });
+        var paste = Button("Paste codes", delegate { PasteCodes(colors); });
         var grad = Button("Gradients  ▾", null);
         var sets = Button("Saved colours  ▾", null);
         grad.Click += delegate { ShowMenu(GradientMenu(), grad); };
         sets.Click += delegate { ShowMenu(SetsMenu(colors), sets); };
-        foreach (var b in new[] { type, grad, sets }) { b.Location = new Point(bx, y); content.Controls.Add(b); bx += b.Width + Theme.Px(8); }
-        y += type.Height + Theme.Px(8);
+        foreach (var b in new[] { copy, paste, grad, sets }) { b.Location = new Point(bx, y); content.Controls.Add(b); bx += b.Width + Theme.Px(8); }
+        y += copy.Height + Theme.Px(8);
     }
 
     // Riso waves' inks multiply the paper (ColorVariants.cs Inks), so an ink can only darken it: in red, green or blue,
@@ -1623,22 +1630,41 @@ class SettingsForm : Form
         }
     }
 
-    // ---- a typed colour code, asked in the page under the colours (as the Profiles page asks in its rows) ----
-    // codeFor: which colour (0..), AllCodes for all of them in one line, NoCode when not asking. codeText keeps what
-    // was typed across a rebuild; codeFrom is the control that asked, focused again afterwards.
-    const int NoCode = -2, AllCodes = -1;
+    // ---- a typed colour code, or pasted ones, asked in the page under the colours (as the Profiles page asks in
+    // its rows) ----
+    // codeFor: which colour (0..) is typed, Pasted for all of them from the clipboard, NoCode when not asking.
+    // codeText keeps what was typed (or the pasted text) across a rebuild; codeFrom is the control that asked,
+    // focused again afterwards; codeOpened: the row was just opened (scroll it into view).
+    const int NoCode = -2, Pasted = -1;
     int codeFor = NoCode;
     string codeText, codeFrom, codeStyle;
+    bool codeOpened;
 
     void StartCode(int k, string from)
     {
-        codeFor = k; codeText = null; codeFrom = from; codeStyle = colorStyle;
+        codeFor = k; codeText = null; codeFrom = from; codeStyle = colorStyle; codeOpened = true;
         focusNext = "color:code";
+        RebuildSoon();
+    }
+
+    // Paste codes: the clipboard's codes are shown on the colours, to apply or not (nothing is typed)
+    void PasteCodes(string[] colors)
+    {
+        string text = null;
+        try { if (Clipboard.ContainsText()) text = Clipboard.GetText(); } catch { }
+        if (text == null || text.Length > 2000 || ReadCodes(text, colors, Pasted) == null)
+        {
+            Say("Copy " + colors.Length + " colour codes first, like #05070d #0b1b3a ...", true);
+            return;
+        }
+        codeFor = Pasted; codeText = text; codeFrom = "btn:Colors:Paste codes"; codeStyle = colorStyle; codeOpened = true;
+        focusNext = "color:code:apply";
         RebuildSoon();
     }
     void StopCode()
     {
         if (codeFor == NoCode) return;
+        codeOpened = false;
         focusNext = codeFrom;
         codeFor = NoCode; codeText = codeFrom = null;
         RebuildSoon();
@@ -1665,22 +1691,24 @@ class SettingsForm : Form
     {
         var info = Custom[colorStyle];
         int k = codeFor;
+        bool pasted = k == Pasted;
         string what = k >= 0 ? (info.Names[k].Length <= 1 ? "colour " + info.Names[k] : info.Names[k]) : null;
-        string label = k >= 0 ? "Colour code for " + what : "All " + colors.Length + " codes, in order";
-        string hint = k >= 0 ? "Like #FF8800, #f80 or 255, 136, 0" : "Separated by spaces";
+        string label = pasted ? "Use the pasted colours?" : "Colour code for " + what;
+        string hint = pasted ? "They're shown above" : "Like #FF8800, #f80 or 255, 136, 0";
         var box = new Panel { BackColor = Theme.Back, Height = Theme.Px(32) };
+        // (pasted: no box, the codes stay as they were copied)
         var tb = new TextBox
         {
-            Name = "color:code", Width = Theme.Px(k >= 0 ? 150 : 8 + 54 * colors.Length), MaxLength = 120,
-            Text = codeText ?? (k >= 0 ? "#" + colors[k] : string.Join(" ", colors.Select(c => "#" + c).ToArray())),
+            Name = "color:code", Width = Theme.Px(150), MaxLength = 120, Text = codeText ?? (pasted ? "" : "#" + colors[k]),
             BorderStyle = BorderStyle.FixedSingle, BackColor = Theme.Card, ForeColor = Theme.Text, Font = Theme.Body
         };
         tb.Top = (box.Height - tb.Height) / 2;
         tb.AccessibleName = label;
         if (codeText == null) tb.SelectAll(); else tb.SelectionStart = tb.Text.Length;   // (a draft kept over a rebuild)
+        Func<string> typed = () => pasted ? codeText ?? "" : tb.Text;
         Action preview = () =>
         {
-            var shown = ReadCodes(tb.Text, colors, k) ?? colors;   // (back to the colours in use while it isn't one)
+            var shown = ReadCodes(typed(), colors, k) ?? colors;   // (back to the colours in use while it isn't one)
             for (int i = 0; i < chips.Length; i++)
             {
                 var c = Theme.Parse(shown[i]);
@@ -1691,8 +1719,8 @@ class SettingsForm : Form
         tb.TextChanged += delegate { codeText = tb.Text; preview(); };
         Action apply = () =>
         {
-            var list = ReadCodes(tb.Text, colors, k);
-            if (list == null) { Say(k >= 0 ? "Not a colour code (like #FF8800)" : "Needs " + colors.Length + " colour codes", true); tb.Focus(); return; }
+            var list = ReadCodes(typed(), colors, k);
+            if (list == null) { Say("Not a colour code (like #FF8800)", true); tb.Focus(); return; }
             codeFor = NoCode; codeText = null; focusNext = codeFrom; codeFrom = null;
             if (!list.SequenceEqual(colors)) ChooseCustom(colorStyle, list);
             RebuildSoon();
@@ -1708,13 +1736,14 @@ class SettingsForm : Form
         var ok = Button("Apply", delegate { apply(); });
         ok.Primary = true;
         ok.Name = "color:code:apply";
-        ok.AccessibleName = "Apply " + (k >= 0 ? "the code for " + what : "the colour codes");
+        ok.AccessibleName = pasted ? "Use the pasted colours" : "Apply the code for " + what;
         var no = Button("Cancel", delegate { StopCode(); });
         no.Name = "color:code:cancel";
         // (in a narrow window the box gives way, so the label keeps at least 150 px)
         tb.Width = Math.Max(Theme.Px(120), Math.Min(tb.Width, width - Theme.Px(150 + 16 + 16) - ok.Width - no.Width));
         int bx = 0;
-        foreach (Control c in new Control[] { tb, ok, no }) { c.Left = bx; if (c != tb) c.Top = 0; box.Controls.Add(c); bx += c.Width + Theme.Px(8); }
+        foreach (Control c in pasted ? new Control[] { ok, no } : new Control[] { tb, ok, no }) { c.Left = bx; if (c != tb) c.Top = 0; box.Controls.Add(c); bx += c.Width + Theme.Px(8); }
+        if (pasted) tb.Dispose();
         box.Width = bx - Theme.Px(8);
         int first = content.Controls.Count;
         var band = AskBand();
@@ -1723,8 +1752,9 @@ class SettingsForm : Form
             if (content.Controls[i] is Label || content.Controls[i] == box) content.Controls[i].BackColor = Theme.Hover;
         band.SendToBack();
         y += Theme.Px(8);
-        if (codeText == null)
+        if (codeOpened)
         {
+            codeOpened = false;
             var b = band;
             BeginInvoke((Action)delegate
             {
