@@ -2064,7 +2064,7 @@ class SettingsForm : Form
     bool AnswerOk()
     {
         if (unchecked(Environment.TickCount - askAt) < 400) return false;
-        if (Files.Stamp(ProfilePath(askRow)) != askStamp) { Say("That profile changed meanwhile: nothing was done.", true); StopAsking(); return false; }
+        if (Files.Stamp(ProfilePath(askRow)) != askStamp) { Say("Profile changed meanwhile: nothing done", true); StopAsking(); return false; }
         return true;
     }
 
@@ -2124,7 +2124,7 @@ class SettingsForm : Form
                 tb.MouseUp += delegate { askSel = tb.SelectionStart; };
                 Action done = () =>
                 {
-                    if (Files.Stamp(path) != askStamp) { Say("That profile changed meanwhile: nothing was done.", true); StopAsking(); return; }
+                    if (Files.Stamp(path) != askStamp) { Say("Profile changed meanwhile: nothing done", true); StopAsking(); return; }
                     string nm = tb.Text.Trim();
                     if (rename && (nm.Length == 0 || nm == name)) { StopAsking(); return; }
                     if (nm.Length == 0) nm = "Profile " + n;
