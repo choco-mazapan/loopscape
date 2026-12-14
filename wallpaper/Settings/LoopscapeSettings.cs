@@ -1532,10 +1532,11 @@ class SettingsForm : Form
             }
             none.Visible = i == 0;
             if (this.search.Length > 0) found.RemoveAll(c => c.Tag == Filtered);   // (this.search: what Ctrl+F looks for)
-            // the page ends under what's shown (the grid is the page's last part)
+            // the page ends under what's shown (the grid is the page's last part), but no higher than the bottom of
+            // the view: a shorter page would scroll up by itself, out from under the search box and pills
             int bottom = i == 0 ? none.Bottom + Theme.Px(12) : top + dy + ((i + across - 1) / across) * (ts.Height + gap);
             var end = panel.Controls["page:end"];
-            if (end != null) end.Top = bottom;
+            if (end != null) end.Top = Math.Max(bottom, dy == 0 ? bottom : panel.ClientSize.Height - end.Height);
             return i;
         };
         search.TextChanged += delegate { styleQuery = search.Text; filter(); };
