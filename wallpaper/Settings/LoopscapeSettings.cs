@@ -285,10 +285,11 @@ class SettingsForm : Form
                 e.Handled = e.SuppressKeyPress = true;
                 return;
             }
-            // Esc: a profile row asking something stops asking (wherever the focus is, but the search box)
-            if (e.KeyCode == Keys.Escape && askRow != 0 && ActiveControl != searchBox)
+            // Esc: a profile row or the colour code row stops asking (wherever the focus is, but the search box)
+            if (e.KeyCode == Keys.Escape && (askRow != 0 || codeFor != NoCode) && ActiveControl != searchBox)
             {
-                StopAsking();
+                if (askRow != 0) StopAsking();
+                StopCode();
                 e.Handled = e.SuppressKeyPress = true;
                 return;
             }
@@ -835,7 +836,7 @@ class SettingsForm : Form
 
     void ShowPage(string name)
     {
-        if (page != name) { SaveSpeeds(); askRow = 0; askKind = askText = null; }
+        if (page != name) { SaveSpeeds(); askRow = 0; askKind = askText = null; codeFor = NoCode; codeText = codeFrom = null; }
         bool other = page != name;
         page = name;
         foreach (var kv in navs) { ((NavButton)kv.Value).Current = kv.Key == name; kv.Value.Invalidate(); }
@@ -1291,7 +1292,7 @@ class SettingsForm : Form
         if (yours.Count > 0)
         {
             Heading("More styles");
-            AddText("Not in rotation. Pick one to play it.", Theme.Sub);
+            AddText("Not in rotation", Theme.Sub);
             var tiles = new List<Tile>();
             foreach (string s in yours) tiles.Add(StyleTile(s, mode, playing, ex, ts));
             Grid(tiles);
@@ -1689,7 +1690,7 @@ class SettingsForm : Form
         var styles = ColorStyles.Where(s => all.ContainsKey(s) || StyleInfo.OnDisk(s)).ToList();
         if (styles.Count == 0)
         {
-            AddText("No colour options yet. Loopscape lists them the first time it runs with a style that has them (Halftone ripples, Riso mountains, Halftone moon, Code rain).", Theme.Sub);
+            AddText("No colour options yet: play Halftone ripples, Riso mountains, Halftone moon or Code rain once", Theme.Sub);
             return;
         }
         if (!styles.Contains(colorStyle)) colorStyle = styles[0];
@@ -1715,7 +1716,7 @@ class SettingsForm : Form
         bool isCustom = chosen.StartsWith("custom-");
 
         Heading(StyleInfo.Pretty(colorStyle) + " colours");
-        if (opts.Count == 0) AddText("Loopscape hasn't listed this style's colours yet: play it once and they appear here.", Theme.Sub);
+        if (opts.Count == 0) AddText("Play this style once to see its colours", Theme.Sub);
         var tiles = new List<Tile>();
         Size ts = TileSize(width >= Theme.Px(760) ? 4 : 3, false);
         foreach (var o in opts)
@@ -1745,24 +1746,25 @@ class SettingsForm : Form
         }
         Grid(tiles);
 
-        if (!isCustom || !Custom.ContainsKey(colorStyle)) return;
+        if (!isCustom || !Custom.ContainsKey(colorStyle)) { codeFor = NoCode; codeText = codeFrom = null; return; }   // (no draft to come back to)
 
         // ---- the custom colours ----
         Heading("Your colours");
         var info = Custom[colorStyle];
         var colors = CustomFor(colorStyle, opts);
-        AddText(info.Note + ". Click a colour to change it.", Theme.Sub);
+        AddText(info.Note, Theme.Sub);
         string inkNote = LightInkNote(colorStyle, colors);
         if (inkNote != null) AddText(inkNote, Theme.Warn);
         int cx = x0;
+        var chips = new Chip[colors.Length];
         for (int i = 0; i < colors.Length; i++)
         {
             int k = i;
-            var chip = new Chip { Name = "chip:" + i, Color = Theme.Parse(colors[i]), Caption = info.Names[i], Location = new Point(cx, y) };
+            var chip = chips[i] = new Chip { Name = "chip:" + i, Color = Theme.Parse(colors[i]), Caption = info.Names[i], Location = new Point(cx, y) };
             chip.Click += delegate { EditChip(colors, k); };
             var menu = new DarkMenu();
             menu.Add("Pick a colour...", delegate { EditChip(colors, k); });
-            menu.Add("Type a code...", delegate { TypeChip(colors, k); });
+            menu.Add("Type a code...", delegate { StartCode(k, "chip:" + k); });
             menu.Opening += delegate { modal++; };
             menu.Closed += delegate { modal--; };
             chip.ContextMenuStrip = menu;
@@ -1771,14 +1773,24 @@ class SettingsForm : Form
         }
         y += Theme.Px(70);
 
+        if (codeFor != NoCode && codeStyle != colorStyle) { codeFor = NoCode; codeText = codeFrom = null; }   // (another style since)
+        if (codeFor != NoCode && codeFor < colors.Length && !indexing) CodeRow(colors, chips);
+
         int bx = x0;
-        var type = Button("Type a code...", delegate { TypeChip(colors, -1); });
+        // All the colours at once go by the clipboard, not typing: Copy codes gives "#05070d #0b1b3a ...", and Paste
+        // codes reads any text with that many codes in it (to share colours, or bring them from a palette site)
+        var copy = Button("Copy codes", delegate
+        {
+            try { Clipboard.SetText(string.Join(" ", colors.Select(c => "#" + c).ToArray())); Say("Copied " + colors.Length + " colour codes", false); }
+            catch { Say("Couldn't copy", true); }
+        });
+        var paste = Button("Paste codes", delegate { PasteCodes(colors); });
         var grad = Button("Gradients  ▾", null);
         var sets = Button("Saved colours  ▾", null);
         grad.Click += delegate { ShowMenu(GradientMenu(), grad); };
         sets.Click += delegate { ShowMenu(SetsMenu(colors), sets); };
-        foreach (var b in new[] { type, grad, sets }) { b.Location = new Point(bx, y); content.Controls.Add(b); bx += b.Width + Theme.Px(8); }
-        y += type.Height + Theme.Px(8);
+        foreach (var b in new[] { copy, paste, grad, sets }) { b.Location = new Point(bx, y); content.Controls.Add(b); bx += b.Width + Theme.Px(8); }
+        y += copy.Height + Theme.Px(8);
     }
 
     // Riso mountains' inks multiply the paper (ColorVariants.cs Inks), so an ink can only darken it: in red, green or blue,
@@ -1825,31 +1837,142 @@ class SettingsForm : Form
         }
     }
 
-    // A typed colour (k = which chip, -1: ask which)
-    void TypeChip(string[] colors, int k)
+    // ---- a typed colour code, or pasted ones, asked in the page under the colours (as the Profiles page asks in
+    // its rows) ----
+    // codeFor: which colour (0..) is typed, Pasted for all of them from the clipboard, NoCode when not asking.
+    // codeText keeps what was typed (or the pasted text) across a rebuild; codeFrom is the control that asked,
+    // focused again afterwards; codeOpened: the row was just opened (scroll it into view).
+    const int NoCode = -2, Pasted = -1;
+    int codeFor = NoCode;
+    string codeText, codeFrom, codeStyle;
+    bool codeOpened;
+
+    void StartCode(int k, string from)
     {
-        var info = Custom[colorStyle];
-        modal++;
-        string text = Ask.Text(this, "Type a colour",
-            k >= 0 ? "A colour code for " + (info.Names[k].Length <= 1 ? "colour " + info.Names[k] : info.Names[k]) + ", like #FF8800, #f80 or 255, 136, 0:"
-                   : "Colour codes for all " + colors.Length + " colours, in order, like #1a0b2e #9c2a5b #ffd38a:",
-            k >= 0 ? "#" + colors[k] : string.Join(" ", colors.Select(c => "#" + c).ToArray()), 120);
-        modal--;
-        if (text == null) return;
-        var list = (string[])colors.Clone();
+        codeFor = k; codeText = null; codeFrom = from; codeStyle = colorStyle; codeOpened = true;
+        focusNext = "color:code";
+        RebuildSoon();
+    }
+
+    // Paste codes: the clipboard's codes are shown on the colours, to apply or not (nothing is typed)
+    void PasteCodes(string[] colors)
+    {
+        string text = null;
+        try { if (Clipboard.ContainsText()) text = Clipboard.GetText(); } catch { }
+        if (text == null || text.Length > 2000 || ReadCodes(text, colors, Pasted) == null)
+        {
+            // (how many are missing: all of them, or the rest when only some were copied)
+            int found = text == null || text.Length > 2000 ? 0 : Regex.Matches(text, @"#?[0-9a-fA-F]{6}\b").Count;
+            Say(found > colors.Length ? "Only " + colors.Length + " colour codes fit, the clipboard has " + found
+                : "Missing " + (colors.Length - found) + " colour code" + (colors.Length - found == 1 ? "" : "s") + " from the clipboard", true);
+            return;
+        }
+        codeFor = Pasted; codeText = text; codeFrom = "btn:Colors:Paste codes"; codeStyle = colorStyle; codeOpened = true;
+        focusNext = "color:code:apply";
+        RebuildSoon();
+    }
+    void StopCode()
+    {
+        if (codeFor == NoCode) return;
+        codeOpened = false;
+        focusNext = codeFrom;
+        codeFor = NoCode; codeText = codeFrom = null;
+        RebuildSoon();
+    }
+
+    // The typed text as colours: one code for one colour, or all of them in order (null if it isn't that)
+    static string[] ReadCodes(string text, string[] colors, int k)
+    {
         if (k >= 0)
         {
             string h = ParseColor(text);
-            if (h == null) { Say("Not a colour code (like #FF8800)", true); return; }
+            if (h == null) return null;
+            var list = (string[])colors.Clone();
             list[k] = h;
+            return list;
         }
-        else
+        var parts = Regex.Matches(text, @"#?[0-9a-fA-F]{6}\b").Cast<Match>().Select(m => m.Value.TrimStart('#').ToLowerInvariant()).ToArray();
+        return parts.Length == colors.Length ? parts : null;
+    }
+
+    // The row: what to type, the box, Apply and Cancel, on the lighter band. The colours above show what's typed as
+    // soon as it reads as a colour, so it can be seen before it's applied.
+    void CodeRow(string[] colors, Chip[] chips)
+    {
+        var info = Custom[colorStyle];
+        int k = codeFor;
+        bool pasted = k == Pasted;
+        string what = k >= 0 ? (info.Names[k].Length <= 1 ? "colour " + info.Names[k] : info.Names[k]) : null;
+        string label = pasted ? "Use the pasted colours?" : "Colour code for " + what;
+        string hint = null;
+        var box = new Panel { BackColor = Theme.Back, Height = Theme.Px(32) };
+        // (pasted: no box, the codes stay as they were copied)
+        var tb = new TextBox
         {
-            var parts = Regex.Matches(text, @"#?[0-9a-fA-F]{6}\b").Cast<Match>().Select(m => m.Value.TrimStart('#').ToLowerInvariant()).ToArray();
-            if (parts.Length != colors.Length) { Say("Needs " + colors.Length + " colour codes", true); return; }
-            list = parts;
+            Name = "color:code", Width = Theme.Px(150), MaxLength = 120, Text = codeText ?? (pasted ? "" : "#" + colors[k]),
+            BorderStyle = BorderStyle.FixedSingle, BackColor = Theme.Card, ForeColor = Theme.Text, Font = Theme.Body
+        };
+        tb.Top = (box.Height - tb.Height) / 2;
+        tb.AccessibleName = label;
+        if (codeText == null) tb.SelectAll(); else tb.SelectionStart = tb.Text.Length;   // (a draft kept over a rebuild)
+        Func<string> typed = () => pasted ? codeText ?? "" : tb.Text;
+        Action preview = () =>
+        {
+            var shown = ReadCodes(typed(), colors, k) ?? colors;   // (back to the colours in use while it isn't one)
+            for (int i = 0; i < chips.Length; i++)
+            {
+                var c = Theme.Parse(shown[i]);
+                if (chips[i].Color != c) { chips[i].Color = c; chips[i].Invalidate(); }
+            }
+        };
+        preview();
+        tb.TextChanged += delegate { codeText = tb.Text; preview(); };
+        Action apply = () =>
+        {
+            var list = ReadCodes(typed(), colors, k);
+            if (list == null) { Say("Not a colour code", true); tb.Focus(); return; }
+            codeFor = NoCode; codeText = null; focusNext = codeFrom; codeFrom = null;
+            if (!list.SequenceEqual(colors)) ChooseCustom(colorStyle, list);
+            RebuildSoon();
+        };
+        // Enter acts on key-up: on key-down, the focus would be back on the chip or button that asked by key-up,
+        // which clicks on key-up and would ask again
+        tb.KeyDown += (s, e) =>
+        {
+            if (e.KeyCode == Keys.Enter) e.SuppressKeyPress = true;
+            else if (e.KeyCode == Keys.Escape) { e.SuppressKeyPress = true; StopCode(); }
+        };
+        tb.KeyUp += (s, e) => { if (e.KeyCode == Keys.Enter) apply(); };
+        var ok = Button("Apply", delegate { apply(); });
+        ok.Primary = true;
+        ok.Name = "color:code:apply";
+        ok.AccessibleName = pasted ? "Use the pasted colours" : "Apply the code for " + what;
+        var no = Button("Cancel", delegate { StopCode(); });
+        no.Name = "color:code:cancel";
+        // (in a narrow window the box gives way, so the label keeps at least 150 px)
+        tb.Width = Math.Max(Theme.Px(120), Math.Min(tb.Width, width - Theme.Px(150 + 16 + 16) - ok.Width - no.Width));
+        int bx = 0;
+        foreach (Control c in pasted ? new Control[] { ok, no } : new Control[] { tb, ok, no }) { c.Left = bx; if (c != tb) c.Top = 0; box.Controls.Add(c); bx += c.Width + Theme.Px(8); }
+        if (pasted) tb.Dispose();
+        box.Width = bx - Theme.Px(8);
+        int first = content.Controls.Count;
+        var band = AskBand(hint != null);
+        Row(label, hint, box, null);
+        for (int i = first; i < content.Controls.Count; i++)
+            if (content.Controls[i] is Label || content.Controls[i] == box) content.Controls[i].BackColor = Theme.Hover;
+        band.SendToBack();
+        y += Theme.Px(8);
+        if (codeOpened)
+        {
+            codeOpened = false;
+            var b = band;
+            BeginInvoke((Action)delegate
+            {
+                if (b.IsDisposed) return;
+                int below = b.Bottom + Theme.Px(12) - content.ClientSize.Height;
+                if (below > 0) content.AutoScrollPosition = new Point(0, -content.AutoScrollPosition.Y + below);
+            });
         }
-        if (ChooseCustom(colorStyle, list)) RebuildSoon();
     }
 
     // "#FF8800", "ff8800", "#f80" or "255, 136, 0" as 6 hex digits, or null
@@ -2145,8 +2268,7 @@ class SettingsForm : Form
         }
         catch { return; }
         if (names.Length == 0) return;
-        AddText("Your DNS filter or ad blocker (such as NextDNS, Pi-hole or AdGuard) blocks what the weather needs. " +
-                "Add " + (names.Length == 1 ? "this" : "these") + " to its allowlist:", Theme.Warn);
+        AddText("Your DNS filter blocks the weather. Add " + (names.Length == 1 ? "this" : "these") + " to its allowlist:", Theme.Warn);
         AddText(string.Join("\n", names), Theme.Text);
         var copy = Button(names.Length == 1 ? "Copy address" : "Copy addresses", delegate
         {
@@ -2185,8 +2307,8 @@ class SettingsForm : Form
             {
                 used = now.ContainsKey("city") && now["city"].Length > 0 ? now["city"] : "your typed city";
                 AddText(why == "off" ? "Windows location is off in Windows Settings, so the weather is for " + used + "."
-                      : why == "blocked" ? "Windows location is blocked (see below), so the weather is for " + used + "."
-                      : "Windows couldn't find where this PC is, so the weather is for " + used + " for now.", Theme.Warn);
+                      : why == "blocked" ? "Windows location is blocked, so the weather is for " + used + "."
+                      : "Windows couldn't find this PC, so the weather is for " + used + ".", Theme.Warn);
             }
         }
         WeatherDnsNote();
@@ -2213,7 +2335,7 @@ class SettingsForm : Form
         city.Leave += delegate { saveCity(); };
         saveCityNow = saveCity;   // a city typed and the window closed without Enter is saved too
         // (only asked for when the weather is for a typed city)
-        if (!windows) Row("City", "e.g. Paris, France, then Enter", city, null);
+        if (!windows) Row("City", null, city, null);
         else city.Dispose();
 
         Heading("Placement");
@@ -2394,7 +2516,7 @@ class SettingsForm : Form
             {
                 bool del = askKind == "delete";
                 label = (del ? "Delete " : "Overwrite ") + name + "?";
-                hint = del ? "This can't be undone." : "It gets the settings you have now.";
+                hint = del ? "Can't be undone" : null;
                 var yes = Button(del ? "Delete" : "Overwrite", delegate
                 {
                     if (!AnswerOk()) return;
@@ -2415,7 +2537,7 @@ class SettingsForm : Form
             {
                 bool rename = askKind == "rename";
                 label = rename ? "Rename " + name : "Save profile " + n + " as";
-                hint = "Enter to " + (rename ? "rename" : "save") + ", Esc to cancel";
+                hint = null;
                 var tb = new TextBox
                 {
                     Name = "profile:" + n + ":name", Text = askText ?? name, Width = Theme.Px(200), MaxLength = 32,
@@ -2437,11 +2559,14 @@ class SettingsForm : Form
                     if (rename) { if (Command("profile rename " + n + " " + nm, true, "Loopscape isn't running").Ok) Say("Renamed to " + nm, false); }
                     else if (Command("profile save " + n + " " + nm, true, "Loopscape isn't running").Ok) Say("Saved " + nm, false);
                 };
+                // Enter acts on key-up (as in CodeRow): the focus goes back to the Save or Rename button, which clicks on
+                // key-up and would ask again
                 tb.KeyDown += (s, e) =>
                 {
-                    if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; done(); }
+                    if (e.KeyCode == Keys.Enter) e.SuppressKeyPress = true;
                     else if (e.KeyCode == Keys.Escape) { e.SuppressKeyPress = true; StopAsking(); }
                 };
+                tb.KeyUp += (s, e) => { if (e.KeyCode == Keys.Enter) done(); };
                 var ok = Button(rename ? "Rename" : "Save", delegate { if (unchecked(Environment.TickCount - askAt) >= 400) done(); });
                 ok.Primary = true;
                 ok.Name = "profile:" + n + ":name:yes";
@@ -2482,7 +2607,7 @@ class SettingsForm : Form
             foreach (var b in buttons) { b.Location = new Point(bx, b.Top); box.Controls.Add(b); bx += b.Width + Theme.Px(8); }
             box.Width = bx - Theme.Px(8);
             int first = content.Controls.Count;
-            var band = asking ? AskBand() : null;
+            var band = asking ? AskBand(hint != null) : null;
             Row(label, hint, box, null);
             if (asking)
             {
@@ -2498,9 +2623,10 @@ class SettingsForm : Form
     }
 
     // The row that's asking sits on a lighter band, so it reads as one question with its answers
-    Control AskBand()
+    // (hint: the row has a line under its label, and is taller: Row)
+    Control AskBand(bool hint)
     {
-        var band = new BandPanel { Location = new Point(x0 - Theme.Px(10), y + Theme.Px(2)), Size = new Size(width + Theme.Px(20), Theme.Px(54)) };
+        var band = new BandPanel { Location = new Point(x0 - Theme.Px(10), y + Theme.Px(2)), Size = new Size(width + Theme.Px(20), Theme.Px(hint ? 54 : 40)) };
         content.Controls.Add(band);
         return band;
     }
@@ -2542,7 +2668,7 @@ class SettingsForm : Form
             if (Command("update", false, "Loopscape isn't running").Ok)
                 Say("Checking for updates...", false);
         }), null);
-        Setting("checkUpdates", "Check for updates every week", "Asks GitHub only; you choose when to install",
+        Setting("checkUpdates", "Check for updates every week", null,
                 new[] { "true", "On", "false", "Off" }, () => IniValue("checkUpdates", "false") == "true" ? "true" : "false",
                 v => Set("ini", "checkUpdates", v), null);
 
