@@ -1230,9 +1230,15 @@ static class Render
                     if (th2 > 1.4 || th2 < -1.4) th2 = th1 - (th2 - th1);
                     double sx = Math.Sin(th1) * 1.12, sy = -Math.Cos(th1) * 1.12, fx = Math.Sin(th2) * 1.12, fy = -Math.Cos(th2) * 1.12;
                     double k = Hash(i, 8, 302) < 0.6 ? 1 : 2, ph = Hash(i, 9, 302);
-                    double u0 = Frac(k * t + ph);
-                    double ca = Math.Atan2(Lerp(sx, fx, u0), -Lerp(sy, fy, u0));
-                    double since = Frac((beam - ca) / TAU);   // sweeps since the beam passed it
+                    // sweeps since the beam passed it: where the beam last met the contact, not its bearing now (which
+                    // would let the dot creep between sweeps). The beam turns far faster, so a few rounds settle it.
+                    double since = 0;
+                    for (int it = 0, n = 4; it < n; it++)
+                    {
+                        double up = Frac(k * (t - since / S) + ph);
+                        double ca = Math.Atan2(Lerp(sx, fx, up), -Lerp(sy, fy, up));
+                        since = Frac((beam - ca) / TAU);
+                    }
                     for (int j = 0; j < 4; j++)
                     {
                         double u = Frac(k * (t - (since + j) / S) + ph);
