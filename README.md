@@ -4,7 +4,7 @@ Loopscape is a live wallpaper for Windows 10 and 11. It plays looping animated l
 
 Inspired by [this post](https://x.com/morrre_dsgn/status/2123935510276288717).
 
-![The Riso waves style with the System, Clock and Network widgets](screenshots/desktop.jpg)
+![The Riso mountains style with the System, Clock and Network widgets](screenshots/desktop.jpg)
 
 - [Install](#install)
 - [Wallpaper styles](#wallpaper-styles)
