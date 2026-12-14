@@ -20,6 +20,7 @@ static partial class Loopscape
     {
         public RECT Bounds;
         public bool Primary;
+        public int[] Mm;   // its real size in mm, { width, height } (MonitorSize.cs), or null if not known
     }
 
     delegate bool MonitorEnumProc(IntPtr monitor, IntPtr dc, ref RECT clip, IntPtr data);
@@ -30,9 +31,9 @@ static partial class Loopscape
         var list = new List<Display>();
         EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, delegate (IntPtr m, IntPtr dc, ref RECT clip, IntPtr data)
         {
-            var mi = new MONITORINFO(); mi.cbSize = Marshal.SizeOf(typeof(MONITORINFO));
-            if (GetMonitorInfo(m, ref mi))
-                list.Add(new Display { Bounds = mi.rcMonitor, Primary = (mi.dwFlags & 1) != 0 });
+            var mi = new MONITORINFOEX(); mi.cbSize = Marshal.SizeOf(typeof(MONITORINFOEX));
+            if (GetMonitorInfoEx(m, ref mi))
+                list.Add(new Display { Bounds = mi.rcMonitor, Primary = (mi.dwFlags & 1) != 0, Mm = CachedMonitorMm(mi.szDevice) });
             return true;
         }, IntPtr.Zero);
         if (list.Count == 0)
@@ -65,8 +66,9 @@ static partial class Loopscape
 
     // The rectangles that get their own wallpaper player: one per monitor, the main monitor first, so every monitor
     // shows the whole style at its own resolution (Mpv.cs VideoFor picks the closest size the style comes in).
-    // spanMonitors=true in Loopscape.ini instead stretches one video across all monitors, as earlier versions did: with
-    // monitors side by side that blows a 1080p video up to the full width of all of them and cuts off top and bottom.
+    // spanMonitors=true in Loopscape.ini instead stretches one video across all monitors: one surface over all of them.
+    // With monitors side by side that blows the video up to the full width of all of them and cuts off top and bottom.
+    // Monitors of different pixel density each show their part at its real size (SpanCanvas).
     static List<RECT> SurfaceLayout(List<Display> displays)
     {
         if (displays.Count == 1 || GetBool("spanMonitors", false)) return new List<RECT> { Union(displays) };
@@ -86,6 +88,7 @@ static partial class Loopscape
     static void NoteDisplayChange()
     {
         Interlocked.Exchange(ref displaysChangedAt, displayClock.ElapsedMilliseconds);
+        ForgetMonitorSizes();   // (another monitor may be on that cable now)
         displaysChanged = true;
         LiveRecheckDevice();
         Wake.Set();

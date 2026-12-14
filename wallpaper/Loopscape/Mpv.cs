@@ -45,7 +45,9 @@ static partial class Loopscape
         // stills from a fade cut short when Loopscape last stopped (FadeToLive, FadeFromLive)
         DeleteFadeStills(Dir, ".bmp");
         DeleteFadeStills(State, ".png");
-        var layout = SurfaceLayout(Displays());
+        var displays = Displays();
+        var layout = SurfaceLayout(displays);
+        UpdateSpanCanvas(displays, layout);
         for (int i = 0; i < layout.Count; i++)
         {
             var s = Surface.Create(parent, layout[i]);
@@ -75,11 +77,21 @@ static partial class Loopscape
     {
         displaysChanged = false;
         if (Players.Count == 0) return;
-        var layout = SurfaceLayout(Displays());
+        var displays = Displays();
+        var layout = SurfaceLayout(displays);
         if (layout.Count != Players.Count) { Log("monitor layout changed; restarting the wallpaper"); StopPlayers(); return; }
+        UpdateSpanCanvas(displays, layout);
         for (int i = 0; i < layout.Count; i++)
         {
             var p = Players[i];
+            // spanning monitors of another density now (or no longer): start again with the new shader (or none)
+            if (p.Running && !p.IsLive && p.SpanShader != SpanShaderFor(layout[i]))
+            {
+                if (!SameRect(layout[i], p.Surface.Bounds)) p.Surface.Move(layout[i]);
+                Log("monitor sizes changed; starting the wallpaper again");
+                p.Stop();
+                continue;
+            }
             if (SameRect(layout[i], p.Surface.Bounds)) continue;
             p.Surface.Move(layout[i]);
             // another resolution may want the style in another size: stop it, the main loop starts it again (fading in).
@@ -394,7 +406,15 @@ static partial class Loopscape
         // own path, which the colour options, widgets and style comparisons go by.
         public string PlayingFile { get; private set; }
         public string VideoFor(string video) { return Loopscape.VideoFor(video, Surface.Width, Surface.Height); }
-        int[] BlendSize(string file) { return Loopscape.BlendSize(file, Surface.Width, Surface.Height); }
+        // The span shader this mpv started with (SpanCanvas), null if none
+        public string SpanShader { get; private set; }
+        // The fades blend at the surface's shape, as mpv shows the video; with the span shader, at the video's own
+        // shape, which the shader then lays out over the monitors like the video itself
+        int[] BlendSize(string file)
+        {
+            int[] v = SpanShader != null ? Mp4.VideoSize(file) : null;
+            return v != null ? Loopscape.BlendSize(file, v[0], v[1]) : Loopscape.BlendSize(file, Surface.Width, Surface.Height);
+        }
         // sharp 2x scaling is for the 1080p videos only
         bool SharpScaling(string video, string file)
         {
@@ -412,6 +432,7 @@ static partial class Loopscape
         void Start(string video, bool startOnWallpaper, string fadeFrom)
         {
             Stop();
+            SpanShader = null;   // (until mpv starts with it below; a live renderer fits any size by itself)
             string data = LiveDataFor(video);
             if (data != null && hostTainted)
             {
@@ -443,6 +464,9 @@ static partial class Loopscape
                           " --image-lut-type=normalized --screenshot-png-compression=0" +
                           " --input-ipc-server=\\\\.\\pipe\\" + pipeName;
             args += WallpaperMpvOptions(mpvPath);
+            SpanShader = SpanShaderFor(Surface.Bounds);
+            if (SpanShader != null)
+                args += " \"--glsl-shaders=" + SpanShaderPath + "\" --video-aspect-override=" + Surface.Width + ":" + Surface.Height;
             if (lutHere != "") args += " \"--image-lut=" + lutHere + "\"";
             if (startOnWallpaper) args += " \"--vf=" + BlendFilter(BlendSize(file), 1, lutAfterFade, fadeFrom ?? "static.jpg") + "\"";
             args += " " + Get("mpvArgs", "");
@@ -574,6 +598,9 @@ static partial class Loopscape
         {
             var old = live;
             if (old == null || old.Exited || old.DrewAt == null || LiveDataFor(next) != null) return false;
+            // spanning monitors of different density: the renderer's still is laid out over the monitors already, and
+            // the span shader would lay it out again (a cut instead)
+            if (SpanShaderFor(Surface.Bounds) != null) return false;
             // mpv's filter reads it relative to our folder (its working folder)
             string bmp = Path.Combine(Dir, "fade-" + pipeName + ".bmp");
             string rel = RelativeToDir(bmp);
