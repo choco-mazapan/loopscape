@@ -223,7 +223,7 @@ static partial class Loopscape
                                 bool fade = fadeMs > 0 && !covered && !liveEnded && PrepareStatic();
                                 string video = CurrentVideo();
                                 var starting = Players.FindAll(p => !p.Running);
-                                foreach (var p in starting) p.Start(video, fade);
+                                foreach (var p in starting) p.Start(MonitorVideo(Players.IndexOf(p), video), fade);
                                 hadMpv = true;
                                 if (fade) OnAllPlayers(starting, p => p.FadeIn(fadeMs));
                             }
@@ -231,15 +231,18 @@ static partial class Loopscape
                         else
                         {
                             failures = 0;
-                            string want = CurrentVideo();
-                            var behind = Players.FindAll(p => !string.Equals(want, p.Playing, StringComparison.OrdinalIgnoreCase));
+                            // what each monitor should show: the main one CurrentVideo, the others MonitorVideo
+                            string main = CurrentVideo();
+                            var wants = new Dictionary<MpvPlayer, string>();
+                            for (int i = 0; i < Players.Count; i++) wants[Players[i]] = MonitorVideo(i, main);
+                            var behind = Players.FindAll(p => !string.Equals(wants[p], p.Playing, StringComparison.OrdinalIgnoreCase));
                             if (behind.Count > 0)
                             {
                                 bool manual = DateTime.Now < manualUntil;
                                 // A frozen frame (on battery / covered) picked by hand: swap it instantly, no crossfade
                                 bool frozen = covered || (battery && batteryMode == "pause");
                                 bool fadeIt = fadeMs > 0 && !covered && !(manual && frozen);
-                                OnAllPlayers(behind, p => p.SwitchTo(want, fadeIt, manual));
+                                OnAllPlayers(behind, p => p.SwitchTo(wants[p], fadeIt, manual));
                                 manualUntil = DateTime.MinValue;
                             }
                             foreach (var p in Players)
