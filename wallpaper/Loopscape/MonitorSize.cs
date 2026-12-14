@@ -102,29 +102,35 @@ static partial class Loopscape
     // shows each monitor its own part of it. mpv runs the shader on the decoded frame (a MAIN hook) and gets back a
     // picture the size of the surface, which it then shows 1:1 (--video-aspect-override: the surface's shape).
 
+    // Styles that are one picture in the middle (a test card, a planet, a bouncing logo): while spanning, each
+    // monitor shows the whole of it instead of its part of one stretched picture (EachShader)
+    static readonly HashSet<string> WholePictureStyles = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
+        "crt", "bounce", "radar", "eclipse", "moon", "rings" };
+
     class SpanCanvas
     {
         public RECT Union;         // the surface, in screen px
-        public string Shader;      // the shader's text (also what tells two layouts apart)
+        public string Shader;      // the real-size shader's text (also what tells two layouts apart); null: a plain stretch
+        public string Each;        // the shader that shows the whole video on each monitor
     }
 
-    // The canvas for these monitors, or null when one plain stretch is right: one monitor, a size not known, or
-    // every monitor within 3% of the main one's density
+    // The shaders for these monitors (null for one monitor). Shader is null when one plain stretch is right: a size
+    // not known, or every monitor within 3% of the main one's density.
     static SpanCanvas SpanCanvasFor(List<Display> displays)
     {
         if (displays.Count < 2) return null;
-        var main = displays[0];
-        double dMain = Density(main);
-        if (dMain <= 0) return null;
+        var u0 = Union(displays);
+        var each = EachShader(displays, u0);
+        double dMain = Density(displays[0]);
         var k = new double[displays.Count];   // canvas units (main px) per pixel of each monitor
         bool differs = false;
         for (int i = 0; i < displays.Count; i++)
         {
             double d = Density(displays[i]);
-            k[i] = d > 0 ? dMain / d : 1;
+            k[i] = d > 0 && dMain > 0 ? dMain / d : 1;
             if (Math.Abs(k[i] - 1) > 0.03) differs = true;
         }
-        if (!differs) return null;
+        if (!differs) return new SpanCanvas { Union = u0, Each = each };
 
         // each monitor's place on the canvas: the main one where it is; the others in turn, next to the first one
         // already placed that they touch (keeping the offset of their centres along the edge), else scaled around
@@ -181,7 +187,29 @@ static partial class Loopscape
         sb.Append("    float va = HOOKED_size.x / HOOKED_size.y, ca = " + F(cw / ch) + ";\n");
         sb.Append("    vec2 uv = va > ca ? vec2(0.5 + (n.x - 0.5) * ca / va, n.y) : vec2(n.x, 0.5 + (n.y - 0.5) * va / ca);\n");
         sb.Append("    return HOOKED_tex(uv);\n}\n");
-        return new SpanCanvas { Union = u, Shader = sb.ToString() };
+        return new SpanCanvas { Union = u, Shader = sb.ToString(), Each = each };
+    }
+
+    // The whole video on each monitor, filling it (cropped to its shape, as on a monitor of its own)
+    static string EachShader(List<Display> displays, RECT u)
+    {
+        int uw = u.R - u.L, uh = u.B - u.T;
+        var sb = new System.Text.StringBuilder();
+        sb.Append("//!HOOK MAIN\n//!BIND HOOKED\n//!DESC Loopscape: the whole picture on each monitor\n");
+        sb.Append("//!WIDTH " + uw + "\n//!HEIGHT " + uh + "\n\n");
+        sb.Append("vec4 hook() {\n");
+        sb.Append("    vec2 p = HOOKED_pos * vec2(" + F(uw) + ", " + F(uh) + ");\n");
+        sb.Append("    vec2 n = HOOKED_pos; float ma = " + F(uw / (double)uh) + ";   // where on its monitor, and the monitor's shape\n");
+        foreach (var d in displays)
+        {
+            double l = d.Bounds.L - u.L, t = d.Bounds.T - u.T, w = d.Bounds.R - d.Bounds.L, h = d.Bounds.B - d.Bounds.T;
+            sb.Append("    if (p.x >= " + F(l) + " && p.x < " + F(l + w) + " && p.y >= " + F(t) + " && p.y < " + F(t + h) + ") " +
+                      "{ n = (p - vec2(" + F(l) + ", " + F(t) + ")) / vec2(" + F(w) + ", " + F(h) + "); ma = " + F(w / h) + "; }\n");
+        }
+        sb.Append("    float va = HOOKED_size.x / HOOKED_size.y;\n");
+        sb.Append("    vec2 uv = va > ma ? vec2(0.5 + (n.x - 0.5) * ma / va, n.y) : vec2(n.x, 0.5 + (n.y - 0.5) * va / ma);\n");
+        sb.Append("    return HOOKED_tex(uv);\n}\n");
+        return sb.ToString();
     }
 
     // A number for GLSL: always with a decimal point (an int where a float goes doesn't compile everywhere)
@@ -196,25 +224,37 @@ static partial class Loopscape
         return (w / mw + h / mh) / 2;
     }
 
-    // The span shader for a surface with these bounds, or null
-    static string SpanShaderFor(RECT bounds)
+    // The span shader for a video on a surface with these bounds, or null (none: mpv fills the surface itself)
+    static string SpanShaderFor(RECT bounds, string video)
     {
         var c = spanCanvas;
-        return c != null && SameRect(c.Union, bounds) ? c.Shader : null;
+        if (c == null || !SameRect(c.Union, bounds)) return null;
+        return video != null && WholePictureStyles.Contains(StyleName(video)) ? c.Each : c.Shader;
+    }
+    // Its file (both shaders are written when the monitors are laid out)
+    static string SpanShaderFile(string shader)
+    {
+        var c = spanCanvas;
+        return Path.Combine(State, "span-" + PipeName + (c != null && shader == c.Each ? "-each" : "") + ".glsl");
     }
 
-    // The canvas the surfaces were last laid out with (CreatePlayers, FitSurfaces), and its shader file
+    // The shaders the surfaces were last laid out with (CreatePlayers, FitSurfaces)
     static volatile SpanCanvas spanCanvas;
-    static string SpanShaderPath { get { return Path.Combine(State, "span-" + PipeName + ".glsl"); } }
     static void UpdateSpanCanvas(List<Display> displays, List<RECT> layout)
     {
         var c = layout.Count == 1 && displays.Count > 1 ? SpanCanvasFor(displays) : null;
         if (c != null)
-            try { File.WriteAllText(SpanShaderPath, c.Shader); }
-            catch (Exception e) { Log("span: can't write the shader: " + e.Message); c = null; }
+            try
+            {
+                Directory.CreateDirectory(State);
+                File.WriteAllText(Path.Combine(State, "span-" + PipeName + "-each.glsl"), c.Each);
+                if (c.Shader != null) File.WriteAllText(Path.Combine(State, "span-" + PipeName + ".glsl"), c.Shader);
+            }
+            catch (Exception e) { Log("span: can't write the shaders: " + e.Message); c = null; }
         var was = spanCanvas;
-        if ((was == null) != (c == null) || (c != null && c.Shader != was.Shader))
-            Log(c == null ? "span: one stretch over all monitors" : "span: each monitor at its real size (" + Describe(c.Union) + ")");
+        string now = c == null ? "" : c.Shader ?? "plain", before = was == null ? "" : was.Shader ?? "plain";
+        if (now != before)
+            Log(c == null ? "span: off" : c.Shader == null ? "span: one stretch over all monitors" : "span: each monitor at its real size (" + Describe(c.Union) + ")");
         spanCanvas = c;
     }
 }
