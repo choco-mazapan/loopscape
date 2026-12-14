@@ -24,7 +24,7 @@ Loopscape works on 64-bit Windows 10 and 11.
 
 The installer isn't code-signed yet, so Windows SmartScreen may say "Windows protected your PC". Click **More info → Run anyway**. `SHA256SUMS.txt` on the release page has the installers' checksums, and the [release workflow](.github/workflows/release.yml) log shows it was built from the tagged source.
 
-Four styles come with the installer (riso, shore, pixel clouds and aurora). On the **Wallpaper styles** page, choose whether to download the other 23 after setup (about 410 MB in total): all of them, none, or the ones you tick. They download in the background, about 2–50 MB each depending on the video format. Any you skip can be previewed and downloaded later from Settings → Browse, or all at once from the tray icon's menu.
+Four styles come with the installer (riso, shore, pixel clouds and aurora). On the **Wallpaper styles** page, choose whether to download the other 23 after setup (about 400 MB in total): all of them, none, or the ones you tick. They download in the background, about 2–50 MB each depending on the video format. Any you skip can be previewed and downloaded later from Settings → Browse, or all at once from the tray icon's menu.
 
 ## Wallpaper styles
 

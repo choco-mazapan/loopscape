@@ -71,7 +71,7 @@ SelectComponentsDesc=Which other styles should Loopscape download?
 SelectComponentsLabel2=Riso, Shore, Pixel clouds and Aurora are included. Loopscape can download the others in the background after setup. Untick any you don't want; you can still pick them later and they download then.
 
 [Types]
-Name: all; Description: "All styles: download the other 23 after setup (about 410 MB)"
+Name: all; Description: "All styles: download the other 23 after setup (about 400 MB)"
 Name: included; Description: "Only the 4 included styles (others download when you pick them)"
 Name: custom; Description: "Choose which styles to download"; Flags: iscustom
 
@@ -80,8 +80,8 @@ Name: custom; Description: "Choose which styles to download"; Flags: iscustom
 ; picked later; they download then. Sizes match installer\styles.json.
 [Components]
 Name: dl; Description: "Download these styles after setup"; Types: all
-Name: dl\spectrum;    Description: "Orbit";          ExtraDiskSpaceRequired: 18436846; Types: all
-Name: dl\halftone;    Description: "Halftone ripples";ExtraDiskSpaceRequired: 10207919; Types: all
+Name: dl\spectrum;    Description: "Orbit";          ExtraDiskSpaceRequired: 8544125; Types: all
+Name: dl\halftone;    Description: "Halftone ripples";ExtraDiskSpaceRequired: 29561182; Types: all
 Name: dl\bluesky;     Description: "Blue sky";       ExtraDiskSpaceRequired: 11762283; Types: all
 Name: dl\sunset;      Description: "Sunset strata";  ExtraDiskSpaceRequired: 24502708; Types: all
 Name: dl\dunes;       Description: "Dunes";          ExtraDiskSpaceRequired: 14028793; Types: all
@@ -89,8 +89,8 @@ Name: dl\lake;        Description: "Lake";           ExtraDiskSpaceRequired: 124
 Name: dl\pastel;      Description: "Pastel aurora";  ExtraDiskSpaceRequired: 24144228; Types: all
 Name: dl\crt;         Description: "CRT test card";  ExtraDiskSpaceRequired: 9094359; Types: all
 Name: dl\hills;       Description: "Misty hills";           ExtraDiskSpaceRequired: 11134141; Types: all
-Name: dl\city;        Description: "Riso city";             ExtraDiskSpaceRequired: 20836201; Types: all
-Name: dl\balloons;    Description: "Riso balloons";         ExtraDiskSpaceRequired: 51276113; Types: all
+Name: dl\city;        Description: "Riso city";             ExtraDiskSpaceRequired: 14663164; Types: all
+Name: dl\balloons;    Description: "Riso balloons";         ExtraDiskSpaceRequired: 33769496; Types: all
 Name: dl\nightclouds; Description: "Night clouds (night)";  ExtraDiskSpaceRequired: 8785132;  Types: all
 Name: dl\nebula;      Description: "Nebula (night)";        ExtraDiskSpaceRequired: 23030997; Types: all
 Name: dl\moon;        Description: "Halftone moon (night)"; ExtraDiskSpaceRequired: 21168169; Types: all
@@ -98,10 +98,10 @@ Name: dl\embers;      Description: "Embers (night)";        ExtraDiskSpaceRequir
 Name: dl\deepsea;     Description: "Deep sea (night)";      ExtraDiskSpaceRequired: 16241883; Types: all
 Name: dl\rain;        Description: "Rainy window (night)";  ExtraDiskSpaceRequired: 38429511; Types: all
 Name: dl\bounce;      Description: "Bouncing logo (night)"; ExtraDiskSpaceRequired: 13732567; Types: all
-Name: dl\rings;       Description: "Ringed planet (night)"; ExtraDiskSpaceRequired: 7014667; Types: all
-Name: dl\eclipse;     Description: "Eclipse (night)";       ExtraDiskSpaceRequired: 9438401; Types: all
-Name: dl\pond;        Description: "Pond rain (night)";     ExtraDiskSpaceRequired: 24571375; Types: all
-Name: dl\radar;       Description: "Radar (night)";         ExtraDiskSpaceRequired: 18271168; Types: all
+Name: dl\rings;       Description: "Ringed planet (night)"; ExtraDiskSpaceRequired: 5394942; Types: all
+Name: dl\eclipse;     Description: "Eclipse (night)";       ExtraDiskSpaceRequired: 7454664; Types: all
+Name: dl\pond;        Description: "Pond rain (night)";     ExtraDiskSpaceRequired: 13615382; Types: all
+Name: dl\radar;       Description: "Radar (night)";         ExtraDiskSpaceRequired: 9948297; Types: all
 Name: dl\street;      Description: "Rainy street (night)";  ExtraDiskSpaceRequired: 22136937; Types: all
 
 [Tasks]
