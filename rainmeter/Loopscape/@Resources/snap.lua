@@ -1204,11 +1204,13 @@ end
 -- stacked widgets follow the one they sit on. The first free widget (in SnapPeers order) gets the first spot.
 -- Spots: tl tc tr / ml mr / bl bc br
 local STYLE_SPOTS = {
-  spectrum = { 'tr', 'bl' }, halftone = { 'br', 'tr' }, bluesky = { 'tl', 'tr' }, pixelclouds = { 'tl', 'tr' },
-  sunset = { 'tl', 'tr' }, riso = { 'bl', 'br' }, dunes = { 'tl', 'tc' }, lake = { 'tl', 'tr' },
+  spectrum = { 'tl', 'tr' }, halftone = { 'bl', 'tl' }, bluesky = { 'tl', 'tr' }, pixelclouds = { 'bl', 'br' },
+  sunset = { 'tl', 'tr' }, riso = { 'tl', 'tr' }, dunes = { 'tl', 'tc' }, lake = { 'tl', 'tr' },
   pastel = { 'bl', 'br' }, crt = { 'bl', 'br' }, shore = { 'tl', 'bl' },
   nightclouds = { 'tl', 'tr' }, aurora = { 'bl', 'br' }, nebula = { 'tl', 'tr' }, moon = { 'tl', 'bl' },
   embers = { 'tl', 'tr' }, deepsea = { 'bl', 'bc' }, rain = { 'tl', 'tr' },
+  hills = { 'tl', 'tr' }, city = { 'tl', 'tr' }, balloons = { 'bl', 'br' }, rings = { 'tl', 'br' }, eclipse = { 'tl', 'tr' },
+  pond = { 'tl', 'tr' }, radar = { 'tl', 'bl' }, street = { 'tl', 'bl' },
 }
 -- A third (or later) free widget takes the first of these that the style's own list doesn't use
 local SPARE_SPOTS = { 'tc', 'bc', 'tl', 'tr', 'bl', 'br', 'ml', 'mr' }
