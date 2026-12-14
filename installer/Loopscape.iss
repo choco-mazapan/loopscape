@@ -101,7 +101,7 @@ Name: dl\bounce;      Description: "Bouncing logo (night)"; ExtraDiskSpaceRequir
 Name: dl\rings;       Description: "Ringed planet (night)"; ExtraDiskSpaceRequired: 7014667; Types: all
 Name: dl\eclipse;     Description: "Eclipse (night)";       ExtraDiskSpaceRequired: 9438401; Types: all
 Name: dl\pond;        Description: "Pond rain (night)";     ExtraDiskSpaceRequired: 24571375; Types: all
-Name: dl\sonar;       Description: "Sonar (night)";         ExtraDiskSpaceRequired: 12359706; Types: all
+Name: dl\radar;       Description: "Radar (night)";         ExtraDiskSpaceRequired: 18588715; Types: all
 Name: dl\street;      Description: "Rainy street (night)";  ExtraDiskSpaceRequired: 22136937; Types: all
 
 [Tasks]
@@ -521,7 +521,7 @@ begin
   names := ['spectrum', 'halftone', 'bluesky', 'sunset', 'dunes', 'lake', 'pastel', 'crt',
             'hills', 'city', 'balloons',
             'nightclouds', 'nebula', 'moon', 'embers', 'deepsea', 'rain', 'bounce',
-            'rings', 'eclipse', 'pond', 'sonar', 'street'];
+            'rings', 'eclipse', 'pond', 'radar', 'street'];
   list := '';
   for i := 0 to GetArrayLength(names) - 1 do
     if WizardIsComponentSelected('dl\' + names[i]) then list := list + names[i] + #13#10;

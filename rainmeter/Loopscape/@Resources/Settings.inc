@@ -66,7 +66,7 @@ ShowSystem=0
 ShowCalendar=0
 ; Wallpaper: rotate (dark styles at night), or a single style name (day: spectrum, halftone, bluesky, pixelclouds,
 ; hills, sunset, riso, city, balloons, dunes, lake, pastel, crt, shore; night: nightclouds, aurora, nebula, rings,
-; eclipse, moon, pond, sonar, embers, deepsea, rain, street, bounce; or gradient)
+; eclipse, moon, pond, radar, embers, deepsea, rain, street, bounce; or gradient)
 WallpaperMode=rotate
 ; Move the widgets to each wallpaper style's recommended spot when the style changes (1 = on)
 AutoPlace=0

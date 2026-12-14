@@ -5,7 +5,7 @@
 # Then: Settings > Personalization > Background > Picture (or Slideshow) > Browse to that folder.
 param(
   [string[]]$Styles = @('spectrum', 'halftone', 'bluesky', 'pixelclouds', 'hills', 'sunset', 'riso', 'city', 'balloons', 'dunes', 'lake', 'pastel', 'crt', 'shore',
-                        'nightclouds', 'aurora', 'nebula', 'rings', 'eclipse', 'moon', 'pond', 'sonar', 'embers', 'deepsea', 'rain', 'street', 'bounce'),
+                        'nightclouds', 'aurora', 'nebula', 'rings', 'eclipse', 'moon', 'pond', 'radar', 'embers', 'deepsea', 'rain', 'street', 'bounce'),
   [string]$OutDir = (Join-Path ([Environment]::GetFolderPath('MyPictures')) 'Loopscape Stills'),
   [int]$Width = 0,
   [int]$Height = 0

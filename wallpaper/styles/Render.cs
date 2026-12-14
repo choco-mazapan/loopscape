@@ -7,7 +7,7 @@
 //   formats: comma list from VideoEncoders (default h264); with several, put {f} in the output path (riso.{f}.mp4)
 //   styles: spectrum | halftone | bluesky | pixelclouds | hills | sunset | riso | city | balloons | dunes | lake | pastel |
 //           crt | shore   (light / day)
-//           nightclouds | aurora | nebula | rings | eclipse | moon | pond | sonar | embers | deepsea | rain | street |
+//           nightclouds | aurora | nebula | rings | eclipse | moon | pond | radar | embers | deepsea | rain | street |
 //           bounce   (dark / night)
 using System;
 using System.Collections.Generic;
@@ -399,7 +399,7 @@ static class Render
         splash = Clamp(splash);
     }
     static readonly double[] AmberPal = { 0.00, 0.010, 0.008, 0.012, 0.30, 0.250, 0.090, 0.030, 0.60, 0.800, 0.400, 0.100, 0.85, 1.000, 0.720, 0.380, 1.00, 1.000, 0.950, 0.820 };
-    static readonly double[] SonarPal = { 0.00, 0.005, 0.020, 0.012, 0.30, 0.040, 0.220, 0.100, 0.60, 0.120, 0.620, 0.300, 0.85, 0.450, 0.950, 0.550, 1.00, 0.880, 1.000, 0.850 };
+    static readonly double[] RadarPal = { 0.00, 0.005, 0.020, 0.012, 0.30, 0.040, 0.220, 0.100, 0.60, 0.120, 0.620, 0.300, 0.85, 0.450, 0.950, 0.550, 1.00, 0.880, 1.000, 0.850 };
     static readonly double[] CoronaPal = { 0.00, 0.000, 0.000, 0.000, 0.15, 0.120, 0.060, 0.220, 0.45, 0.450, 0.400, 0.700, 0.80, 0.900, 0.850, 0.900, 1.20, 1.000, 1.000, 0.950 };
     // riso: the skyline of a mountain range (screen y of its top at X): sharp ridged peaks from the noise
     static double Peaks(double X, double seed, double freq, double baseY, double amp)
@@ -1209,25 +1209,59 @@ static class Render
                 size = 0.30 + 0.72 * Math.Sqrt(lum);
                 break;
             }
-            case "sonar":
+            case "radar":
             {
-                // a sonar screen: rings from the bottom centre, a sweeping beam, echoes lighting up as it passes
+                // a radar screen: rings from the bottom centre, a sweeping beam, echoes lighting up as it passes
                 double ax = X * W / H, dx = ax - 0.5 * W / H, dy = Yn - 1.02;
                 double rr = Math.Sqrt(dx * dx + dy * dy), a = Math.Atan2(dx, -dy);
-                double beam = TAU * t * 2 - Math.PI;   // two sweeps per loop, wrapping round
+                const double S = 4, Re = 0.93;   // sweeps per loop; the screen's edge
+                double beam = TAU * S * t - Math.PI;
                 double behind = Frac((beam - a) / TAU);
-                double sweep = Math.Exp(-behind * 9) * Smooth(1.05, 0.95, rr);
-                double ring = Math.Exp(-Math.Pow((Frac(rr * 7) - 0.5) / 0.06, 2)) * 0.22 * Smooth(1.05, 0.9, rr);
+                double sweep = Math.Exp(-behind * 9) * Smooth(Re + 0.01, Re - 0.04, rr);
+                double ring = Math.Exp(-Math.Pow((Frac(rr * 7) - 0.5) / 0.06, 2)) * 0.22 * Smooth(Re, Re - 0.1, rr);
+                // contacts crossing the screen in straight lines, from outside the edge to outside it again (so a
+                // contact wrapping round to its start is never seen). Each shows where it was when the beam last
+                // passed, fading, with fainter dots where it was on the sweeps before: a trail that shows it moving.
                 double echo = 0;
                 for (int i = 0; i < 7; i++)
                 {
-                    double ea = -1.2 + 2.4 * Hash(i, 5, 301), er = 0.25 + 0.65 * Hash(i, 6, 301);
-                    double ex = Math.Sin(ea) * er - dx, ey = -Math.Cos(ea) * er - dy;
-                    double eb = Frac((beam - ea) / TAU);
-                    echo += Math.Exp(-(ex * ex + ey * ey) / 0.0006) * (0.3 + Math.Exp(-eb * 4));
+                    double th1 = -1.3 + 2.6 * Hash(i, 5, 302);
+                    double th2 = th1 + (Hash(i, 6, 302) < 0.5 ? 1 : -1) * (1.2 + 0.9 * Hash(i, 7, 302));
+                    if (th2 > 1.4 || th2 < -1.4) th2 = th1 - (th2 - th1);
+                    double sx = Math.Sin(th1) * 1.12, sy = -Math.Cos(th1) * 1.12, fx = Math.Sin(th2) * 1.12, fy = -Math.Cos(th2) * 1.12;
+                    double k = Hash(i, 8, 302) < 0.6 ? 1 : 2, ph = Hash(i, 9, 302);
+                    double u0 = Frac(k * t + ph);
+                    double ca = Math.Atan2(Lerp(sx, fx, u0), -Lerp(sy, fy, u0));
+                    double since = Frac((beam - ca) / TAU);   // sweeps since the beam passed it
+                    for (int j = 0; j < 4; j++)
+                    {
+                        double u = Frac(k * (t - (since + j) / S) + ph);
+                        double qx = Lerp(sx, fx, u), qy = Lerp(sy, fy, u);
+                        double ex = qx - dx, ey = qy - dy;
+                        double seen = Smooth(Re, Re - 0.08, Math.Sqrt(qx * qx + qy * qy));
+                        double age = since + j;
+                        echo += seen * Math.Exp(-(ex * ex + ey * ey) / (j == 0 ? 0.0006 : 0.0003))
+                              * (Math.Exp(-age * 0.9) * 0.9 + (j == 0 ? 0.6 * Math.Exp(-since * 8) : 0));
+                    }
                 }
-                double lum = Clamp(0.03 + ring + 0.65 * sweep + echo);
-                Palette(SonarPal, lum, out r, out g, out b);
+                // what a real screen also shows, each lit again as the beam passes and fading after:
+                double inside = Smooth(Re, Re - 0.03, rr), lit = 0.25 + 0.75 * Math.Exp(-behind * 1.2);
+                int pass = (((int)Math.Round(S * t - behind)) % (int)S + (int)S) % (int)S;   // which sweep lit it (speckle changes each sweep)
+                // sea clutter: a speckled haze close in
+                double clutter = Math.Pow(Hash(cx, cy, 400 + pass), 3) * Math.Exp(-rr / 0.2) * 0.9 * lit;
+                // a patch of rain drifting across, once a loop, from beyond one side to beyond the other
+                double rainU = Frac(t + 0.35);
+                double rx0 = Lerp(-1.25, 1.25, rainU) - dx, ry0 = Lerp(-0.38, -0.72, rainU) - dy;
+                double blob = Math.Exp(-(rx0 * rx0 / 0.05 + ry0 * ry0 / 0.018));
+                double rainV = Smooth(0.25, 0.75, blob * (0.6 + 0.8 * nA.Sample(Frac(rx0 * 1.3 + 0.5), Clamp(ry0 * 1.3 + 0.5))));
+                double rain = rainV * (0.35 + 0.65 * Hash(cx, cy, 410 + pass)) * 0.6 * lit;
+                // the bearing scale: the edge circle, a tick every 10 degrees and a longer one every 30
+                double step = TAU / 36, off = (Frac(a / step + 0.5) - 0.5) * step * rr;
+                bool major = ((int)Math.Round(a / step) % 3) == 0;
+                double tick = Math.Exp(-off * off / 0.00003) * Smooth(Re - (major ? 0.07 : 0.04), Re - (major ? 0.06 : 0.035), rr) * Smooth(Re + 0.005, Re - 0.005, rr);
+                double edge = Math.Exp(-Math.Pow((rr - Re) / 0.004, 2));
+                double lum = Clamp(0.03 + ring + 0.65 * sweep + echo + (clutter + rain) * inside + 0.40 * tick + 0.30 * edge);
+                Palette(RadarPal, lum, out r, out g, out b);
                 size = 0.30 + 0.72 * Math.Sqrt(lum);
                 break;
             }
@@ -1687,7 +1721,7 @@ static class Render
 
         switch (Style)
         {
-            case "pond": case "sonar": FrameStyle = "halftone"; Cell = 12; nA = new Tex(512, 288, 21, 3, 5, 0.5f); nB = nA; break;
+            case "pond": case "radar": FrameStyle = "halftone"; Cell = 12; nA = new Tex(512, 288, 21, 3, 5, 0.5f); nB = nA; break;
             case "rings": case "eclipse": FrameStyle = "spectrum"; Cell = 4; nA = new Tex(512, 288, 11, 3, 6, 0.55f); nB = new Tex(512, 288, 12, 6, 5, 0.6f); break;
             case "city": FrameStyle = "riso"; Ink1 = new[] { 1.0, 0.80, 0.12 }; Ink2 = new[] { 0.42, 0.26, 0.62 }; Cell = 9; nA = new Tex(512, 288, 91, 2, 4, 0.5f); nB = new Tex(1024, 576, 92, 3, 5, 0.5f); break;
             case "balloons": FrameStyle = "riso"; Ink1 = new[] { 0.95, 0.30, 0.25 }; Ink2 = new[] { 0.16, 0.22, 0.48 }; Cell = 9; nA = new Tex(512, 288, 95, 2, 4, 0.5f); nB = nA; break;

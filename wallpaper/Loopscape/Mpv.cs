@@ -245,7 +245,7 @@ static partial class Loopscape
 
     // Sharp upscaling: on a surface that is an exact multiple of the 1920x1080 style videos (4K = 2x), styles made of
     // square cells look the same as a native render when every pixel just becomes a 2x2 block, while mpv's usual
-    // smooth scaler would soften them. Styles with round, anti-aliased dots (riso, halftone, moon, rain, nebula, and the ones drawn like them: pond, sonar, city, balloons; see
+    // smooth scaler would soften them. Styles with round, anti-aliased dots (riso, halftone, moon, rain, nebula, and the ones drawn like them: pond, radar, city, balloons; see
     // Frame in styles\Render.cs) keep the smooth scaler: nearest would make their edges jagged. Other videos (the
     // shore loop, your own files) are unchanged. sharpScaling=false in Loopscape.ini turns it off.
     static readonly HashSet<string> SquareCellStyles = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {

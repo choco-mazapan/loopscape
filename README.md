@@ -59,7 +59,7 @@ Dark styles rotate in at night.
 | ![Night clouds](screenshots/nightclouds.jpg) **Night clouds** | ![Aurora](screenshots/aurora.jpg) **Aurora** | ![Nebula](screenshots/nebula.jpg) **Nebula** |
 | ![Halftone moon](screenshots/moon.jpg) **Halftone moon** | ![Embers](screenshots/embers.jpg) **Embers** | ![Deep sea](screenshots/deepsea.jpg) **Deep sea** |
 | ![Rainy window](screenshots/rain.jpg) **Rainy window** | ![Rainy street](screenshots/street.jpg) **Rainy street** | ![Pond rain](screenshots/pond.jpg) **Pond rain** |
-| ![Ringed planet](screenshots/rings.jpg) **Ringed planet** | ![Eclipse](screenshots/eclipse.jpg) **Eclipse** | ![Sonar](screenshots/sonar.jpg) **Sonar** |
+| ![Ringed planet](screenshots/rings.jpg) **Ringed planet** | ![Eclipse](screenshots/eclipse.jpg) **Eclipse** | ![Radar](screenshots/radar.jpg) **Radar** |
 
 Bouncing logo is also a night style.
 

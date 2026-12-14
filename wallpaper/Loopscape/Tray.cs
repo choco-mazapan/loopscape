@@ -16,14 +16,14 @@ static partial class Loopscape
     // ---------------- Tray icon (trayIcon=0 hides it) ----------------
     // Left-click: the settings window (LoopscapeSettings.exe). Right-click menu: Settings, Next wallpaper, Change wallpaper
     // (every style, with its still as a thumbnail), Quit. Picking a style does what the panel's tiles do.
-    static readonly string[] DarkStyles = { "nightclouds", "aurora", "nebula", "rings", "eclipse", "moon", "pond", "sonar", "embers", "deepsea", "rain", "street", "bounce" };
+    static readonly string[] DarkStyles = { "nightclouds", "aurora", "nebula", "rings", "eclipse", "moon", "pond", "radar", "embers", "deepsea", "rain", "street", "bounce" };
     static readonly Dictionary<string, string> Names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) {
         { "spectrum", "Orbit" }, { "halftone", "Halftone ripples" }, { "bluesky", "Blue sky" }, { "pixelclouds", "Pixel clouds" },
         { "sunset", "Sunset strata" }, { "riso", "Riso mountains" }, { "dunes", "Dunes" }, { "lake", "Lake" }, { "pastel", "Pastel aurora" },
         { "crt", "CRT test card" }, { "shore", "Shore" }, { "nightclouds", "Night clouds" }, { "aurora", "Aurora" }, { "nebula", "Nebula" },
         { "moon", "Halftone moon" }, { "embers", "Embers" }, { "deepsea", "Deep sea" }, { "rain", "Rainy window" }, { "bounce", "Bouncing logo" },
         { "hills", "Misty hills" }, { "city", "Riso city" }, { "balloons", "Riso balloons" }, { "rings", "Ringed planet" }, { "eclipse", "Eclipse" },
-        { "pond", "Pond rain" }, { "sonar", "Sonar" }, { "street", "Rainy street" } };
+        { "pond", "Pond rain" }, { "radar", "Radar" }, { "street", "Rainy street" } };
     static string Pretty(string name)
     {
         string n; if (Names.TryGetValue(name, out n)) return n;

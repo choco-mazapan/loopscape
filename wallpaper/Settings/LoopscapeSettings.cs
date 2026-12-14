@@ -66,7 +66,7 @@ static class StyleInfo
 {
     // Loopscape's own styles, in the order the tiles show them (Loopscape.exe Tray.cs Names and DarkStyles)
     public static readonly string[] Day = { "spectrum", "halftone", "bluesky", "pixelclouds", "hills", "sunset", "riso", "city", "balloons", "dunes", "lake", "pastel", "crt", "shore" };
-    public static readonly string[] Night = { "nightclouds", "aurora", "nebula", "rings", "eclipse", "moon", "pond", "sonar", "embers", "deepsea", "rain", "street", "bounce" };
+    public static readonly string[] Night = { "nightclouds", "aurora", "nebula", "rings", "eclipse", "moon", "pond", "radar", "embers", "deepsea", "rain", "street", "bounce" };
     static readonly Dictionary<string, string> names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) {
         { "rotate", "Rotate day/night" }, { "gradient", "Gradient" },
         { "spectrum", "Orbit" }, { "halftone", "Halftone ripples" }, { "bluesky", "Blue sky" }, { "pixelclouds", "Pixel clouds" },
@@ -74,7 +74,7 @@ static class StyleInfo
         { "crt", "CRT test card" }, { "shore", "Shore" }, { "nightclouds", "Night clouds" }, { "aurora", "Aurora" }, { "nebula", "Nebula" },
         { "moon", "Halftone moon" }, { "embers", "Embers" }, { "deepsea", "Deep sea" }, { "rain", "Rainy window" }, { "bounce", "Bouncing logo" },
         { "hills", "Misty hills" }, { "city", "Riso city" }, { "balloons", "Riso balloons" }, { "rings", "Ringed planet" }, { "eclipse", "Eclipse" },
-        { "pond", "Pond rain" }, { "sonar", "Sonar" }, { "street", "Rainy street" },
+        { "pond", "Pond rain" }, { "radar", "Radar" }, { "street", "Rainy street" },
         { "code-rain", "Code rain" } };
 
     public static bool Builtin(string s) { return Array.IndexOf(Day, s) >= 0 || Array.IndexOf(Night, s) >= 0; }
