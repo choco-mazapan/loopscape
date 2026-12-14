@@ -101,7 +101,7 @@ Name: dl\bounce;      Description: "Bouncing logo (night)"; ExtraDiskSpaceRequir
 Name: dl\rings;       Description: "Ringed planet (night)"; ExtraDiskSpaceRequired: 7014667; Types: all
 Name: dl\eclipse;     Description: "Eclipse (night)";       ExtraDiskSpaceRequired: 9438401; Types: all
 Name: dl\pond;        Description: "Pond rain (night)";     ExtraDiskSpaceRequired: 24571375; Types: all
-Name: dl\radar;       Description: "Radar (night)";         ExtraDiskSpaceRequired: 18182914; Types: all
+Name: dl\radar;       Description: "Radar (night)";         ExtraDiskSpaceRequired: 18271168; Types: all
 Name: dl\street;      Description: "Rainy street (night)";  ExtraDiskSpaceRequired: 22136937; Types: all
 
 [Tasks]

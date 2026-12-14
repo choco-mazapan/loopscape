@@ -1230,24 +1230,28 @@ static class Render
                     if (th2 > 1.4 || th2 < -1.4) th2 = th1 - (th2 - th1);
                     double sx = Math.Sin(th1) * 1.12, sy = -Math.Cos(th1) * 1.12, fx = Math.Sin(th2) * 1.12, fy = -Math.Cos(th2) * 1.12;
                     double k = Hash(i, 8, 302) < 0.6 ? 1 : 2, ph = Hash(i, 9, 302);
-                    // sweeps since the beam passed it: where the beam last met the contact, not its bearing now (which
-                    // would let the dot creep between sweeps). The beam turns far faster, so a few rounds settle it.
-                    double since = 0;
-                    for (int it = 0, n = 4; it < n; it++)
+                    // Each dot is where the beam met the contact on one of the last sweeps: s sweeps ago, where the
+                    // beam's bearing then matched the contact's bearing then, i.e. h(s) = beam/TAU - bearing(t - s/S)/TAU - s
+                    // is a whole number. h falls by about 1 per sweep, so the newest meeting has h = floor(h(0)) and
+                    // each older one the next whole number down. Solving each meeting on its own pins every dot to
+                    // the moment it was seen: nothing changes until the beam itself reaches it.
+                    Func<double, double> bearing = (double s) =>
                     {
-                        double up = Frac(k * (t - since / S) + ph);
-                        double ca = Math.Atan2(Lerp(sx, fx, up), -Lerp(sy, fy, up));
-                        since = Frac((beam - ca) / TAU);
-                    }
+                        double up = Frac(k * (t - s / S) + ph);
+                        return Math.Atan2(Lerp(sx, fx, up), -Lerp(sy, fy, up)) / TAU;
+                    };
+                    double B = beam / TAU, m0 = Math.Floor(B - bearing(0));
                     for (int j = 0; j < 4; j++)
                     {
-                        double u = Frac(k * (t - (since + j) / S) + ph);
+                        double m = m0 - j, s = B - bearing(j) - m;
+                        for (int it = 0; it < 5; it++) s = B - bearing(s) - m;   // the beam is far faster, so this settles
+                        if (s < 0) continue;
+                        double u = Frac(k * (t - s / S) + ph);
                         double qx = Lerp(sx, fx, u), qy = Lerp(sy, fy, u);
                         double ex = qx - dx, ey = qy - dy;
-                        double seen = Smooth(Re, Re - 0.08, Math.Sqrt(qx * qx + qy * qy));
-                        double age = since + j;
-                        echo += seen * Math.Exp(-(ex * ex + ey * ey) / (j == 0 ? 0.0006 : 0.0003))
-                              * (Math.Exp(-age * 0.9) * 0.9 + (j == 0 ? 0.6 * Math.Exp(-since * 8) : 0));
+                        double seen = Smooth(Re, Re - 0.08, Math.Sqrt(qx * qx + qy * qy)) * Smooth(4, 3.4, s);
+                        double width = 0.0003 + 0.0003 * Math.Exp(-s * 0.7);   // shrinks as it fades, never in a jump
+                        echo += seen * Math.Exp(-(ex * ex + ey * ey) / width) * (Math.Exp(-s * 0.9) * 0.9 + 0.6 * Math.Exp(-s * 8));
                     }
                 }
                 // what a real screen also shows, each lit again as the beam passes and fading after:
