@@ -223,22 +223,3 @@ static class Previews
         if (!timer.Enabled) timer.Start();
     }
 }
-
-// The Browse tab's big picture: the chosen style's preview, playing (its still until the preview is in)
-class PreviewPlayer : Control
-{
-    public string Style, StillPath;
-    public PreviewPlayer()
-    {
-        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.SupportsTransparentBackColor, true);
-        BackColor = Color.Transparent;
-    }
-    protected override void OnPaint(PaintEventArgs e)
-    {
-        Theme.Smooth(e.Graphics);
-        Image img = Style != null ? Previews.Frame(Style, Previews.Now) : null;
-        if (img != null) Previews.Again(this);
-        else img = Thumbs.Get(StillPath) ?? (Style != null ? Previews.First(Style) : null);
-        Thumbs.DrawCover(e.Graphics, img, new Rectangle(0, 0, Width - 1, Height - 1), Theme.Px(6), 255);
-    }
-}

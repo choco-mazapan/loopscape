@@ -79,6 +79,32 @@ static class StyleInfo
 
     public static bool Builtin(string s) { return Array.IndexOf(Day, s) >= 0 || Array.IndexOf(Night, s) >= 0; }
 
+    // ---- tags (the Wallpaper page's search and tag pills) ----
+    // What a style looks like; day and night come from the lists above, and whether it's downloaded or in the
+    // rotation from this PC (StyleTags)
+    static readonly Dictionary<string, string[]> looks = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase) {
+        { "halftone", new[] { "halftone" } }, { "moon", new[] { "halftone", "space" } },
+        { "riso", new[] { "riso" } }, { "city", new[] { "riso" } }, { "balloons", new[] { "riso" } },
+        { "pixelclouds", new[] { "pixel", "clouds" } }, { "bluesky", new[] { "clouds" } }, { "nightclouds", new[] { "clouds" } },
+        { "crt", new[] { "retro" } }, { "code-rain", new[] { "retro" } }, { "bounce", new[] { "retro" } }, { "radar", new[] { "retro" } },
+        { "rain", new[] { "rainy" } }, { "pond", new[] { "rainy", "water" } }, { "street", new[] { "rainy" } },
+        { "nebula", new[] { "space" } }, { "rings", new[] { "space" } }, { "eclipse", new[] { "space" } },
+        { "lake", new[] { "water" } }, { "shore", new[] { "water" } }, { "deepsea", new[] { "water" } } };
+    // The tags offered as pills, in this order (status tags last)
+    public static readonly string[] TagOrder = { "day", "night", "postcard", "rainy", "space", "water", "clouds", "retro", "pixel", "riso", "halftone", "yours", "downloaded", "not downloaded", "not in rotation" };
+    // A style's own tags (not the ones about this PC)
+    public static List<string> LookTags(string s)
+    {
+        var t = new List<string>();
+        if (Array.IndexOf(Day, s) >= 0 || s == "gradient") t.Add("day");
+        if (Array.IndexOf(Night, s) >= 0) t.Add("night");
+        if (s.StartsWith("postcard", StringComparison.OrdinalIgnoreCase)) t.Add("postcard");
+        string[] l;
+        if (looks.TryGetValue(s, out l)) t.AddRange(l);
+        if (!Builtin(s) && s != "gradient" && !Catalogue().Contains(s)) t.Add("yours");
+        return t;
+    }
+
     public static string Pretty(string s)
     {
         string n;
@@ -184,7 +210,7 @@ class SettingsForm : Form
     int modal;          // a dialog or menu is open: don't rebuild the page under it
     bool loopscapeAway; // the last command found Loopscape not running
 
-    static readonly string[] Pages = { "Wallpaper", "Browse", "Colors", "Playback", "Widgets", "Options", "Look", "Profiles", "About" };
+    static readonly string[] Pages = { "Wallpaper", "Colors", "Playback", "Widgets", "Options", "Look", "Profiles", "About" };
 
     // A panel that scrolls without flicker
     class ScrollBox : Panel
@@ -286,10 +312,10 @@ class SettingsForm : Form
                 return;
             }
             // Esc: a profile row, the colour code row or a typed answer stops asking (wherever the focus is, but the search box)
-            if (e.KeyCode == Keys.Escape && (askRow != 0 || codeFor != NoCode || entryFor != null || removeAsk != null) && ActiveControl != searchBox)
+            if (e.KeyCode == Keys.Escape && (askRow != 0 || codeFor != NoCode || entryFor != null || styleAskId != null) && ActiveControl != searchBox)
             {
                 if (askRow != 0) StopAsking();
-                if (removeAsk != null) { removeAsk = null; focusNext = "browse:remove"; RebuildSoon(); }
+                if (styleAskId != null) { focusNext = "style:" + styleAskId; styleAskKind = styleAskId = null; RebuildSoon(); }
                 StopCode();
                 StopEntry();
                 e.Handled = e.SuppressKeyPress = true;
@@ -742,6 +768,7 @@ class SettingsForm : Form
     {
         foreach (Control c in parent.Controls)
         {
+            if (c.Tag == Filtered) continue;
             string w = WordsOf(c);
             if (!string.IsNullOrEmpty(w)) into.Add(w);
             if (c.HasChildren) ReadWords(c, into);
@@ -753,6 +780,7 @@ class SettingsForm : Form
     {
         foreach (Control c in parent.Controls)
         {
+            if (c.Tag == Filtered) continue;
             if (Marks.Has(WordsOf(c), search))
             {
                 found.Add(c);
@@ -838,7 +866,7 @@ class SettingsForm : Form
 
     void ShowPage(string name)
     {
-        if (page != name) { SaveSpeeds(); askRow = 0; askKind = askText = null; codeFor = NoCode; codeText = codeFrom = null; entryFor = entryText = entryFrom = null; removeAsk = null; }
+        if (page != name) { SaveSpeeds(); askRow = 0; askKind = askText = null; codeFor = NoCode; codeText = codeFrom = null; entryFor = entryText = entryFrom = null; styleAskKind = styleAskId = null; }
         bool other = page != name;
         page = name;
         foreach (var kv in navs) { ((NavButton)kv.Value).Current = kv.Key == name; kv.Value.Invalidate(); }
@@ -871,6 +899,8 @@ class SettingsForm : Form
             if (!string.IsNullOrEmpty(focus))   // (a control with no name is not looked up: Find refuses an empty name)
             {
                 var found = content.Controls.Find(focus, true);
+                // (a style the search box or the pills hide now: the search box)
+                if (found.Length > 0 && found[0].Tag == Filtered) found = content.Controls.Find("styles:search", true);
                 if (found.Length > 0) found[0].Focus();
             }
             if (frozen) Redraw(content);
@@ -920,7 +950,7 @@ class SettingsForm : Form
         try { BuildPage(page); }
         catch (Exception e) { AddText("Something went wrong drawing this page: " + e.Message, Theme.Warn); }
         // room at the bottom
-        var end = new Panel { Location = new Point(0, y), Size = new Size(1, Theme.Px(24)), BackColor = Theme.Back };
+        var end = new Panel { Name = "page:end", Location = new Point(0, y), Size = new Size(1, Theme.Px(24)), BackColor = Theme.Back };
         content.Controls.Add(end);
         NoMnemonics(content);   // names may hold "&" (Sun & moon, a profile's name): shown as it is
         found.Clear();
@@ -936,7 +966,6 @@ class SettingsForm : Form
         switch (p)
         {
             case "Wallpaper": BuildWallpaper(); break;
-            case "Browse": BuildBrowse(); break;
             case "Colors": BuildColors(); break;
             case "Playback": BuildPlayback(); break;
             case "Widgets": BuildWidgets(); break;
@@ -1284,37 +1313,7 @@ class SettingsForm : Form
         groupStarted = true;
         BuildMonitors();
 
-        var ex = Excluded();
-        var cat = StyleInfo.Catalogue();
-        Size ts = TileSize(width >= Theme.Px(760) ? 5 : 4, false);
-
-        foreach (var group in new[] { new { Head = "Day styles", List = StyleInfo.Day, Extra = "gradient" }, new { Head = "Night styles", List = StyleInfo.Night, Extra = (string)null } })
-        {
-            var tiles = new List<Tile>();
-            foreach (string s in group.List)
-                if (StyleInfo.OnDisk(s) || s == mode) tiles.Add(StyleTile(s, mode, playing, ex, ts));
-            if (group.Extra != null && StyleInfo.OnDisk(group.Extra)) tiles.Add(StyleTile(group.Extra, mode, playing, ex, ts));
-            if (tiles.Count == 0) continue;
-            Heading(group.Head);
-            Grid(tiles);
-        }
-
-        var yours = StyleInfo.Yours().Where(s => StyleInfo.OnDisk(s) || s == mode).ToList();
-        if (yours.Count > 0)
-        {
-            Heading("More styles");
-            AddText("Not in rotation", Theme.Sub);
-            var tiles = new List<Tile>();
-            foreach (string s in yours) tiles.Add(StyleTile(s, mode, playing, ex, ts));
-            Grid(tiles);
-        }
-
-        int more = MissingList().Count;
-        if (more > 0)
-        {
-            Heading("More to download");
-            Row(more == 1 ? "1 more style" : more + " more styles", "See them move before you download them", Button("Browse", delegate { ShowPage("Browse"); }), null);
-        }
+        BuildStyles(mode, playing);
     }
 
     // ---- monitors (on the Wallpaper page, with more than one) ----
@@ -1379,27 +1378,32 @@ class SettingsForm : Form
         }
     }
 
-    // ================= Browse =================
-    // Styles that styles.json can download and that aren't on this PC, each with a short preview that plays (Previews.cs)
-    // before you download it. Download asks Loopscape to fetch one without playing it ("download <style>"); Download
-    // and play picks it, as a Wallpaper tile does.
-    static string browsing;   // the style shown big at the top
+    // ================= Styles (on the Wallpaper page) =================
+    // Every style in one grid: those on this PC and those styles.json can download. A search box (names and tags) and
+    // tag pills filter it in place. Clicking a downloaded style plays it; clicking one not downloaded asks first, in a
+    // row above the grid (Download, or Download and play: "download <style>" or picking it). A downloaded one's
+    // right-click menu can also remove it (asked the same way; Loopscape deletes it: "remove <style>").
     static readonly HashSet<string> askedFor = new HashSet<string>(StringComparer.OrdinalIgnoreCase);   // downloads asked for here
+    static string styleQuery = "";   // what's typed in the search box (kept while the window is open)
+    static readonly HashSet<string> styleTags = new HashSet<string>();   // the tag pills that are on
+    string styleAskKind, styleAskId;
+    static readonly object Filtered = new object();   // the Tag of a style tile the search box or the pills hide   // a question above the grid: "download" or "remove" a style; null when none
 
-    // Every style styles.json can download, downloaded or not (a downloaded one can be removed here)
-    static List<string> BrowseList()
+    // Every style to show: Loopscape's own and the gradient (on this PC, or downloadable), then the others
+    static List<string> AllStyles()
     {
         var cat = StyleInfo.Catalogue();
         var list = new List<string>();
-        foreach (string s in StyleInfo.Day.Concat(StyleInfo.Night).Concat(StyleInfo.Yours()))
-            if (cat.Contains(s) && !list.Contains(s)) list.Add(s);
+        foreach (string s in StyleInfo.Day.Concat(new[] { "gradient" }).Concat(StyleInfo.Night).Concat(StyleInfo.Yours()))
+            if ((StyleInfo.OnDisk(s) || cat.Contains(s)) && !list.Contains(s)) list.Add(s);
         return list;
     }
-    // Those not on this PC yet
-    static List<string> MissingList() { return BrowseList().Where(s => !StyleInfo.OnDisk(s)).ToList(); }
-
-    // Browse's Remove asks first, in a row under the style (removeAsk: the style asked about, null when none)
-    string removeAsk;
+    // Those styles.json lists that aren't on this PC yet
+    static List<string> MissingList()
+    {
+        var cat = StyleInfo.Catalogue();
+        return AllStyles().Where(s => cat.Contains(s) && !StyleInfo.OnDisk(s)).ToList();
+    }
 
     // What's happening to a style's download: "Downloading 42%", "Download failed", "Waiting to download", or null
     // (Loopscape says what it's fetching in wallstatus.txt: "downloading Aurora 42%", "download failed: Aurora")
@@ -1420,162 +1424,189 @@ class SettingsForm : Form
         return askedFor.Contains(id) || id == WallMode() ? "Waiting to download" : null;
     }
 
-    void BuildBrowse()
+    // A style's tags: its own (StyleInfo.LookTags), and whether it's on this PC and in the rotation
+    List<string> StyleTags(string s, HashSet<string> ex)
     {
-        PageTitle("Browse");
-        var all = BrowseList();
-        var list = MissingList();
+        var t = StyleInfo.LookTags(s);
+        t.Add(StyleInfo.OnDisk(s) ? "downloaded" : "not downloaded");
+        if (!StyleInfo.Builtin(s) || ex.Contains(s)) t.Add("not in rotation");
+        return t;
+    }
+
+    // Whether a style shows with this search and these pills: every pill is one of its tags, and every word typed is
+    // in its name or one of its tags
+    static bool StyleMatches(string s, List<string> tags, string query)
+    {
+        foreach (string t in styleTags) if (!tags.Contains(t)) return false;
+        string q = query.Trim().ToLowerInvariant();
+        if (Array.IndexOf(StyleInfo.TagOrder, q) >= 0 && !StyleInfo.Pretty(s).ToLowerInvariant().Contains(q)) return tags.Contains(q);   // (a tag's whole name: "downloaded" isn't "not downloaded")
+        string name = StyleInfo.Pretty(s).ToLowerInvariant();
+        foreach (string w in query.ToLowerInvariant().Split(new[] { ' ', ',' }, StringSplitOptions.RemoveEmptyEntries))
+            if (!name.Contains(w) && !s.Contains(w) && !tags.Exists(t => t.Contains(w))) return false;
+        return true;
+    }
+
+    void BuildStyles(string mode, string playing)
+    {
+        Heading("Styles");
         var st = Files.ReadPairs(Path.Combine(Files.State, "wallstatus.txt"));
         string state = st.ContainsKey("state") ? st["state"] : "";
-        var cat = StyleInfo.Catalogue();
-        // the one picked stays (downloaded or not); at first, the first still to get, or the first of all
-        if (browsing == null || !cat.Contains(browsing))
-            browsing = list.Count > 0 ? list[0] : all.Count > 0 ? all[0] : null;
-        if (removeAsk != null && (removeAsk != browsing || !StyleInfo.OnDisk(removeAsk))) removeAsk = null;
-        if (browsing == null)
-        {
-            AddText("No styles to download", Theme.Sub);
-            return;
-        }
+        var ex = Excluded();
+        var all = AllStyles();
+        var missing = MissingList();
+        if (styleAskId != null && (styleAskKind == "remove") != StyleInfo.OnDisk(styleAskId)) styleAskKind = styleAskId = null;   // (done meanwhile)
 
-        // ---- the one picked: its preview, big ----
-        string id = browsing;
-        bool here = StyleInfo.OnDisk(id);
-        string dl = DownloadState(id, state);
-        int picW = Theme.Px(320), picH = picW * 9 / 16;
-        var card = new CardPanel { Size = new Size(width, picH + Theme.Px(12)), Location = new Point(x0, y) };
-        var pic = new PreviewPlayer { Style = id, StillPath = StillOf(id), Location = new Point(Theme.Px(6), Theme.Px(6)), Size = new Size(picW, picH) };
-        card.Controls.Add(pic);
-        int tx = pic.Right + Theme.Px(18), textW = card.Width - tx - Theme.Px(16);
-        var nm = new Label { Text = StyleInfo.Pretty(id), Font = BigName, ForeColor = Theme.Text, AutoSize = true, MaximumSize = new Size(textW, 0), Location = new Point(tx, Theme.Px(14)), BackColor = Color.Transparent };
-        int nameH = nm.GetPreferredSize(new Size(textW, 0)).Height;
-        var lines = new List<string>();
-        string kind = StyleInfo.Builtin(id) ? (StyleInfo.IsNight(id) ? "Night style" : "Day style") : null;
-        long size = StyleInfo.SizeOf(id);
-        if (kind != null || size > 0) lines.Add(string.Join(", ", new[] { kind, size > 0 && !here ? "about " + StyleInfo.MB(size) : null }.Where(x => x != null).ToArray()));
-        if (here) lines.Add("Downloaded");
-        else if (dl != null) lines.Add(dl);
-        var why = new Label { Text = string.Join("\n", lines.ToArray()), ForeColor = dl == "Download failed" ? Theme.Warn : Theme.Sub, AutoSize = true, MaximumSize = new Size(textW, 0), Location = new Point(tx, nm.Top + nameH + Theme.Px(6)), BackColor = Color.Transparent };
-        card.Controls.Add(nm); card.Controls.Add(why);
-        var buttons = new List<FlatButton>();
-        EventHandler play = delegate
-        {
-            if (id == WallMode()) return;
-            if (Set("panel", "WallpaperMode", id))
-            {
-                if (!StyleInfo.OnDisk(id) && !loopscapeAway) Say("Downloading " + StyleInfo.Pretty(id) + "...", false);
-                RebuildSoon();
-            }
-        };
-        if (here)
-        {
-            var p = Button(id == WallMode() ? "Playing" : "Play", play);
-            p.Primary = true; p.Enabled = id != WallMode();
-            buttons.Add(p);
-            var rm = Button("Remove", delegate { removeAsk = id; focusNext = "browse:remove:yes"; RebuildSoon(); });
-            rm.Name = "browse:remove";
-            rm.Enabled = removeAsk == null;
-            buttons.Add(rm);
-        }
-        else
-        {
-            bool going = dl != null && dl != "Download failed";
-            var d = Button(going ? "Downloading..." : dl == "Download failed" ? "Try again" : "Download", delegate
-            {
-                var r = Command("download " + id, false, "Loopscape isn't running");
-                if (r.Ok) { askedFor.Add(id); Say("Downloading " + StyleInfo.Pretty(id) + "...", false); RebuildSoon(); }
-            });
-            d.Primary = true; d.Enabled = !going;
-            buttons.Add(d);
-            if (id != WallMode()) buttons.Add(Button("Download and play", play));
-        }
-        int bh = buttons[0].Height;
-        int textBottom = why.Text.Length > 0 ? why.Top + why.GetPreferredSize(new Size(textW, 0)).Height : nm.Top + nameH;
-        card.Height = Math.Max(card.Height, textBottom + Theme.Px(12) + bh + Theme.Px(12));
-        int bx = tx;
-        foreach (var b in buttons)
-        {
-            b.Location = new Point(bx, card.Height - bh - Theme.Px(12));
-            card.Controls.Add(b);
-            bx = b.Right + Theme.Px(10);
-        }
-        content.Controls.Add(card);
-        y = card.Bottom + Theme.Px(10);
-
-        if (removeAsk == id) RemoveRow(id);
-        if (list.Count > 1)
+        if (missing.Count > 1)
         {
             long bytes = 0;
-            foreach (string s in list) bytes += StyleInfo.SizeOf(s);
-            bool busy = list.Any(s => { string x = DownloadState(s, state); return x != null && x != "Download failed"; });
+            foreach (string s in missing) bytes += StyleInfo.SizeOf(s);
+            bool busy = missing.Any(s => { string x = DownloadState(s, state); return x != null && x != "Download failed"; });
             var getAll = Button("Download all", delegate
             {
                 var r = Command("download all", false, "Loopscape isn't running");
-                if (r.Ok) { foreach (string s in list) askedFor.Add(s); Say("Downloading " + list.Count + " styles...", false); RebuildSoon(); }
+                if (r.Ok) { foreach (string s in missing) askedFor.Add(s); Say("Downloading " + missing.Count + " styles...", false); RebuildSoon(); }
             });
-            Row("Download all " + list.Count, bytes > 0 ? "About " + StyleInfo.MB(bytes) + ", one after another in the background" : null, getAll,
-                busy ? "Downloading..." : null);
+            Row(missing.Count + " not downloaded", bytes > 0 ? "About " + StyleInfo.MB(bytes) : null, getAll, busy ? "Downloading..." : null);
             if (busy) getAll.Enabled = false;
         }
-        groupStarted = true;
+        if (styleAskId != null) StyleAskRow(mode);
 
-        // ---- every style, downloaded or not: the mouse over one plays it ----
-        Size ts = TileSize(width >= Theme.Px(760) ? 4 : 3, true);
-        foreach (var group in new[] { new { Head = "Day styles", Night = false, Own = true }, new { Head = "Night styles", Night = true, Own = true }, new { Head = "More styles", Night = false, Own = false } })
+        // ---- search box and tag pills ----
+        var search = new TextBox
         {
-            var tiles = new List<Tile>();
-            foreach (string s in all)
-            {
-                if (StyleInfo.Builtin(s) != group.Own || (group.Own && StyleInfo.IsNight(s) != group.Night)) continue;
-                string ds = StyleInfo.OnDisk(s) ? "Downloaded" : DownloadState(s, state);
-                long sz = StyleInfo.SizeOf(s);
-                string sid = s;
-                var t = new Tile(ts.Width, ts.Height)
-                {
-                    Name = "browse:" + s,
-                    Title = StyleInfo.Pretty(s),
-                    Note = ds ?? (sz > 0 ? StyleInfo.MB(sz) : null),
-                    ImagePath = StillOf(s),
-                    Preview = Previews.Has(s) ? s : null,
-                    Selected = s == browsing,
-                    Playing = false,
-                };
-                t.AccessibleDescription = ds ?? "Not downloaded";
-                t.Playing = s == WallMode();
-                t.Click += delegate { browsing = sid; RebuildSoon(); };
-                tiles.Add(t);
-            }
-            if (tiles.Count == 0) continue;
-            Heading(group.Head);
-            Grid(tiles);
+            Name = "styles:search", Text = styleQuery, MaxLength = 40, Font = Theme.Body, BorderStyle = BorderStyle.FixedSingle,
+            BackColor = Theme.Card, ForeColor = Theme.Text, AccessibleName = "Search styles", Width = width,
+            Location = new Point(x0, y + Theme.Px(4))
+        };
+        search.HandleCreated += delegate { SendMessage(search.Handle, 0x1501, IntPtr.Zero, "Search styles or tags"); search.SelectionStart = search.Text.Length; };
+        search.KeyDown += (s, e) => { if (e.KeyCode == Keys.Escape && search.Text.Length > 0) { e.SuppressKeyPress = true; search.Clear(); } };
+        content.Controls.Add(search);
+        y = search.Bottom + Theme.Px(10);
+
+        var tagsOf = new Dictionary<string, List<string>>();
+        foreach (string s in all) tagsOf[s] = StyleTags(s, ex);
+        var pills = new List<TagPill>();
+        int px = x0;
+        foreach (string tag in StyleInfo.TagOrder)
+        {
+            if (!tagsOf.Values.Any(t => t.Contains(tag))) continue;
+            var pill = new TagPill(tag) { Name = "tag:" + tag, On = styleTags.Contains(tag), AccessibleName = "Tag " + tag };
+            if (px + pill.Width > x0 + width) { px = x0; y += pill.Height + Theme.Px(6); }
+            pill.Location = new Point(px, y);
+            px += pill.Width + Theme.Px(6);
+            content.Controls.Add(pill);
+            pills.Add(pill);
         }
+        styleTags.RemoveWhere(t => !pills.Exists(p => p.Text == t));   // (a tag no style has now)
+        if (pills.Count > 0) y += pills[0].Height + Theme.Px(14);
+
+        // ---- the grid ----
+        Size ts = TileSize(width >= Theme.Px(760) ? 5 : 4, true);
+        var tiles = new List<KeyValuePair<Tile, string>>();
+        foreach (string s in all)
+        {
+            var t = StyleTile(s, mode, playing, ex, ts, state, tagsOf[s]);
+            content.Controls.Add(t);
+            tiles.Add(new KeyValuePair<Tile, string>(t, s));
+        }
+        var none = new Label { Text = "No styles match", ForeColor = Theme.Sub, AutoSize = true, Location = new Point(x0, y), BackColor = Color.Transparent };
+        content.Controls.Add(none);
+        int top = y, gap = Theme.Px(12);
+        int across = Math.Max(1, (width + gap) / (ts.Width + gap));
+        // lays the grid out again for what's typed and the pills on (in place: the page isn't built again, so the
+        // search box keeps the focus and the page its scroll)
+        var panel = content;   // (the page this grid is on: a search's unseen page, too)
+        Func<int> filter = () =>
+        {
+            int i = 0;
+            // (a control's place counts from what's in view: once the page is scrolled, top is that much higher)
+            int dy = panel.AutoScrollPosition.Y;
+            none.Top = top + dy;
+            foreach (var kv in tiles)
+            {
+                bool show = StyleMatches(kv.Value, tagsOf[kv.Value], styleQuery);
+                if (show) kv.Key.Location = new Point(x0 + (i % across) * (ts.Width + gap), top + dy + (i / across) * (ts.Height + gap));
+                kv.Key.Visible = show;
+                kv.Key.Tag = show ? null : Filtered;   // (left out of a Ctrl+F search too)
+                if (show) i++;
+            }
+            none.Visible = i == 0;
+            if (this.search.Length > 0) found.RemoveAll(c => c.Tag == Filtered);   // (this.search: what Ctrl+F looks for)
+            // the page ends under what's shown (the grid is the page's last part)
+            int bottom = i == 0 ? none.Bottom + Theme.Px(12) : top + dy + ((i + across - 1) / across) * (ts.Height + gap);
+            var end = panel.Controls["page:end"];
+            if (end != null) end.Top = bottom;
+            return i;
+        };
+        search.TextChanged += delegate { styleQuery = search.Text; filter(); };
+        search.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) e.SuppressKeyPress = true; };   // (no beep)
+        foreach (var p in pills)
+        {
+            var pill = p;
+            pill.Click += delegate
+            {
+                pill.On = !pill.On;
+                if (pill.On) styleTags.Add(pill.Text); else styleTags.Remove(pill.Text);
+                pill.Invalidate();
+                filter();
+            };
+        }
+        int shown = filter();
+        y = shown == 0 ? none.Bottom + Theme.Px(12) : top + ((shown + across - 1) / across) * (ts.Height + gap);
     }
 
-    // "Remove Aurora?" under the style's card: Remove deletes its video (Loopscape does, as it may be using it)
-    void RemoveRow(string id)
+    // The question above the grid: download a style (Download, Download and play) or remove one
+    void StyleAskRow(string mode)
     {
-        string name = StyleInfo.Pretty(id);
+        string id = styleAskId, name = StyleInfo.Pretty(id);
+        bool remove = styleAskKind == "remove";
         var box = new Panel { BackColor = Theme.Back, Height = Theme.Px(32) };
-        var yes = Button("Remove", delegate
+        var buttons = new List<FlatButton>();
+        Action done = () => { styleAskKind = styleAskId = null; focusNext = "style:" + id; RebuildSoon(); };   // (Rebuild: the search box, if it's hidden now)
+        if (remove)
         {
-            removeAsk = null;
-            var r = Command("remove " + id, false, "Loopscape isn't running");
-            if (r.Ok) { askedFor.Remove(id); Say("Removed " + name, false); }
-            else if (r.Outcome == Outcome.Error) Say("Not removed: " + r.Text, true);
-            focusNext = "browse:" + id;
-            RebuildSoon();
-        });
-        yes.Danger = true;
-        yes.Name = "browse:remove:yes";
-        yes.AccessibleName = "Remove " + name;
-        var no = Button("Cancel", delegate { removeAsk = null; focusNext = "browse:remove"; RebuildSoon(); });
-        no.Name = "browse:remove:cancel";
+            var yes = Button("Remove", delegate
+            {
+                var r = Command("remove " + id, false, "Loopscape isn't running");
+                if (r.Ok) { askedFor.Remove(id); Say("Removed " + name, false); }
+                else if (r.Outcome == Outcome.Error) Say("Not removed: " + r.Text, true);
+                done();
+            });
+            yes.Danger = true;
+            yes.AccessibleName = "Remove " + name;
+            buttons.Add(yes);
+        }
+        else
+        {
+            var get = Button("Download", delegate
+            {
+                var r = Command("download " + id, false, "Loopscape isn't running");
+                if (r.Ok) { askedFor.Add(id); Say("Downloading " + name + "...", false); }
+                done();
+            });
+            get.Primary = true;
+            get.AccessibleName = "Download " + name;
+            buttons.Add(get);
+            var play = Button("Download and play", delegate
+            {
+                if (Set("panel", "WallpaperMode", id) && !loopscapeAway) Say("Downloading " + name + "...", false);
+                done();
+            });
+            play.AccessibleName = "Download and play " + name;
+            buttons.Add(play);
+        }
+        var no = Button("Cancel", delegate { done(); });
+        buttons.Add(no);
+        buttons[0].Name = "styleask:yes";
+        no.Name = "styleask:cancel";
         int bx = 0;
-        foreach (var b in new[] { yes, no }) { b.Location = new Point(bx, 0); box.Controls.Add(b); bx += b.Width + Theme.Px(8); }
+        foreach (var b in buttons) { b.Location = new Point(bx, 0); box.Controls.Add(b); bx += b.Width + Theme.Px(8); }
         box.Width = bx - Theme.Px(8);
+        long size = StyleInfo.SizeOf(id);
+        string hint = remove ? "You can download it again" : size > 0 ? "About " + StyleInfo.MB(size) : null;
         int first = content.Controls.Count;
-        var band = AskBand(true);
-        Row("Remove " + name + "?", "You can download it again", box, null);
+        var band = AskBand(hint != null);
+        Row((remove ? "Remove " : "Download ") + name + "?", hint, box, null);
         for (int i = first; i < content.Controls.Count; i++)
             if (content.Controls[i] is Label || content.Controls[i] == box) content.Controls[i].BackColor = Theme.Hover;
         band.SendToBack();
@@ -1597,51 +1628,61 @@ class SettingsForm : Form
         }
     }
 
-    Tile StyleTile(string id, string mode, string playing, HashSet<string> ex, Size ts)
+    Tile StyleTile(string id, string mode, string playing, HashSet<string> ex, Size ts, string state, List<string> tags)
     {
-        bool left = ex.Contains(id);
-        bool inRotation = StyleInfo.Builtin(id);
         bool here = id == "rotate" || StyleInfo.OnDisk(id);
+        bool inRotation = StyleInfo.Builtin(id);
+        string dl = here ? null : DownloadState(id, state);
+        long size = here ? 0 : StyleInfo.SizeOf(id);
+        // the note: for one not downloaded, that (or how its download is going) and its size; else its own tags
+        string note = !here ? (dl ?? "Not downloaded") + (dl == null && size > 0 ? " · " + StyleInfo.MB(size) : "")
+                    : string.Join(" · ", tags.Where(g => g != "downloaded").ToArray());
         var t = new Tile(ts.Width, ts.Height)
         {
             Name = "style:" + id,
             Title = StyleInfo.Pretty(id),
-            ImagePath = StillOf(id),
+            Note = note.Length > 0 ? note : null,
+            ImagePath = here ? StillOf(id) : (File.Exists(StillOf(id)) ? StillOf(id) : null),
+            Preview = Previews.Has(id) ? id : null,
             Selected = id == mode,
             Playing = id == playing,
-            Struck = left,
-            // only what's out of the ordinary is marked (every day and night style is in the rotation unless left out)
-            Badge = !here ? "Download" : inRotation && ex.Contains(id) ? "Left out" : null,
+            Struck = here && inRotation && ex.Contains(id),
+            Faded = !here,
         };
-        t.AccessibleDescription = !here ? "Downloads when picked" : !inRotation ? "Not in rotation"
+        t.AccessibleDescription = !here ? (dl ?? "Not downloaded") : !inRotation ? "Not in rotation"
                                 : ex.Contains(id) ? "Left out of rotation" : "In rotation";
         EventHandler pick = delegate
         {
             if (id == WallMode()) return;
-            if (Set("panel", "WallpaperMode", id))
-            {
-                if (!here && !loopscapeAway) Say("Downloading " + StyleInfo.Pretty(id) + "...", false);
-                RebuildSoon();
-            }
+            if (Set("panel", "WallpaperMode", id)) RebuildSoon();
         };
-        t.Click += pick;
-        if (inRotation)
+        EventHandler ask = delegate
         {
-            var menu = new DarkMenu();
+            if (dl != null && dl != "Download failed") return;   // (on its way already)
+            styleAskKind = "download"; styleAskId = id; focusNext = "styleask:yes"; RebuildSoon();
+        };
+        t.Click += here ? pick : ask;
+        var menu = new DarkMenu();
+        if (here)
+        {
             menu.Add("Play " + StyleInfo.Pretty(id), pick);
-            menu.Add(ex.Contains(id) ? "Put back in rotation" : "Leave out of rotation", delegate
-            {
-                var set = Excluded();
-                if (!set.Remove(id)) set.Add(id);
-                var list = new List<string>();
-                foreach (string s in StyleInfo.Day.Concat(StyleInfo.Night).Concat(new[] { "gradient" })) if (set.Contains(s)) list.Add(s);
-                Set("panel", "WallExclude", string.Join(",", list.ToArray()));
-                RebuildSoon();
-            });
-            menu.Opening += delegate { modal++; };
-            menu.Closed += delegate { modal--; };
-            t.ContextMenuStrip = menu;
+            if (inRotation)
+                menu.Add(ex.Contains(id) ? "Put back in rotation" : "Leave out of rotation", delegate
+                {
+                    var set = Excluded();
+                    if (!set.Remove(id)) set.Add(id);
+                    var list = new List<string>();
+                    foreach (string s in StyleInfo.Day.Concat(StyleInfo.Night).Concat(new[] { "gradient" })) if (set.Contains(s)) list.Add(s);
+                    Set("panel", "WallExclude", string.Join(",", list.ToArray()));
+                    RebuildSoon();
+                });
+            if (StyleInfo.Catalogue().Contains(id))
+                menu.Add("Remove...", delegate { styleAskKind = "remove"; styleAskId = id; focusNext = "styleask:cancel"; RebuildSoon(); });
         }
+        else menu.Add("Download " + StyleInfo.Pretty(id) + "...", ask);
+        menu.Opening += delegate { modal++; };
+        menu.Closed += delegate { modal--; };
+        t.ContextMenuStrip = menu;
         return t;
     }
 
