@@ -65,8 +65,8 @@ ShowSystem=0
 ; Calendar widget (this month, today ringed) shown (1) or hidden (0)
 ShowCalendar=0
 ; Wallpaper: rotate (dark styles at night), or a single style name (day: spectrum, halftone, bluesky, pixelclouds,
-; sunset, riso, dunes, lake, pastel, crt, shore; night: nightclouds, aurora, nebula, moon, embers, deepsea, rain, bounce;
-; or gradient)
+; hills, sunset, riso, city, balloons, dunes, lake, pastel, crt, shore; night: nightclouds, aurora, nebula, rings,
+; eclipse, moon, pond, radar, embers, deepsea, rain, street, bounce; or gradient)
 WallpaperMode=rotate
 ; Move the widgets to each wallpaper style's recommended spot when the style changes (1 = on)
 AutoPlace=0

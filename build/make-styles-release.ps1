@@ -2,6 +2,9 @@
 # downloads. Run after rendering (wallpaper\make-loop.ps1, wallpaper\styles\build-styles.ps1), then upload every file
 # in build\styles-release to the release and commit installer\styles.json + installer\styles-SHA256SUMS.txt.
 # Every style is listed once per video format (<style>.<format>.mp4 from build\videos); Loopscape picks one.
+# Each style also gets <style>.preview.jpg: 48 small frames (8 x 6, 320x180 each) from the first 8 seconds at 6 per
+# second, which the settings window's Browse tab plays at 12 a second before you download the style. They are listed
+# as { "preview": <style>, "file", "size", "sha256" } (no "name": older copies of Loopscape skip them).
 # Release builds download these files and check them against those checksums, so the installer and the downloads
 # are always the same bytes. Re-rendered styles need a new release tag: to change only some, download the current
 # release into -VideoDir, replace those videos, and point -StylesDir at a folder with every published style's still
@@ -10,7 +13,7 @@ param(
   [string]$StylesDir = "$env:USERPROFILE\Loopscape\styles",   # the stills (*.png)
   [string]$VideoDir = (Join-Path $PSScriptRoot 'videos'),         # <style>.<format>.mp4
   [string]$LoopMp4 = "$env:USERPROFILE\Loopscape\loop.mp4",
-  [string]$Tag = 'styles-v2',
+  [string]$Tag = 'styles-v3',
   [string]$Out = (Join-Path $PSScriptRoot 'styles-release')
 )
 $ErrorActionPreference = 'Stop'
@@ -28,6 +31,18 @@ $noStill = @($stills | Where-Object { -not (Test-Path $_) })
 if ($noStill.Count) { throw "missing stills: $($noStill -join ', ')" }
 Compress-Archive -Path $stills -DestinationPath (Join-Path $Out 'stills.zip') -CompressionLevel Optimal
 
+# preview sheets, made from each style's H.264 video
+$ff = (Get-Command ffmpeg -ErrorAction SilentlyContinue).Source
+if (-not $ff) { $ff = (Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WinGet\Packages" -Recurse -Filter ffmpeg.exe | Select-Object -First 1).FullName }
+if (-not $ff) { throw 'ffmpeg not found (winget install Gyan.FFmpeg)' }
+$previews = foreach ($m in $mp4s | Where-Object { $_.Name -like '*.h264.mp4' }) {
+  $name = ($m.Name -split '\.')[0]
+  $jpg = Join-Path $Out "$name.preview.jpg"
+  & $ff -v error -y -t 8 -i $m.FullName -vf 'fps=6,scale=320:180:flags=area,tile=8x6' -frames:v 1 -q:v 5 $jpg
+  if ($LASTEXITCODE -ne 0 -or -not (Test-Path $jpg)) { throw "preview of $name failed" }
+  Get-Item $jpg
+}
+
 $baseUrl = "https://github.com/choco-mazapan/loopscape/releases/download/$Tag/"
 $hashes = @{}
 $entries = foreach ($m in $mp4s) {
@@ -35,6 +50,10 @@ $entries = foreach ($m in $mp4s) {
   $name, $format = $m.BaseName -split '\.'
   $hashes["$name $h"] = $true
   "    { `"name`": `"$name`", `"format`": `"$format`", `"file`": `"$($m.Name)`", `"size`": $($m.Length), `"sha256`": `"$h`" }"
+}
+$previewEntries = foreach ($p in $previews) {
+  $h = (Get-FileHash $p.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+  "    { `"preview`": `"$(($p.Name -split '\.')[0])`", `"file`": `"$($p.Name)`", `"size`": $($p.Length), `"sha256`": `"$h`" }"
 }
 # Videos of earlier releases that this one replaces: every one the installer\styles.json being replaced listed (as a
 # current file or already as retired) that isn't in this release. Loopscape that finds one on disk downloads the current
@@ -44,6 +63,7 @@ $seen = @{}
 $retired = @()
 if (Test-Path $manifest) {
   foreach ($o in @((Get-Content $manifest -Raw | ConvertFrom-Json).styles)) {
+    if ($o.preview) { continue }
     $style = if ($o.retired) { $o.retired } else { $o.name }
     $key = "$style $($o.sha256)"   # (Loopscape matches a style's own file: by style and hash)
     if (-not $style -or -not $o.sha256 -or $hashes.ContainsKey($key) -or $seen.ContainsKey($key)) { continue }
@@ -51,12 +71,12 @@ if (Test-Path $manifest) {
     $retired += "    { `"retired`": `"$style`", `"size`": $($o.size), `"sha256`": `"$($o.sha256)`" }"
   }
 }
-$json = "{`r`n  `"baseUrl`": `"$baseUrl`",`r`n  `"styles`": [`r`n" + (@($entries) + $retired -join ",`r`n") + "`r`n  ]`r`n}`r`n"
+$json = "{`r`n  `"baseUrl`": `"$baseUrl`",`r`n  `"styles`": [`r`n" + (@($entries) + @($previewEntries) + $retired -join ",`r`n") + "`r`n  ]`r`n}`r`n"
 $utf8 = New-Object Text.UTF8Encoding $false
 [IO.File]::WriteAllText($manifest, $json, $utf8)
 $sums = Get-ChildItem $Out -File | Sort-Object Name | ForEach-Object { "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $($_.Name)" }
 [IO.File]::WriteAllText((Join-Path $root 'installer\styles-SHA256SUMS.txt'), "# $Tag`n" + ($sums -join "`n") + "`n", $utf8)
 $size = (Get-ChildItem $Out -File | Measure-Object Length -Sum).Sum
-"$($mp4s.Count + 2) files ($([math]::Round($size / 1MB)) MB) in $Out - upload them to the '$Tag' release"
+"$($mp4s.Count + @($previews).Count + 2) files ($([math]::Round($size / 1MB)) MB) in $Out - upload them to the '$Tag' release"
 "$($retired.Count) older videos listed as replaced"
 "Wrote installer\styles.json and installer\styles-SHA256SUMS.txt - commit them"

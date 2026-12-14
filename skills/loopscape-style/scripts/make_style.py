@@ -29,7 +29,8 @@ SIZES = (1080, 1440, 2160)   # the heights a style can come in (16:9); Loopscape
 VIDEO_EXT = (".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi", ".gif")
 # Loopscape's own styles: a file with one of these names would be taken for the official video
 BUILT_IN = {"spectrum", "halftone", "bluesky", "pixelclouds", "sunset", "riso", "dunes", "lake", "pastel", "crt", "shore",
-            "nightclouds", "aurora", "nebula", "moon", "embers", "deepsea", "rain", "bounce", "loop", "gradient", "rotate"}
+            "nightclouds", "aurora", "nebula", "moon", "embers", "deepsea", "rain", "bounce", "loop", "gradient", "rotate",
+            "hills", "city", "balloons", "rings", "eclipse", "pond", "radar", "street"}
 # Loopscape's own videos (wallpaper/styles/Render.cs) use a keyframe every 2 s. On halftone dots each keyframe shows as
 # a pop (the whole pattern re-quantises at once), so these refresh the picture in a band that sweeps across it instead
 # (intra refresh). The first frame is still a full keyframe, so the player can jump back to it at the end of each loop;

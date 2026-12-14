@@ -4,7 +4,7 @@ Loopscape is a live wallpaper for Windows 10 and 11. It plays looping animated l
 
 Inspired by [this post](https://x.com/morrre_dsgn/status/2123935510276288717).
 
-![The Riso waves style with the System, Clock and Network widgets](screenshots/desktop.jpg)
+![The Riso mountains style with the System, Clock and Network widgets](screenshots/desktop.jpg)
 
 - [Install](#install)
 - [Wallpaper styles](#wallpaper-styles)
@@ -24,7 +24,7 @@ Loopscape works on 64-bit Windows 10 and 11.
 
 The installer isn't code-signed yet, so Windows SmartScreen may say "Windows protected your PC". Click **More info → Run anyway**. `SHA256SUMS.txt` on the release page has the installers' checksums, and the [release workflow](.github/workflows/release.yml) log shows it was built from the tagged source.
 
-Four styles come with the installer (riso, shore, pixel clouds and aurora). On the **Wallpaper styles** page, choose whether to download the other 15 after setup (about 250 MB in total): all of them, none, or the ones you tick. They download in the background, about 2–50 MB each depending on the video format. Any you skip download the first time you pick them, or all at once from the tray icon's menu.
+Four styles come with the installer (riso, shore, pixel clouds and aurora). On the **Wallpaper styles** page, choose whether to download the other 23 after setup (about 400 MB in total): all of them, none, or the ones you tick. They download in the background, about 2–50 MB each depending on the video format. Any you skip can be previewed and downloaded later from Settings → Browse, or all at once from the tray icon's menu.
 
 ## Wallpaper styles
 
@@ -38,10 +38,11 @@ Each style is a 1080p video that loops without a visible jump.
 
 | | | |
 |---|---|---|
-| ![Spectrum](screenshots/spectrum.jpg) **Spectrum** | ![Halftone](screenshots/halftone.jpg) **Halftone** | ![Blue sky](screenshots/bluesky.jpg) **Blue sky** |
-| ![Pixel clouds](screenshots/pixelclouds.jpg) **Pixel clouds** | ![Sunset strata](screenshots/sunset.jpg) **Sunset strata** | ![Riso waves](screenshots/riso.jpg) **Riso waves** |
+| ![Orbit](screenshots/spectrum.jpg) **Orbit** | ![Halftone ripples](screenshots/halftone.jpg) **Halftone ripples** | ![Blue sky](screenshots/bluesky.jpg) **Blue sky** |
+| ![Pixel clouds](screenshots/pixelclouds.jpg) **Pixel clouds** | ![Sunset strata](screenshots/sunset.jpg) **Sunset strata** | ![Riso mountains](screenshots/riso.jpg) **Riso mountains** |
 | ![Dunes](screenshots/dunes.jpg) **Dunes** | ![Lake](screenshots/lake.jpg) **Lake** | ![Pastel aurora](screenshots/pastel.jpg) **Pastel aurora** |
-| ![CRT test card](screenshots/crt.jpg) **CRT test card** | ![Shore](screenshots/shore.jpg) **Shore** |  |
+| ![CRT test card](screenshots/crt.jpg) **CRT test card** | ![Shore](screenshots/shore.jpg) **Shore** | ![Misty hills](screenshots/hills.jpg) **Misty hills** |
+| ![Riso city](screenshots/city.jpg) **Riso city** | ![Riso balloons](screenshots/balloons.jpg) **Riso balloons** |  |
 
 Gradient is also a day style.
 
@@ -57,13 +58,14 @@ Dark styles rotate in at night.
 |---|---|---|
 | ![Night clouds](screenshots/nightclouds.jpg) **Night clouds** | ![Aurora](screenshots/aurora.jpg) **Aurora** | ![Nebula](screenshots/nebula.jpg) **Nebula** |
 | ![Halftone moon](screenshots/moon.jpg) **Halftone moon** | ![Embers](screenshots/embers.jpg) **Embers** | ![Deep sea](screenshots/deepsea.jpg) **Deep sea** |
-| ![Rainy window](screenshots/rain.jpg) **Rainy window** |  |  |
+| ![Rainy window](screenshots/rain.jpg) **Rainy window** | ![Rainy street](screenshots/street.jpg) **Rainy street** | ![Pond rain](screenshots/pond.jpg) **Pond rain** |
+| ![Ringed planet](screenshots/rings.jpg) **Ringed planet** | ![Eclipse](screenshots/eclipse.jpg) **Eclipse** | ![Radar](screenshots/radar.jpg) **Radar** |
 
 Bouncing logo is also a night style.
 
 ### Colors
 
-Halftone, Riso waves and Halftone moon come in other colours too. Pick one in **Settings → Colors**: hover a colour tile to preview it, click it to use it. The video is recoloured while it plays, so there's nothing extra to download.
+Halftone ripples, Riso mountains and Halftone moon come in other colours too. Pick one in **Settings → Colors**: hover a colour tile to preview it, click it to use it. The video is recoloured while it plays, so there's nothing extra to download.
 
 To use your own colours, click **Custom**, then click one of the colour chips under *Your colours*. The Windows colour picker opens: pick a shade and click **OK**. To enter a code such as `#FF8800`, right-click a chip and choose *Type a code*, or click **Type a code...** to enter all of them at once. Loopscape remembers your custom colours when you switch to another option.
 
@@ -172,6 +174,7 @@ To find a setting, type in the **Search settings** box above the pages (or press
 ### Pick and rotate styles
 
 - **Pick a style:** Settings → Wallpaper, or the tray menu's *Change wallpaper*. Right-click a style in Settings to leave it out of rotation. *Rotate styles* on the same page switches between rotating and keeping one style.
+- **Get more styles:** Settings → Browse lists the styles you haven't downloaded. Point at one to see it move, then *Download* it, or *Download and play*.
 - **Rotate day/night:** changes style every hour by default (Settings → Playback → *Change every*). Night styles take over at a set time or from sunset to sunrise. With *Match weather* on, rain brings Rainy window, a clear night brings Halftone moon, and overcast or foggy skies bring clouds.
 - **Skip to the next style:** Win+Alt+N, the Now Showing widget, or a widget's right-click menu.
 

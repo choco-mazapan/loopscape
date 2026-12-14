@@ -1092,6 +1092,7 @@ class Tile : Drawn
     public string Badge;        // a small label in the picture's corner ("Download", "On")
     public bool Compact;        // one line: a small picture with the name beside it (a choice that leads to more below)
     public string Mark;         // a search: marked in the name and the note (Marks)
+    public string Preview;      // a style whose preview plays under the mouse (Previews; the Browse tab)
     // the text keeps the lift's shift (TextRenderer ignores the Graphics transform unless told)
     const TextFormatFlags Keep = TextFormatFlags.PreserveGraphicsTranslateTransform;
     public Tile(int w, int h) { Size = new Size(w, h); Font = Theme.Body; TabStop = true; }
@@ -1148,7 +1149,14 @@ class Tile : Drawn
         }
         int textH = TitleH + (Note != null ? NoteH : 0);
         var pic = new Rectangle(pad, pad, Width - 2 * pad, Height - 2 * pad - textH);
-        Thumbs.DrawCover(g, Thumbs.Get(ImagePath), pic, Theme.Px(5), Struck ? 90 : Faded ? 120 : 255, Struck);
+        Image img = Thumbs.Get(ImagePath);
+        if (Preview != null)
+        {
+            Image frame = hot ? Previews.Frame(Preview, Previews.Now) : null;
+            if (frame != null) { img = frame; Previews.Again(this); }
+            else if (img == null) img = Previews.First(Preview);   // no still on this PC: the preview's first frame
+        }
+        Thumbs.DrawCover(g, img, pic, Theme.Px(5), Struck ? 90 : Faded ? 120 : 255, Struck);
         if (Swatches != null && Swatches.Length > 0)
         {
             int d = Theme.Px(14), gap = Theme.Px(4);

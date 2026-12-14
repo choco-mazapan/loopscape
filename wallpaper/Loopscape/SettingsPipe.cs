@@ -27,6 +27,8 @@ static partial class Loopscape
     //   set ini <key> <value>        a setting in Loopscape.ini (IniSettingKeys)
     //   next                         the next wallpaper
     //   update                       check for an update (as the tray menu's Update Loopscape)
+    //   download <style>             download a style without playing it (the Browse tab); "error ..." if it can't be
+    //   download all                 download every style that isn't here yet ("ok <how many>")
     //   profile save <1-3> <name>    the widget settings as a profile (as the old panel's Profiles tab)
     //   profile load <1-3>
     //   profile rename <1-3> <name>
@@ -169,6 +171,19 @@ static partial class Loopscape
             return err == null ? "ok" : "error " + err;
         }
         if (line == "next") { nextRequested = true; Wake.Set(); Log("settings window: next wallpaper"); return "ok"; }
+        if (a.Length == 2 && a[0] == "download")
+        {
+            if (a[1] == "all")
+            {
+                int n = 0;
+                foreach (string s in StyleDownloads.Missing()) if (StyleDownloads.Request(s)) n++;
+                Log("settings window: download all (" + n + ")");
+                return "ok " + n;
+            }
+            if (!Regex.IsMatch(a[1], "^[a-z0-9][a-z0-9-]{0,40}$")) return "error no such style";
+            if (StyleDownloads.Request(a[1])) { Log("settings window: download " + a[1]); return "ok"; }
+            return "error " + (File.Exists(Path.Combine(Dir, "styles", a[1] + ".mp4")) ? "it's already downloaded" : "it can't be downloaded now");
+        }
         if (line == "update")
         {
             // Like the tray menu, keep the source build's prompt off the calling thread.
