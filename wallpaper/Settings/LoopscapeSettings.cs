@@ -285,11 +285,12 @@ class SettingsForm : Form
                 e.Handled = e.SuppressKeyPress = true;
                 return;
             }
-            // Esc: a profile row or the colour code row stops asking (wherever the focus is, but the search box)
-            if (e.KeyCode == Keys.Escape && (askRow != 0 || codeFor != NoCode) && ActiveControl != searchBox)
+            // Esc: a profile row, the colour code row or a typed answer stops asking (wherever the focus is, but the search box)
+            if (e.KeyCode == Keys.Escape && (askRow != 0 || codeFor != NoCode || entryFor != null) && ActiveControl != searchBox)
             {
                 if (askRow != 0) StopAsking();
                 StopCode();
+                StopEntry();
                 e.Handled = e.SuppressKeyPress = true;
                 return;
             }
@@ -836,7 +837,7 @@ class SettingsForm : Form
 
     void ShowPage(string name)
     {
-        if (page != name) { SaveSpeeds(); askRow = 0; askKind = askText = null; codeFor = NoCode; codeText = codeFrom = null; }
+        if (page != name) { SaveSpeeds(); askRow = 0; askKind = askText = null; codeFor = NoCode; codeText = codeFrom = null; entryFor = entryText = entryFrom = null; }
         bool other = page != name;
         page = name;
         foreach (var kv in navs) { ((NavButton)kv.Value).Current = kv.Key == name; kv.Value.Invalidate(); }
@@ -1066,18 +1067,26 @@ class SettingsForm : Form
             if (v == cur) return;
             if (v == "#custom")
             {
+                // asked in a row under the list (EntryRow); the list goes back to what's in use meanwhile
                 ready = false;
-                modal++;
-                string typed = Ask.Text(this, label, "Height above screen bottom, in pixels (0 to 400):", cur, 3);
-                modal--;
-                int n;
-                if (typed != null && int.TryParse(typed, NumberStyles.None, CultureInfo.InvariantCulture, out n) && n >= 0 && n <= 400) v = n.ToString(CultureInfo.InvariantCulture);
-                else { if (typed != null) Say("Enter a number from 0 to 400", true); RebuildSoon(); return; }
+                StartEntry("height:" + key, "set:" + key);
+                return;
             }
+            if (entryFor == "height:" + key) entryFor = entryText = entryFrom = null;   // (a preset instead of the typed height)
             if (write(v)) cur = v;
             RebuildSoon();
         };
         Row(label, hint, c, dimWhy);
+        if (entryFor == "height:" + key && !indexing)
+            EntryRow("Height in pixels, 0 to 400", cur, 3, 70, "Apply", typed =>
+            {
+                int n;
+                if (!int.TryParse(typed.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out n) || n < 0 || n > 400)
+                { Say("Enter a number from 0 to 400", true); return false; }
+                string nv = n.ToString(CultureInfo.InvariantCulture);
+                if (nv != cur) write(nv);
+                return true;
+            });
     }
 
     // What each Text boost level (0-6) looks like on a bright wallpaper, after the widgets' own recipe (snap.lua
@@ -1746,7 +1755,7 @@ class SettingsForm : Form
         }
         Grid(tiles);
 
-        if (!isCustom || !Custom.ContainsKey(colorStyle)) { codeFor = NoCode; codeText = codeFrom = null; return; }   // (no draft to come back to)
+        if (!isCustom || !Custom.ContainsKey(colorStyle)) { codeFor = NoCode; codeText = codeFrom = null; if (entryFor == "colorname") entryFor = entryText = entryFrom = null; return; }   // (no draft to come back to)
 
         // ---- the custom colours ----
         Heading("Your colours");
@@ -1775,6 +1784,9 @@ class SettingsForm : Form
 
         if (codeFor != NoCode && codeStyle != colorStyle) { codeFor = NoCode; codeText = codeFrom = null; }   // (another style since)
         if (codeFor != NoCode && codeFor < colors.Length && !indexing) CodeRow(colors, chips);
+        // (another style, or other colours, since it was asked: the name was for those)
+        if (entryFor == "colorname" && (entryStyle != colorStyle || entryColors != CustomId(colors))) { entryFor = entryText = entryFrom = null; }
+        if (entryFor == "colorname" && !indexing) EntryRow("Name these colours", "", 32, 200, "Save", name => SaveSet(colors, name));
 
         int bx = x0;
         // All the colours at once go by the clipboard, not typing: Copy codes gives "#05070d #0b1b3a ...", and Paste
@@ -1849,9 +1861,92 @@ class SettingsForm : Form
 
     void StartCode(int k, string from)
     {
+        StopEntry();
         codeFor = k; codeText = null; codeFrom = from; codeStyle = colorStyle; codeOpened = true;
         focusNext = "color:code";
         RebuildSoon();
+    }
+
+    // ---- a short typed answer asked in the page (a custom height, a name for saved colours), like CodeRow ----
+    // entryFor: what is asked ("height:<key>", "colorname"), null when nothing; entryText keeps what was typed across
+    // a rebuild; entryFrom is the control that asked, focused again afterwards; entryOpened: scroll it into view.
+    string entryFor, entryText, entryFrom, entryStyle, entryColors;
+    bool entryOpened;
+
+    void StartEntry(string what, string from)
+    {
+        StopCode();
+        entryFor = what; entryText = null; entryFrom = from; entryStyle = colorStyle; entryOpened = true;
+        focusNext = "entry:box";
+        RebuildSoon();
+    }
+    void StopEntry()
+    {
+        if (entryFor == null) return;
+        focusNext = entryFrom;
+        entryFor = entryText = entryFrom = null; entryOpened = false;
+        RebuildSoon();
+    }
+
+    // The row: label, the box (start: its text when opened), the button that answers, Cancel. answer gets the typed
+    // text and returns false to keep the row open (it says why itself).
+    void EntryRow(string label, string start, int maxLength, int boxWidth, string okText, Func<string, bool> answer)
+    {
+        var box = new Panel { BackColor = Theme.Back, Height = Theme.Px(32) };
+        var tb = new TextBox
+        {
+            Name = "entry:box", Width = Theme.Px(boxWidth), MaxLength = maxLength, Text = entryText ?? start,
+            BorderStyle = BorderStyle.FixedSingle, BackColor = Theme.Card, ForeColor = Theme.Text, Font = Theme.Body
+        };
+        tb.Top = (box.Height - tb.Height) / 2;
+        tb.AccessibleName = label;
+        if (entryText == null) tb.SelectAll(); else tb.SelectionStart = tb.Text.Length;   // (a draft kept over a rebuild)
+        tb.TextChanged += delegate { entryText = tb.Text; };
+        Action go = () =>
+        {
+            string from = entryFrom;
+            if (!answer(tb.Text)) { if (!tb.IsDisposed) tb.Focus(); return; }
+            entryFor = entryText = entryFrom = null; entryOpened = false;
+            focusNext = from;
+            RebuildSoon();
+        };
+        // Enter acts on key-up (as in CodeRow): the focus goes back to the control that asked, which may click on key-up
+        bool enterDown = false;   // (an Enter that opened this row ends here without its key-down)
+        tb.KeyDown += (s, e) =>
+        {
+            if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; enterDown = true; }
+            else if (e.KeyCode == Keys.Escape) { e.SuppressKeyPress = true; StopEntry(); }
+        };
+        tb.KeyUp += (s, e) => { if (e.KeyCode == Keys.Enter && enterDown) { enterDown = false; go(); } };
+        var ok = Button(okText, delegate { go(); });
+        ok.Primary = true;
+        ok.Name = "entry:ok";
+        ok.AccessibleName = okText + ": " + label;
+        var no = Button("Cancel", delegate { StopEntry(); });
+        no.Name = "entry:cancel";
+        tb.Width = Math.Max(Theme.Px(60), Math.Min(tb.Width, width - Theme.Px(150 + 16 + 16) - ok.Width - no.Width));
+        int bx = 0;
+        foreach (Control c in new Control[] { tb, ok, no }) { c.Left = bx; if (c != tb) c.Top = 0; box.Controls.Add(c); bx += c.Width + Theme.Px(8); }
+        box.Width = bx - Theme.Px(8);
+        int first = content.Controls.Count;
+        var band = AskBand(false);
+        Row(label, null, box, null);
+        for (int i = first; i < content.Controls.Count; i++)
+            if (content.Controls[i] is Label || content.Controls[i] == box) content.Controls[i].BackColor = Theme.Hover;
+        band.SendToBack();
+        y += Theme.Px(8);
+        if (entryOpened) { entryOpened = false; ShowBand(band); }
+    }
+
+    // Scrolls the page so a row just opened shows (the page doesn't scroll to a focused control by itself)
+    void ShowBand(Control band)
+    {
+        BeginInvoke((Action)delegate
+        {
+            if (band.IsDisposed) return;
+            int below = band.Bottom + Theme.Px(12) - content.ClientSize.Height;
+            if (below > 0) content.AutoScrollPosition = new Point(0, -content.AutoScrollPosition.Y + below);
+        });
     }
 
     // Paste codes: the clipboard's codes are shown on the colours, to apply or not (nothing is typed)
@@ -1867,6 +1962,7 @@ class SettingsForm : Form
                 : "Missing " + (colors.Length - found) + " colour code" + (colors.Length - found == 1 ? "" : "s") + " from the clipboard", true);
             return;
         }
+        StopEntry();
         codeFor = Pasted; codeText = text; codeFrom = "btn:Colors:Paste codes"; codeStyle = colorStyle; codeOpened = true;
         focusNext = "color:code:apply";
         RebuildSoon();
@@ -1937,12 +2033,13 @@ class SettingsForm : Form
         };
         // Enter acts on key-up: on key-down, the focus would be back on the chip or button that asked by key-up,
         // which clicks on key-up and would ask again
+        bool enterDown = false;   // (an Enter that opened this row ends here without its key-down)
         tb.KeyDown += (s, e) =>
         {
-            if (e.KeyCode == Keys.Enter) e.SuppressKeyPress = true;
+            if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; enterDown = true; }
             else if (e.KeyCode == Keys.Escape) { e.SuppressKeyPress = true; StopCode(); }
         };
-        tb.KeyUp += (s, e) => { if (e.KeyCode == Keys.Enter) apply(); };
+        tb.KeyUp += (s, e) => { if (e.KeyCode == Keys.Enter && enterDown) { enterDown = false; apply(); } };
         var ok = Button("Apply", delegate { apply(); });
         ok.Primary = true;
         ok.Name = "color:code:apply";
@@ -1962,17 +2059,7 @@ class SettingsForm : Form
             if (content.Controls[i] is Label || content.Controls[i] == box) content.Controls[i].BackColor = Theme.Hover;
         band.SendToBack();
         y += Theme.Px(8);
-        if (codeOpened)
-        {
-            codeOpened = false;
-            var b = band;
-            BeginInvoke((Action)delegate
-            {
-                if (b.IsDisposed) return;
-                int below = b.Bottom + Theme.Px(12) - content.ClientSize.Height;
-                if (below > 0) content.AutoScrollPosition = new Point(0, -content.AutoScrollPosition.Y + below);
-            });
-        }
+        if (codeOpened) { codeOpened = false; ShowBand(band); }
     }
 
     // "#FF8800", "ff8800", "#f80" or "255, 136, 0" as 6 hex digits, or null
@@ -2039,6 +2126,21 @@ class SettingsForm : Form
         catch (Exception e) { Say("Colours not saved: " + e.Message, true); return false; }
     }
 
+    // Saves the colours in use under a name (the same colours saved again only get the new name). False: keep asking.
+    bool SaveSet(string[] colors, string name)
+    {
+        name = Regex.Replace(name ?? "", @"[,:;|\x00-\x1f]", " ").Trim();
+        if (name.Length == 0) { Say("Enter a name", true); return false; }
+        string id = CustomId(colors);
+        var allSets = ReadSets();
+        var same = allSets.FirstOrDefault(s => s[0] == colorStyle && s[1] == id);
+        if (same != null) same[2] = name;
+        else if (allSets.Count(s => s[0] == colorStyle) >= SetsMax) { Say("Up to " + SetsMax + " per style: delete one first", true); return true; }
+        else allSets.Add(new[] { colorStyle, id, name });
+        if (WriteSets(allSets)) Say("Saved as " + name, false);
+        return true;
+    }
+
     DarkMenu SetsMenu(string[] colors)
     {
         var m = new DarkMenu();
@@ -2053,19 +2155,10 @@ class SettingsForm : Form
         m.Items.Add(new ToolStripSeparator());
         var save = m.Add("Save these colours...", delegate
         {
-            modal++;
-            string name = Ask.Text(this, "Save colours", "A name for these colours:", "", 32);
-            modal--;
-            if (name == null) return;
-            name = Regex.Replace(name, @"[,:;|\x00-\x1f]", " ").Trim();
-            if (name.Length == 0) return;
-            string id = CustomId(colors);
-            var allSets = ReadSets();
-            var same = allSets.FirstOrDefault(s => s[0] == colorStyle && s[1] == id);
-            if (same != null) same[2] = name;
-            else if (allSets.Count(s => s[0] == colorStyle) >= SetsMax) { Say("Up to " + SetsMax + " per style: delete one first", true); return; }
-            else allSets.Add(new[] { colorStyle, id, name });
-            if (WriteSets(allSets)) Say("Saved as " + name, false);
+            if (ReadSets().Count(s => s[0] == colorStyle) >= SetsMax && !ReadSets().Any(s => s[0] == colorStyle && s[1] == CustomId(colors)))
+            { Say("Up to " + SetsMax + " per style: delete one first", true); return; }
+            StartEntry("colorname", "btn:Colors:Saved colours  ▾");
+            entryColors = CustomId(colors);
         });
         if (sets.Count > 0)
         {
@@ -2561,12 +2654,13 @@ class SettingsForm : Form
                 };
                 // Enter acts on key-up (as in CodeRow): the focus goes back to the Save or Rename button, which clicks on
                 // key-up and would ask again
+                bool enterDown = false;   // (an Enter that opened this row ends here without its key-down)
                 tb.KeyDown += (s, e) =>
                 {
-                    if (e.KeyCode == Keys.Enter) e.SuppressKeyPress = true;
+                    if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; enterDown = true; }
                     else if (e.KeyCode == Keys.Escape) { e.SuppressKeyPress = true; StopAsking(); }
                 };
-                tb.KeyUp += (s, e) => { if (e.KeyCode == Keys.Enter) done(); };
+                tb.KeyUp += (s, e) => { if (e.KeyCode == Keys.Enter && enterDown) { enterDown = false; done(); } };
                 var ok = Button(rename ? "Rename" : "Save", delegate { if (unchecked(Environment.TickCount - askAt) >= 400) done(); });
                 ok.Primary = true;
                 ok.Name = "profile:" + n + ":name:yes";
