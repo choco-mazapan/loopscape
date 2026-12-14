@@ -258,7 +258,7 @@ static partial class Loopscape
         catch { return false; }
     }
 
-    // Deletes a downloaded style's video (the settings window's Browse > Remove). Only one styles.json lists, so it
+    // Deletes a downloaded style's video (the settings window: right-click a style > Remove). Only one styles.json lists, so it
     // can be downloaded again, and only the video Loopscape downloaded (not one of the user's own under that name).
     // Never one in use: on a monitor now, the style picked to play, one a monitor always shows (those would only be
     // downloaded again), or the last day or night style left in a rotation. Its still (styles\<name>.png) stays: a

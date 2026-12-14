@@ -27,9 +27,9 @@ static partial class Loopscape
     //   set ini <key> <value>        a setting in Loopscape.ini (IniSettingKeys)
     //   next                         the next wallpaper
     //   update                       check for an update (as the tray menu's Update Loopscape)
-    //   download <style>             download a style without playing it (the Browse tab); "error ..." if it can't be
+    //   download <style>             download a style without playing it (the Wallpaper page); "error ..." if it can't be
     //   download all                 download every style that isn't here yet ("ok <how many>")
-    //   remove <style>               delete a downloaded style's video (Browse > Remove); "error ..." if it's in use
+    //   remove <style>               delete a downloaded style's video (the Wallpaper page: right-click > Remove); "error ..." if it's in use
     //   profile save <1-3> <name>    the widget settings as a profile (as the old panel's Profiles tab)
     //   profile load <1-3>
     //   profile rename <1-3> <name>
