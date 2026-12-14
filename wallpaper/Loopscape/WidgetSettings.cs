@@ -25,7 +25,8 @@ static partial class Loopscape
     };
     // The Loopscape.ini keys it may set
     static readonly HashSet<string> IniSettingKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
-        "liveStyles", "nextHotkey", "fadeMs", "switchFadeMs", "manualFadeMs", "checkUpdates",
+        "liveStyles", "nextHotkey", "fadeMs", "switchFadeMs", "manualFadeMs", "checkUpdates", "spanMonitors",
+        "monitor2", "monitor3", "monitor4", "monitor5", "monitor6", "monitor7", "monitor8", "monitor9",
     };
 
     // The widgets, in the order the old panel listed them (config name = folder = ini name)

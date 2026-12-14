@@ -125,6 +125,9 @@ static partial class Loopscape
         { "DateFormat", new Regex(@"^%a, (%#d %B|%m/%d/%y|%d/%m/%y|%m/%d/%Y|%d/%m/%Y)$") },
     };
     static readonly Regex PlainValueRx = new Regex(@"^[A-Za-z0-9.]{0,20}$");
+    // monitor2= ... monitor9=: same, different or a style's name (MonitorVideo)
+    static readonly Regex MonitorKeyRx = new Regex("^monitor[2-9]$", RegexOptions.IgnoreCase), MonitorValueRx = new Regex("^([a-z0-9][a-z0-9-]{0,40})?$");
+    static readonly Regex TrueFalseRx = new Regex("^(true|false)$");
 
     static string SettingsCommand(string line)
     {
@@ -166,7 +169,8 @@ static partial class Loopscape
             string value = line.Length > at ? line.Substring(at + 1).Trim() : "";
             Regex rx;
             if (a[1] == "panel" && !(PanelValueRx.TryGetValue(key, out rx) ? rx : PlainValueRx).IsMatch(value)) return "error that value isn't allowed for " + key;
-            if (a[1] == "ini" && !PlainValueRx.IsMatch(value)) return "error that value isn't allowed for " + key;
+            if (a[1] == "ini" && !(MonitorKeyRx.IsMatch(key) ? MonitorValueRx : key.Equals("spanMonitors", StringComparison.OrdinalIgnoreCase) ? TrueFalseRx : PlainValueRx).IsMatch(value))
+                return "error that value isn't allowed for " + key;
             string err = SaveWindowSetting(a[1], key, value);
             return err == null ? "ok" : "error " + err;
         }

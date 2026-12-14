@@ -187,6 +187,97 @@ static partial class Loopscape
     static long ReadSkip() { try { long v; return long.TryParse(File.ReadAllText(Path.Combine(Dir, "skip.txt")).Trim(), out v) ? v : 0; } catch { return 0; } }
 
     static string Reason = "", NextChange = "";
+    // The rotation CurrentVideo last picked from and its step (MonitorVideo's "different"); null when one style plays
+    static IReadOnlyList<string> activeStyles;
+    static long activeStep;
+
+    // ----- a style per monitor -----
+    // monitor2=, monitor3=, ... in Loopscape.ini: what the 2nd, 3rd, ... monitor shows (in the order of Displays: the
+    // main monitor, then left to right). same (or nothing): what the main monitor shows. different: another style from
+    // the same rotation, moving on with it (with one style playing: the next style of the same kind, day or night).
+    // A style's name: that style, always. Not on disk yet: it's downloaded, and the monitor shows the main one's meanwhile.
+    // index: the player's place in Players (1 = the 2nd monitor); main: what the main monitor shows.
+    static string MonitorVideo(int index, string main)
+    {
+        if (index <= 0 || string.IsNullOrEmpty(main)) return main;
+        string pick = Get("monitor" + (index + 1), "same").Trim().ToLowerInvariant();
+        if (pick.Length == 0 || pick == "same") return main;
+        if (pick == "different")
+        {
+            // the styles in order from where the rotation (or the one style playing) is now, without the main
+            // monitor's: the 2nd monitor gets the first, the 3rd the next, and so on, so no two show the same
+            var order = new List<string>();
+            var list = activeStyles;
+            if (list != null && list.Count > 1)
+            {
+                int n = list.Count;
+                for (int k = 0; k < n; k++) order.Add(list[(int)(((activeStep + k) % n + n) % n)]);
+            }
+            else
+            {
+                var group = SameKind(StyleName(main));
+                int at = group.FindIndex(p => StyleName(p) == StyleName(main));
+                for (int k = 0; k < group.Count; k++) order.Add(group[(at + 1 + k) % group.Count]);
+            }
+            // taken: the main monitor's style and those other monitors always show. rank: how many monitors before
+            // this one are on "different" too (each takes the next style left)
+            var taken = new List<string> { main };
+            int rank = 0;
+            for (int m = 1; m < Math.Max(Players.Count, index + 1); m++)
+            {
+                string other = Get("monitor" + (m + 1), "same").Trim().ToLowerInvariant();
+                if (other == "different") { if (m < index) rank++; }
+                else { string f = FixedVideo(other); if (f != null) taken.Add(f); }
+            }
+            var others = new List<string>();
+            foreach (string v in order)
+                if (!taken.Exists(o => SameFile(o, v)) && !others.Exists(o => SameFile(o, v))) others.Add(v);
+            if (others.Count == 0)   // (every style is taken: then at least not the main monitor's)
+                foreach (string v in order) if (!SameFile(v, main) && !others.Exists(o => SameFile(o, v))) others.Add(v);
+            return others.Count == 0 ? main : others[rank % others.Count];
+        }
+        string file = FixedVideo(pick);
+        if (file != null) return file;
+        if (pick != "gradient" && Regex.IsMatch(pick, "^[a-z0-9][a-z0-9-]{0,40}$")) StyleDownloads.Request(pick);
+        return main;
+    }
+
+    // A monitor's own style (monitorN=<style>): its video if it's on disk, else null (also for same and different)
+    static string FixedVideo(string pick)
+    {
+        if (pick == "same" || pick == "different" || !Regex.IsMatch(pick, "^[a-z0-9][a-z0-9-]{0,40}$")) return null;
+        string file = pick == "gradient" ? Path.Combine(Dir, "loop.mp4") : Path.Combine(Dir, "styles", pick + ".mp4");
+        return File.Exists(file) ? file : null;
+    }
+
+    // The same video, also when one path is written another way (a rotation can list full paths)
+    static bool SameFile(string a, string b)
+    {
+        if (string.Equals(a, b, StringComparison.OrdinalIgnoreCase)) return true;
+        try { return string.Equals(Path.GetFullPath(a), Path.GetFullPath(b), StringComparison.OrdinalIgnoreCase); }
+        catch { return false; }
+    }
+
+    // The styles on disk of the same kind as this one (night styles are those in rotateDark, or with no rotation the
+    // built-in night styles; day styles the rest),
+    // without those left out of the rotation (but with this one), sorted by name
+    static List<string> SameKind(string name)
+    {
+        var darkNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string p in StyleList("rotateDark", false)) darkNames.Add(StyleName(p));
+        if (darkNames.Count == 0) foreach (string n in KnownStyles(true)) darkNames.Add(n);
+        bool isDark = darkNames.Contains(name);
+        var ex = Excluded();
+        var group = new List<string>();
+        try
+        {
+            foreach (string p in Directory.GetFiles(Path.Combine(Dir, "styles"), "*.mp4"))
+                if (darkNames.Contains(StyleName(p)) == isDark && (!ex.Contains(StyleName(p)) || StyleName(p) == name)) group.Add(p);
+        }
+        catch { }
+        group.Sort(StringComparer.OrdinalIgnoreCase);
+        return group;
+    }
     static DateTime? NextAt;   // when the rotation next changes style (null: one style, no rotation)
     static string CurrentVideo() { long slot; int count; return CurrentVideo(out slot, out count); }
     // slot = rotation step number (changes every rotateMinutes), count = styles in the active list (1 = no rotation)
@@ -198,6 +289,7 @@ static partial class Loopscape
         count = 1;
         string single = Environment.ExpandEnvironmentVariables(Get("video", Path.Combine(Dir, "loop.mp4")));
         var vids = StyleList("rotate");
+        activeStyles = null; activeStep = 0;
         if (vids.Count == 0) { Reason = "One style"; NextChange = ""; NextAt = null; return Available(single); }
         bool dark = IsDarkTime();
         bool sun; TimeSpan f, t; DarkWindow(out f, out t, out sun);
@@ -214,6 +306,7 @@ static partial class Loopscape
         NextAt = next;
         NextChange = next.ToString("HH:mm", CultureInfo.InvariantCulture) + (flip.HasValue && flip.Value == next ? (dark ? (sun ? " (sunrise)" : " (day)") : (sun ? " (sunset)" : " (night)")) : "");
         count = vids.Count;
+        activeStyles = vids; activeStep = slot + skipOffset;
         string why = null;
         string w = weatherSkippedSlot == slot ? null : WeatherStyle(dark, out why);
         if (w != null) { Reason = "Weather: " + why; return w; }
@@ -259,15 +352,8 @@ static partial class Loopscape
             Log("skip: " + (dir > 0 ? "next" : "previous") + " style in the rotation");
             return;
         }
-        var darkNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (string p in StyleList("rotateDark", false)) darkNames.Add(StyleName(p));
         string name = StyleName(cur);
-        bool isDark = darkNames.Contains(name);
-        var ex = Excluded();
-        var group = new List<string>();
-        foreach (string p in Directory.GetFiles(Path.Combine(Dir, "styles"), "*.mp4"))
-            if (darkNames.Contains(StyleName(p)) == isDark && (!ex.Contains(StyleName(p)) || StyleName(p) == name)) group.Add(p);
-        group.Sort(StringComparer.OrdinalIgnoreCase);
+        var group = SameKind(name);
         if (group.Count < 2) return;
         int i = group.FindIndex(delegate (string p) { return StyleName(p) == name; });
         if (i < 0 && dir < 0) i = 0;   // not in the list (e.g. the gradient): "previous" lands on the last one

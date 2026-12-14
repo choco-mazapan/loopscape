@@ -1281,6 +1281,7 @@ class SettingsForm : Form
             mode == "rotate" && keep == null ? "Pick a style below instead" : null);
         Toggle("AutoPlace", "Arrange widgets per wallpaper", null, "0", null);
         groupStarted = true;
+        BuildMonitors();
 
         var ex = Excluded();
         var cat = StyleInfo.Catalogue();
@@ -1312,6 +1313,68 @@ class SettingsForm : Form
         {
             Heading("More to download");
             Row(more == 1 ? "1 more style" : more + " more styles", "See them move before you download them", Button("Browse", delegate { ShowPage("Browse"); }), null);
+        }
+    }
+
+    // ---- monitors (on the Wallpaper page, with more than one) ----
+    // Loopscape.ini's spanMonitors (one wallpaper over all of them) and monitor2=, monitor3=, ...: what each other
+    // monitor shows (Loopscape's MonitorVideo): same, different, or a style. Numbered as Loopscape numbers them: the
+    // main monitor first, then left to right.
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct DEVMODE
+    {
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmDeviceName;
+        public short dmSpecVersion, dmDriverVersion, dmSize, dmDriverExtra;
+        public int dmFields, dmPositionX, dmPositionY, dmDisplayOrientation, dmDisplayFixedOutput;
+        public short dmColor, dmDuplex, dmYResolution, dmTTOption, dmCollate;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmFormName;
+        public short dmLogPixels;
+        public int dmBitsPerPel, dmPelsWidth, dmPelsHeight, dmDisplayFlags, dmDisplayFrequency;
+        public int dmICMMethod, dmICMIntent, dmMediaType, dmDitherType, dmReserved1, dmReserved2, dmPanningWidth, dmPanningHeight;
+    }
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool EnumDisplaySettings(string device, int mode, ref DEVMODE dm);
+
+    // The monitors in Loopscape's order, each as { x, y, width, height } in real pixels (this window's own DPI
+    // setting would scale Screen's sizes on a monitor at another scale)
+    static List<int[]> MonitorList()
+    {
+        var list = new List<int[]>();
+        var screens = Screen.AllScreens;
+        foreach (var s in screens)
+        {
+            var dm = new DEVMODE(); dm.dmSize = (short)Marshal.SizeOf(typeof(DEVMODE));
+            if (!EnumDisplaySettings(s.DeviceName, -1 /*ENUM_CURRENT_SETTINGS*/, ref dm) || dm.dmPelsWidth <= 0) { list = null; break; }
+            list.Add(new[] { dm.dmPositionX, dm.dmPositionY, dm.dmPelsWidth, dm.dmPelsHeight, s.Primary ? 1 : 0 });
+        }
+        // (one monitor's real size unknown: all of them as Screen gives them, so they sort alike)
+        if (list == null) list = screens.Select(s => new[] { s.Bounds.X, s.Bounds.Y, s.Bounds.Width, s.Bounds.Height, s.Primary ? 1 : 0 }).ToList();
+        list.Sort((a, b) => a[4] != b[4] ? b[4].CompareTo(a[4]) : a[0] != b[0] ? a[0].CompareTo(b[0]) : a[1].CompareTo(b[1]));
+        return list;
+    }
+
+    void BuildMonitors()
+    {
+        var monitors = MonitorList();
+        if (monitors.Count < 2) return;
+        Heading("Monitors");
+        string span = IniValue("spanMonitors", "false").ToLowerInvariant();
+        bool spanning = span == "true" || span == "1" || span == "yes";
+        Setting("spanMonitors", "Span across monitors", null, new[] { "true", "On", "false", "Off" },
+                () => spanning ? "true" : "false", v => Set("ini", "spanMonitors", v), null);
+        var styles = new List<string>();
+        foreach (string s in StyleInfo.Day.Concat(StyleInfo.Night).Concat(StyleInfo.Yours()).Concat(new[] { "gradient" }))
+            if (StyleInfo.OnDisk(s) && !styles.Contains(s)) styles.Add(s);
+        for (int i = 1; i < monitors.Count && i < 9; i++)
+        {
+            string key = "monitor" + (i + 1);
+            string cur = IniValue(key, "same").ToLowerInvariant();
+            var opts = new List<string> { "same", "Same as main", "different", "Different from main" };
+            foreach (string s in styles) { opts.Add(s); opts.Add(StyleInfo.Pretty(s)); }
+            // a style picked earlier that isn't on this PC now (it plays once downloaded)
+            if (cur != "same" && cur != "different" && !styles.Contains(cur)) { opts.Add(cur); opts.Add(StyleInfo.Pretty(cur)); }
+            string k = key;
+            Setting(k, "Monitor " + (i + 1), monitors[i][2] + " × " + monitors[i][3], opts.ToArray(), () => cur,
+                    v => Set("ini", k, v), spanning ? "Span across monitors is on" : null);
         }
     }
 
