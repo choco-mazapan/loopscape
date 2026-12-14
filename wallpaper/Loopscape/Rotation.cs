@@ -219,17 +219,43 @@ static partial class Loopscape
                 int at = group.FindIndex(p => StyleName(p) == StyleName(main));
                 for (int k = 0; k < group.Count; k++) order.Add(group[(at + 1 + k) % group.Count]);
             }
+            // taken: the main monitor's style and those other monitors always show. rank: how many monitors before
+            // this one are on "different" too (each takes the next style left)
+            var taken = new List<string> { main };
+            int rank = 0;
+            for (int m = 1; m < Math.Max(Players.Count, index + 1); m++)
+            {
+                string other = Get("monitor" + (m + 1), "same").Trim().ToLowerInvariant();
+                if (other == "different") { if (m < index) rank++; }
+                else { string f = FixedVideo(other); if (f != null) taken.Add(f); }
+            }
             var others = new List<string>();
             foreach (string v in order)
-                if (!string.Equals(v, main, StringComparison.OrdinalIgnoreCase) && !others.Exists(o => string.Equals(o, v, StringComparison.OrdinalIgnoreCase)))
-                    others.Add(v);
-            return others.Count == 0 ? main : others[(index - 1) % others.Count];
+                if (!taken.Exists(o => SameFile(o, v)) && !others.Exists(o => SameFile(o, v))) others.Add(v);
+            if (others.Count == 0)   // (every style is taken: then at least not the main monitor's)
+                foreach (string v in order) if (!SameFile(v, main) && !others.Exists(o => SameFile(o, v))) others.Add(v);
+            return others.Count == 0 ? main : others[rank % others.Count];
         }
-        if (!Regex.IsMatch(pick, "^[a-z0-9][a-z0-9-]{0,40}$")) return main;
-        string file = pick == "gradient" ? Path.Combine(Dir, "loop.mp4") : Path.Combine(Dir, "styles", pick + ".mp4");
-        if (File.Exists(file)) return file;
-        if (pick != "gradient") StyleDownloads.Request(pick);
+        string file = FixedVideo(pick);
+        if (file != null) return file;
+        if (pick != "gradient" && Regex.IsMatch(pick, "^[a-z0-9][a-z0-9-]{0,40}$")) StyleDownloads.Request(pick);
         return main;
+    }
+
+    // A monitor's own style (monitorN=<style>): its video if it's on disk, else null (also for same and different)
+    static string FixedVideo(string pick)
+    {
+        if (pick == "same" || pick == "different" || !Regex.IsMatch(pick, "^[a-z0-9][a-z0-9-]{0,40}$")) return null;
+        string file = pick == "gradient" ? Path.Combine(Dir, "loop.mp4") : Path.Combine(Dir, "styles", pick + ".mp4");
+        return File.Exists(file) ? file : null;
+    }
+
+    // The same video, also when one path is written another way (a rotation can list full paths)
+    static bool SameFile(string a, string b)
+    {
+        if (string.Equals(a, b, StringComparison.OrdinalIgnoreCase)) return true;
+        try { return string.Equals(Path.GetFullPath(a), Path.GetFullPath(b), StringComparison.OrdinalIgnoreCase); }
+        catch { return false; }
     }
 
     // The styles on disk of the same kind as this one (night styles are those in rotateDark, or with no rotation the
