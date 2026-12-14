@@ -1089,10 +1089,9 @@ class Tile : Drawn
     public bool Selected, Faded, Struck;   // Struck: a style left out of the rotation (its picture in grey)
     public bool Playing;        // the style on screen now: a "Playing" label in the accent colour
     public string[] Swatches;   // hex colours drawn as dots on the picture
-    public string Badge;        // a small label in the picture's corner ("Download", "On")
     public bool Compact;        // one line: a small picture with the name beside it (a choice that leads to more below)
     public string Mark;         // a search: marked in the name and the note (Marks)
-    public string Preview;      // a style whose preview plays under the mouse (Previews; the Browse tab)
+    public string Preview;      // a style whose preview plays under the mouse (Previews), for one not downloaded yet
     // the text keeps the lift's shift (TextRenderer ignores the Graphics transform unless told)
     const TextFormatFlags Keep = TextFormatFlags.PreserveGraphicsTranslateTransform;
     public Tile(int w, int h) { Size = new Size(w, h); Font = Theme.Body; TabStop = true; }
@@ -1168,7 +1167,7 @@ class Tile : Drawn
                 x += d + gap;
             }
         }
-        string badge = !Playing ? Badge : Badge != null ? "\u2713 Playing (" + Badge.ToLowerInvariant() + ")" : "\u2713 Playing";
+        string badge = Playing ? "\u2713 Playing" : null;
         if (badge != null)
         {
             var sz = TextRenderer.MeasureText(badge, Theme.Small);
@@ -1220,6 +1219,42 @@ class Chip : Drawn
                               TextFormatFlags.HorizontalCenter | TextFormatFlags.Top | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
         Marks.Draw(g, Caption, Mark, Font, new Rectangle(0, r.Bottom + Theme.Px(3), Width, Theme.Px(18)),
                    TextFormatFlags.HorizontalCenter | TextFormatFlags.Top | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+    }
+    protected override bool IsInputKey(Keys k) { return k == Keys.Enter || k == Keys.Space || base.IsInputKey(k); }
+    protected override void OnKeyUp(KeyEventArgs e) { if (e.KeyCode == Keys.Enter || e.KeyCode == Keys.Space) OnClick(EventArgs.Empty); base.OnKeyUp(e); }
+    protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+    protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
+}
+
+// A tag to filter by (the Wallpaper page): a small rounded pill, in the accent colour while On
+class TagPill : Drawn
+{
+    public bool On;
+    public TagPill(string text)
+    {
+        Text = text;
+        Font = Theme.Small;
+        TabStop = true;
+        var size = TextRenderer.MeasureText(text, Font);
+        Size = new Size(size.Width + Theme.Px(22), Theme.Px(26));
+        AccessibleRole = AccessibleRole.CheckButton;
+    }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        Theme.Smooth(g);
+        var r = new Rectangle(0, 0, Width - 1, Height - 1);
+        Color fill = On ? Theme.Selected : hot ? Theme.Hover : Theme.Card;
+        using (var p = Theme.Round(r, Height / 2))
+        {
+            using (var b = new SolidBrush(fill)) g.FillPath(b, p);
+            using (var pen = new Pen(On ? Theme.Accent : Color.FromArgb(60, 255, 255, 255), Theme.Px(1))) g.DrawPath(pen, p);
+        }
+        if (Focused && ShowFocusCues)   // (a ring inside, so it shows on a pill that's on too)
+            using (var p = Theme.Round(new Rectangle(Theme.Px(2), Theme.Px(2), Width - 1 - Theme.Px(4), Height - 1 - Theme.Px(4)), (Height - Theme.Px(4)) / 2))
+            using (var pen = new Pen(Theme.Text, Theme.Px(1.5f))) g.DrawPath(pen, p);
+        TextRenderer.DrawText(g, Text, Font, r, On ? Theme.Text : Theme.Sub,
+                              TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
     }
     protected override bool IsInputKey(Keys k) { return k == Keys.Enter || k == Keys.Space || base.IsInputKey(k); }
     protected override void OnKeyUp(KeyEventArgs e) { if (e.KeyCode == Keys.Enter || e.KeyCode == Keys.Space) OnClick(EventArgs.Empty); base.OnKeyUp(e); }

@@ -165,6 +165,32 @@ static partial class Loopscape
         }
 
         // Styles that styles.json can fetch and that aren't on disk yet
+        // The style's video on disk is one Loopscape downloaded (its size matches a listed or retired video), not a
+        // video of the user's own saved under that name
+        public static bool Ours(string name)
+        {
+            if (LocalFormat(name).Length > 0) return true;
+            List<Entry> old;
+            Manifest();
+            try
+            {
+                var fi = new FileInfo(Target(name));
+                lock (gate)
+                    if (fi.Exists && retired != null && retired.TryGetValue(name, out old))
+                        foreach (var e in old) if (e.Size == fi.Length) return true;
+            }
+            catch { }
+            return false;
+        }
+
+        // styles.json lists it (so it can be downloaded again)
+        public static bool Listed(string name) { return Manifest().ContainsKey(name); }
+        // being downloaded now, or waiting to be
+        public static bool Busy(string name)
+        {
+            lock (gate) return current.Equals(name, StringComparison.OrdinalIgnoreCase) || queue.Contains(name.ToLowerInvariant());
+        }
+
         public static List<string> Missing()
         {
             var list = new List<string>();
