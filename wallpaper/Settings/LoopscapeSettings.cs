@@ -286,9 +286,10 @@ class SettingsForm : Form
                 return;
             }
             // Esc: a profile row, the colour code row or a typed answer stops asking (wherever the focus is, but the search box)
-            if (e.KeyCode == Keys.Escape && (askRow != 0 || codeFor != NoCode || entryFor != null) && ActiveControl != searchBox)
+            if (e.KeyCode == Keys.Escape && (askRow != 0 || codeFor != NoCode || entryFor != null || removeAsk != null) && ActiveControl != searchBox)
             {
                 if (askRow != 0) StopAsking();
+                if (removeAsk != null) { removeAsk = null; focusNext = "browse:remove"; RebuildSoon(); }
                 StopCode();
                 StopEntry();
                 e.Handled = e.SuppressKeyPress = true;
@@ -837,7 +838,7 @@ class SettingsForm : Form
 
     void ShowPage(string name)
     {
-        if (page != name) { SaveSpeeds(); askRow = 0; askKind = askText = null; codeFor = NoCode; codeText = codeFrom = null; entryFor = entryText = entryFrom = null; }
+        if (page != name) { SaveSpeeds(); askRow = 0; askKind = askText = null; codeFor = NoCode; codeText = codeFrom = null; entryFor = entryText = entryFrom = null; removeAsk = null; }
         bool other = page != name;
         page = name;
         foreach (var kv in navs) { ((NavButton)kv.Value).Current = kv.Key == name; kv.Value.Invalidate(); }
@@ -1308,7 +1309,7 @@ class SettingsForm : Form
             Grid(tiles);
         }
 
-        int more = BrowseList().Count;
+        int more = MissingList().Count;
         if (more > 0)
         {
             Heading("More to download");
@@ -1385,14 +1386,20 @@ class SettingsForm : Form
     static string browsing;   // the style shown big at the top
     static readonly HashSet<string> askedFor = new HashSet<string>(StringComparer.OrdinalIgnoreCase);   // downloads asked for here
 
+    // Every style styles.json can download, downloaded or not (a downloaded one can be removed here)
     static List<string> BrowseList()
     {
         var cat = StyleInfo.Catalogue();
         var list = new List<string>();
         foreach (string s in StyleInfo.Day.Concat(StyleInfo.Night).Concat(StyleInfo.Yours()))
-            if (cat.Contains(s) && !StyleInfo.OnDisk(s) && !list.Contains(s)) list.Add(s);
+            if (cat.Contains(s) && !list.Contains(s)) list.Add(s);
         return list;
     }
+    // Those not on this PC yet
+    static List<string> MissingList() { return BrowseList().Where(s => !StyleInfo.OnDisk(s)).ToList(); }
+
+    // Browse's Remove asks first, in a row under the style (removeAsk: the style asked about, null when none)
+    string removeAsk;
 
     // What's happening to a style's download: "Downloading 42%", "Download failed", "Waiting to download", or null
     // (Loopscape says what it's fetching in wallstatus.txt: "downloading Aurora 42%", "download failed: Aurora")
@@ -1416,16 +1423,18 @@ class SettingsForm : Form
     void BuildBrowse()
     {
         PageTitle("Browse");
-        var list = BrowseList();
+        var all = BrowseList();
+        var list = MissingList();
         var st = Files.ReadPairs(Path.Combine(Files.State, "wallstatus.txt"));
         string state = st.ContainsKey("state") ? st["state"] : "";
         var cat = StyleInfo.Catalogue();
-        // keep showing one just downloaded here (with Play); otherwise the first still to get
-        if (browsing == null || !cat.Contains(browsing) || (StyleInfo.OnDisk(browsing) && !askedFor.Contains(browsing)))
-            browsing = list.Count > 0 ? list[0] : null;
+        // the one picked stays (downloaded or not); at first, the first still to get, or the first of all
+        if (browsing == null || !cat.Contains(browsing))
+            browsing = list.Count > 0 ? list[0] : all.Count > 0 ? all[0] : null;
+        if (removeAsk != null && (removeAsk != browsing || !StyleInfo.OnDisk(removeAsk))) removeAsk = null;
         if (browsing == null)
         {
-            AddText("You have every style.", Theme.Sub);
+            AddText("No styles to download", Theme.Sub);
             return;
         }
 
@@ -1463,6 +1472,10 @@ class SettingsForm : Form
             var p = Button(id == WallMode() ? "Playing" : "Play", play);
             p.Primary = true; p.Enabled = id != WallMode();
             buttons.Add(p);
+            var rm = Button("Remove", delegate { removeAsk = id; focusNext = "browse:remove:yes"; RebuildSoon(); });
+            rm.Name = "browse:remove";
+            rm.Enabled = removeAsk == null;
+            buttons.Add(rm);
         }
         else
         {
@@ -1489,36 +1502,32 @@ class SettingsForm : Form
         content.Controls.Add(card);
         y = card.Bottom + Theme.Px(10);
 
-        if (list.Count == 0)
-        {
-            AddText("You have every style now.", Theme.Sub);
-            return;
-        }
+        if (removeAsk == id) RemoveRow(id);
         if (list.Count > 1)
         {
-            long all = 0;
-            foreach (string s in list) all += StyleInfo.SizeOf(s);
+            long bytes = 0;
+            foreach (string s in list) bytes += StyleInfo.SizeOf(s);
             bool busy = list.Any(s => { string x = DownloadState(s, state); return x != null && x != "Download failed"; });
             var getAll = Button("Download all", delegate
             {
                 var r = Command("download all", false, "Loopscape isn't running");
                 if (r.Ok) { foreach (string s in list) askedFor.Add(s); Say("Downloading " + list.Count + " styles...", false); RebuildSoon(); }
             });
-            Row("Download all " + list.Count, all > 0 ? "About " + StyleInfo.MB(all) + ", one after another in the background" : null, getAll,
+            Row("Download all " + list.Count, bytes > 0 ? "About " + StyleInfo.MB(bytes) + ", one after another in the background" : null, getAll,
                 busy ? "Downloading..." : null);
             if (busy) getAll.Enabled = false;
         }
         groupStarted = true;
 
-        // ---- every style still to get: the mouse over one plays it ----
+        // ---- every style, downloaded or not: the mouse over one plays it ----
         Size ts = TileSize(width >= Theme.Px(760) ? 4 : 3, true);
         foreach (var group in new[] { new { Head = "Day styles", Night = false, Own = true }, new { Head = "Night styles", Night = true, Own = true }, new { Head = "More styles", Night = false, Own = false } })
         {
             var tiles = new List<Tile>();
-            foreach (string s in list)
+            foreach (string s in all)
             {
                 if (StyleInfo.Builtin(s) != group.Own || (group.Own && StyleInfo.IsNight(s) != group.Night)) continue;
-                string ds = DownloadState(s, state);
+                string ds = StyleInfo.OnDisk(s) ? "Downloaded" : DownloadState(s, state);
                 long sz = StyleInfo.SizeOf(s);
                 string sid = s;
                 var t = new Tile(ts.Width, ts.Height)
@@ -1532,6 +1541,7 @@ class SettingsForm : Form
                     Playing = false,
                 };
                 t.AccessibleDescription = ds ?? "Not downloaded";
+                t.Playing = s == WallMode();
                 t.Click += delegate { browsing = sid; RebuildSoon(); };
                 tiles.Add(t);
             }
@@ -1539,6 +1549,38 @@ class SettingsForm : Form
             Heading(group.Head);
             Grid(tiles);
         }
+    }
+
+    // "Remove Aurora?" under the style's card: Remove deletes its video (Loopscape does, as it may be using it)
+    void RemoveRow(string id)
+    {
+        string name = StyleInfo.Pretty(id);
+        var box = new Panel { BackColor = Theme.Back, Height = Theme.Px(32) };
+        var yes = Button("Remove", delegate
+        {
+            removeAsk = null;
+            var r = Command("remove " + id, false, "Loopscape isn't running");
+            if (r.Ok) { askedFor.Remove(id); Say("Removed " + name, false); }
+            else if (r.Outcome == Outcome.Error) Say("Not removed: " + r.Text, true);
+            focusNext = "browse:" + id;
+            RebuildSoon();
+        });
+        yes.Danger = true;
+        yes.Name = "browse:remove:yes";
+        yes.AccessibleName = "Remove " + name;
+        var no = Button("Cancel", delegate { removeAsk = null; focusNext = "browse:remove"; RebuildSoon(); });
+        no.Name = "browse:remove:cancel";
+        int bx = 0;
+        foreach (var b in new[] { yes, no }) { b.Location = new Point(bx, 0); box.Controls.Add(b); bx += b.Width + Theme.Px(8); }
+        box.Width = bx - Theme.Px(8);
+        int first = content.Controls.Count;
+        var band = AskBand(true);
+        Row("Remove " + name + "?", "You can download it again", box, null);
+        for (int i = first; i < content.Controls.Count; i++)
+            if (content.Controls[i] is Label || content.Controls[i] == box) content.Controls[i].BackColor = Theme.Hover;
+        band.SendToBack();
+        y += Theme.Px(8);
+        ShowBand(band);
     }
 
     static Font BigName { get { return Theme.Name; } }

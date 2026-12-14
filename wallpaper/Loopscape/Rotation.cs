@@ -258,6 +258,39 @@ static partial class Loopscape
         catch { return false; }
     }
 
+    // Deletes a downloaded style's video (the settings window's Browse > Remove). Only one styles.json lists, so it
+    // can be downloaded again, and only the video Loopscape downloaded (not one of the user's own under that name).
+    // Never one in use: on a monitor now, the style picked to play, one a monitor always shows (those would only be
+    // downloaded again), or the last day or night style left in a rotation. Its still (styles\<name>.png) stays: a
+    // download brings back only the video. Null when done, else why not.
+    static string RemoveStyle(string name)
+    {
+        if (!Regex.IsMatch(name ?? "", "^[a-z0-9][a-z0-9-]{0,40}$")) return "no such style";
+        if (!StyleDownloads.Listed(name)) return "it can't be downloaded again";
+        string file = Path.Combine(Dir, "styles", name + ".mp4");
+        if (!File.Exists(file)) return "it isn't downloaded";
+        if (StyleDownloads.Busy(name)) return "it's downloading";
+        if (!StyleDownloads.Ours(name)) return "it's your own video";
+        LoadConfig();   // (a style picked a moment ago counts, before the main loop reads the settings again)
+        MpvPlayer[] all;
+        lock (Players) all = Players.ToArray();
+        foreach (var p in all) if (p.Playing != null && StyleName(p.Playing) == name) return "it's playing";
+        if (StyleList("rotate").Count == 0 && StyleName(Get("video", "")) == name) return "it's the style you picked";
+        for (int m = 2; m <= 9; m++)
+            if (Get("monitor" + m, "").Trim().ToLowerInvariant() == name) return "Monitor " + m + " shows it";
+        foreach (string key in new[] { "rotate", "rotateDark" })
+        {
+            var list = StyleList(key, false);
+            if (list.Count == 1 && StyleName(list[0]) == name) return key == "rotate" ? "it's your last day style" : "it's your last night style";
+        }
+        try { File.Delete(file); }
+        catch (Exception e) { Log("remove " + name + ": " + e.Message); return "it's in use"; }
+        ForgetStyleLists();
+        Log("settings window: removed " + name);
+        Wake.Set();
+        return null;
+    }
+
     // The styles on disk of the same kind as this one (night styles are those in rotateDark, or with no rotation the
     // built-in night styles; day styles the rest),
     // without those left out of the rotation (but with this one), sorted by name

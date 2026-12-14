@@ -29,6 +29,7 @@ static partial class Loopscape
     //   update                       check for an update (as the tray menu's Update Loopscape)
     //   download <style>             download a style without playing it (the Browse tab); "error ..." if it can't be
     //   download all                 download every style that isn't here yet ("ok <how many>")
+    //   remove <style>               delete a downloaded style's video (Browse > Remove); "error ..." if it's in use
     //   profile save <1-3> <name>    the widget settings as a profile (as the old panel's Profiles tab)
     //   profile load <1-3>
     //   profile rename <1-3> <name>
@@ -187,6 +188,11 @@ static partial class Loopscape
             if (!Regex.IsMatch(a[1], "^[a-z0-9][a-z0-9-]{0,40}$")) return "error no such style";
             if (StyleDownloads.Request(a[1])) { Log("settings window: download " + a[1]); return "ok"; }
             return "error " + (File.Exists(Path.Combine(Dir, "styles", a[1] + ".mp4")) ? "it's already downloaded" : "it can't be downloaded now");
+        }
+        if (a.Length == 2 && a[0] == "remove")
+        {
+            string err = RemoveStyle(a[1]);
+            return err == null ? "ok" : "error " + err;
         }
         if (line == "update")
         {
