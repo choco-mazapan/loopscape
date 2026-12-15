@@ -57,6 +57,7 @@ static partial class Loopscape
     }
 
     // ---------------- Main loop ----------------
+    static volatile bool downloadedAny;   // a style or panorama finished downloading (the main loop checks what plays)
     [STAThread]
     static void Main(string[] argv)
     {
@@ -100,7 +101,7 @@ static partial class Loopscape
             StyleDownloads.Changed += delegate { Wake.Set(); };   // switch to a finished style, show progress
             // a downloaded style may need colour previews. Only once it is in: Changed also comes about once a second
             // while a style downloads, and each preparation pass checks every style's colour tables on disk.
-            StyleDownloads.Downloaded += delegate { ColorVariants.PrepareSoon(); };
+            StyleDownloads.Downloaded += delegate { ColorVariants.PrepareSoon(); downloadedAny = true; Wake.Set(); };
 
             MergeDefaultSettings();           // settings a new version added (cheap when there are none)
             LoadConfig();
@@ -244,6 +245,15 @@ static partial class Loopscape
                                 bool fadeIt = fadeMs > 0 && !covered && !(manual && frozen);
                                 OnAllPlayers(behind, p => p.SwitchTo(wants[p], fadeIt, manual));
                                 manualUntil = DateTime.MinValue;
+                            }
+                            // a download finished: a style playing in its 16:9 version on a wide surface switches to the
+                            // panorama that just arrived (VideoFor picks it now)
+                            if (downloadedAny)
+                            {
+                                downloadedAny = false;
+                                var better = Players.FindAll(p => !behind.Contains(p) && p.Running && p.Playing != null
+                                    && !string.Equals(p.VideoFor(p.Playing), p.PlayingFile, StringComparison.OrdinalIgnoreCase));
+                                if (better.Count > 0) OnAllPlayers(better, p => p.SwitchTo(p.Playing, fadeMs > 0 && !covered));
                             }
                             foreach (var p in Players)
                             {

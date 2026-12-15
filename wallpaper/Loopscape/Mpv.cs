@@ -255,23 +255,55 @@ static partial class Loopscape
 
     // Panorama versions for one picture spanned over two monitors side by side: styles\32x9-<height>p\NAME.mp4
     // (5120x1440 for two 1440p monitors, or a 1440p and a 1080p one of the same size; 3840x1080 for two 1080p). A wide
-    // surface (more than 2.5 times as wide as high) plays the smallest that fills it, or the largest there is; null:
-    // none, or the surface isn't wide. They're used as found: the 16:9 rules above don't apply to them.
-    static readonly Regex WideFolder = new Regex(@"^32x9-([1-9][0-9]{2,3})p$", RegexOptions.IgnoreCase);
+    // surface (at least 2.5 times as wide as high) plays the smallest that fills it, or the largest there is, and asks
+    // for the one styles.json lists for it if that isn't here yet (StyleDownloads.RequestWide). Null: none, the surface
+    // isn't wide, or the style shows whole on each monitor. They're used as found: the 16:9 rules above don't apply.
+    internal static readonly Regex WideFolder = new Regex(@"^32x9-([1-9][0-9]{2,3})p$", RegexOptions.IgnoreCase);
+    static int WideHeight(string folder)
+    {
+        var m = WideFolder.Match(folder);
+        return m.Success ? int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) : 0;
+    }
+    static bool IsWide(int sw, int sh) { return sw >= 2.5 * sh; }
+    // Of these heights, the smallest that fills a sw x sh surface with a 32:9 picture, else the largest; 0 if none
+    static int PickHeight(IEnumerable<int> heights, int sw, int sh)
+    {
+        double need = Math.Ceiling(Math.Max(sh, sw * 9.0 / 32));
+        int best = 0;
+        foreach (int h in heights)
+            if (h > 0 && (best == 0 || (best < need ? h > best : h >= need && h < best))) best = h;
+        return best;
+    }
+    // The panoramas the wide surfaces would fetch (styles.json lists them, they aren't here), and their size
+    static List<string> MissingWide(out long bytes)
+    {
+        var keys = new List<string>();
+        bytes = 0;
+        MpvPlayer[] all;
+        lock (Players) all = Players.ToArray();
+        foreach (var p in all)
+        {
+            long b;
+            foreach (string k in StyleDownloads.MissingWide(p.Surface.Width, p.Surface.Height, out b))
+                if (!keys.Contains(k)) keys.Add(k);
+        }
+        foreach (string k in keys) bytes += StyleDownloads.SizeOf(k);
+        return keys;
+    }
     static string WideVideoFor(string styles, string file, int sw, int sh)
     {
-        if (sw < 2.5 * sh || WholePictureStyles.Contains(StyleName(file))) return null;   // (those show whole on each monitor)
-        double need = Math.Ceiling(Math.Max(sh, sw * 9.0 / 32));
-        string best = null; int bestH = 0;
+        string name = StyleName(file);
+        if (!IsWide(sw, sh) || WholePictureStyles.Contains(name)) return null;   // (those show whole on each monitor)
+        StyleDownloads.RequestWide(name, sw, sh);
+        var found = new Dictionary<int, string>();
         foreach (string d in Directory.GetDirectories(styles))
         {
-            var m = WideFolder.Match(Path.GetFileName(d));
-            if (!m.Success) continue;
-            int h = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
+            int h = WideHeight(Path.GetFileName(d));
             string f = Path.Combine(d, file);
-            if ((best == null || (bestH < need ? h > bestH : h >= need && h < bestH)) && File.Exists(f)) { best = f; bestH = h; }
+            if (h > 0 && File.Exists(f)) found[h] = f;
         }
-        return best;
+        int pick = PickHeight(found.Keys, sw, sh);
+        return pick > 0 ? found[pick] : null;
     }
 
     // Quit holds MpvGate while it stops mpv, and Start while it starts one, so no mpv starts once Quit has begun

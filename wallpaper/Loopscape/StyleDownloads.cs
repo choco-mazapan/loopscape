@@ -25,10 +25,19 @@ static partial class Loopscape
     // except a style's video from an earlier styles release: styles.json lists those as { "retired": <style>, "size",
     // "sha256" } (build\make-styles-release.ps1), and one found on disk is replaced by the current version. (Older
     // copies of Loopscape skip those entries: they have no file to fetch.)
+    // Panorama versions (Mpv.cs WideVideoFor) are listed as { "wide": <style>, "folder": "32x9-<height>p", "format",
+    // "file", "size", "sha256" } and saved as styles\<folder>\<style>.mp4. One is fetched when a wide surface plays the
+    // style (RequestWide), only in a format the graphics chip decodes in hardware. Inside this class they go by the key
+    // "<style>@<folder>". (No "name": older copies of Loopscape and the settings window's style list skip them.)
     static class StyleDownloads
     {
-        class Entry { public string Name = "", Format = "", File = "", Sha256 = ""; public long Size; }
+        class Entry
+        {
+            public string Name = "", Folder = "", Format = "", File = "", Sha256 = ""; public long Size;
+            public string Key { get { return Folder.Length > 0 ? Name + "@" + Folder : Name; } }
+        }
         static Dictionary<string, Dictionary<string, Entry>> manifest;   // style -> format -> entry
+        static Dictionary<string, Dictionary<string, Entry>> wide;       // style@folder -> format -> entry (panoramas)
         static Dictionary<string, List<Entry>> retired;                   // style -> its videos from earlier releases
         static readonly Dictionary<string, string> hashed = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);   // path|size|time -> sha256
         static string baseUrl = "";
@@ -54,6 +63,7 @@ static partial class Loopscape
                 if (manifest != null) return manifest;
                 var m = new Dictionary<string, Dictionary<string, Entry>>(StringComparer.OrdinalIgnoreCase);
                 var old = new Dictionary<string, List<Entry>>(StringComparer.OrdinalIgnoreCase);
+                var pano = new Dictionary<string, Dictionary<string, Entry>>(StringComparer.OrdinalIgnoreCase);
                 try
                 {
                     string path = Path.Combine(ExeDir, "styles.json");
@@ -76,6 +86,18 @@ static partial class Loopscape
                                 list.Add(new Entry { Name = gone, Size = e.Size, Sha256 = e.Sha256 });
                                 continue;
                             }
+                            string w = Field(o.Value, "wide");
+                            if (w.Length > 0)
+                            {
+                                e.Name = w; e.Folder = Field(o.Value, "folder");
+                                if (!WideFolder.IsMatch(e.Folder) || !Regex.IsMatch(w, "^[a-z0-9][a-z0-9-]{0,40}$") || e.Sha256.Length != 64 || e.Size <= 0
+                                    || !e.File.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase) || e.File.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+                                    continue;
+                                Dictionary<string, Entry> f;
+                                if (!pano.TryGetValue(e.Key, out f)) pano[e.Key] = f = new Dictionary<string, Entry>(StringComparer.OrdinalIgnoreCase);
+                                f[e.Format] = e;
+                                continue;
+                            }
                             if (e.Name.Length == 0 || !e.File.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase) || e.Sha256.Length != 64
                                 || e.File.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || e.Name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
                                 continue;
@@ -88,10 +110,29 @@ static partial class Loopscape
                 catch (Exception ex) { Log("styles.json: " + ex.Message); }
                 manifest = m;
                 retired = old;
+                wide = pano;
                 return m;
             }
         }
-        static string Target(string name) { return Path.Combine(Dir, "styles", name + ".mp4"); }
+        // A style's file, or a panorama's ("<style>@<folder>")
+        static string Target(string key)
+        {
+            int at = key.IndexOf('@');
+            return at < 0 ? Path.Combine(Dir, "styles", key + ".mp4") : Path.Combine(Dir, "styles", key.Substring(at + 1), key.Substring(0, at) + ".mp4");
+        }
+        // The listed formats of a style or panorama (null: not listed)
+        static Dictionary<string, Entry> Listing(string key)
+        {
+            var m = Manifest();
+            Dictionary<string, Entry> byFormat;
+            lock (gate) return (key.IndexOf('@') < 0 ? m : wide).TryGetValue(key, out byFormat) ? byFormat : null;
+        }
+        // "Aurora", or "wide Aurora" for a panorama
+        static string Label(string key)
+        {
+            int at = key.IndexOf('@');
+            return at < 0 ? Pretty(key) : "wide " + Pretty(key.Substring(0, at));
+        }
 
         // The format to download: videoFormat= in Loopscape.ini, or (auto) what the graphics chip decodes
         public static string Preferred()
@@ -100,11 +141,18 @@ static partial class Loopscape
             return Array.IndexOf(Formats, f) >= 0 ? f : GpuDecode.Best();
         }
         // The entry to fetch for a style: the preferred format, else the cheapest one to play that is listed
-        static Entry Pick(string name)
+        // (a panorama only in AV1 or HEVC that the graphics chip decodes: one that wide is too much for the processor)
+        static Entry Pick(string key)
         {
-            Dictionary<string, Entry> byFormat;
-            if (!Manifest().TryGetValue(name, out byFormat)) return null;
+            var byFormat = Listing(key);
+            if (byFormat == null) return null;
             Entry e;
+            if (key.IndexOf('@') >= 0)
+            {
+                foreach (string f in new[] { Preferred(), "av1", "hevc" })
+                    if (f != "h264" && GpuDecode.Has(f) && byFormat.TryGetValue(f, out e)) return e;
+                return null;
+            }
             foreach (string f in new[] { Preferred(), "hevc", "h264", "av1" })
                 if (byFormat.TryGetValue(f, out e)) return e;
             return null;
@@ -112,8 +160,8 @@ static partial class Loopscape
         // The listed format of the style's file on disk (matched by size), "" if it isn't on disk or isn't a listed file
         static string LocalFormat(string name)
         {
-            Dictionary<string, Entry> byFormat;
-            if (!Manifest().TryGetValue(name, out byFormat)) return "";
+            var byFormat = Listing(name);
+            if (byFormat == null) return "";
             try
             {
                 var fi = new FileInfo(Target(name));
@@ -130,7 +178,7 @@ static partial class Loopscape
             if (!System.IO.File.Exists(Target(name))) return true;
             string have = LocalFormat(name);
             if (have.Length > 0) return have != want.Format;
-            return IsRetired(name);
+            return name.IndexOf('@') < 0 && IsRetired(name);
         }
 
         // The style's video on disk is one an earlier styles release had (same size, then same SHA-256): a newer version
@@ -185,10 +233,16 @@ static partial class Loopscape
 
         // styles.json lists it (so it can be downloaded again)
         public static bool Listed(string name) { return Manifest().ContainsKey(name); }
-        // being downloaded now, or waiting to be
+        // being downloaded now, or waiting to be (the style, or one of its panoramas)
         public static bool Busy(string name)
         {
-            lock (gate) return current.Equals(name, StringComparison.OrdinalIgnoreCase) || queue.Contains(name.ToLowerInvariant());
+            string n = name.ToLowerInvariant(), pano = n + "@";
+            lock (gate)
+            {
+                if (current.Equals(n, StringComparison.OrdinalIgnoreCase) || current.StartsWith(pano, StringComparison.OrdinalIgnoreCase)) return true;
+                foreach (string q in queue) if (q == n || q.StartsWith(pano, StringComparison.Ordinal)) return true;
+                return false;
+            }
         }
 
         public static List<string> Missing()
@@ -230,7 +284,9 @@ static partial class Loopscape
             if (pref == lastPreferred) return;
             lastPreferred = pref;
             int n = 0;
-            foreach (string name in Manifest().Keys)
+            var keys = new List<string>(Manifest().Keys);
+            lock (gate) keys.AddRange(wide.Keys);
+            foreach (string name in keys)
                 if (System.IO.File.Exists(Target(name)) && NeedsDownload(name) && Request(name)) n++;
             Log("video format: " + pref + (n > 0 ? " (" + n + " styles to replace)" : ""));
         }
@@ -240,8 +296,8 @@ static partial class Loopscape
         {
             lock (gate)
             {
-                if (current.Length > 0) return "downloading " + Pretty(current) + (total > 0 ? " " + (got * 100 / total) + "%" : "");
-                if (failed.Length > 0) return "download failed: " + Pretty(failed);
+                if (current.Length > 0) return "downloading " + Label(current) + (total > 0 ? " " + (got * 100 / total) + "%" : "");
+                if (failed.Length > 0) return "download failed: " + Label(failed);
                 return "";
             }
         }
@@ -288,8 +344,8 @@ static partial class Loopscape
             if (!url.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) throw new Exception("no https download address");
             if (!url.EndsWith("/")) url += "/";
             ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
-            Directory.CreateDirectory(Path.Combine(Dir, "styles"));
-            string dest = Target(e.Name), part = dest + ".part";
+            string dest = Target(e.Key), part = dest + ".part";
+            Directory.CreateDirectory(Path.GetDirectoryName(dest));
             Log("downloading " + url + e.File);
             var req = (HttpWebRequest)WebRequest.Create(url + Uri.EscapeDataString(e.File));
             req.UserAgent = "Loopscape";
@@ -319,7 +375,7 @@ static partial class Loopscape
             // Replacing a style in another format: mpv may be playing the old file. Windows lets us rename it while it's
             // open; mpv keeps playing it until it next loads a file, and the renamed copy is deleted then (or at start).
             // (only if what's there is still Loopscape's own: a video you put there during the download stays)
-            if (System.IO.File.Exists(dest) && LocalFormat(e.Name).Length == 0 && !IsRetired(e.Name))
+            if (System.IO.File.Exists(dest) && LocalFormat(e.Key).Length == 0 && (e.Folder.Length > 0 || !IsRetired(e.Name)))
                 throw new Exception("the video on disk changed during the download; it was left as it is");
             if (System.IO.File.Exists(dest))
             {
@@ -338,11 +394,70 @@ static partial class Loopscape
         {
             try
             {
-                foreach (string f in Directory.GetFiles(Path.Combine(Dir, "styles"), "*.mp4.*"))
-                    if (f.EndsWith(".old", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".part", StringComparison.OrdinalIgnoreCase))
-                        try { System.IO.File.Delete(f); } catch { }
+                string styles = Path.Combine(Dir, "styles");
+                var dirs = new List<string> { styles };
+                foreach (string d in Directory.GetDirectories(styles)) if (WideFolder.IsMatch(Path.GetFileName(d))) dirs.Add(d);   // (panoramas)
+                foreach (string d in dirs)
+                    foreach (string f in Directory.GetFiles(d, "*.mp4.*"))
+                        if (f.EndsWith(".old", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".part", StringComparison.OrdinalIgnoreCase))
+                            try { System.IO.File.Delete(f); } catch { }
             }
             catch { }
+        }
+
+        // ---- panoramas ----
+        // The panorama of a style for a surface this size: the smallest listed that fills it, else the largest
+        // (Mpv.cs WideHeight); null if it's no wide surface, the style shows whole on each monitor, or none can be fetched
+        static string WideKey(string name, int sw, int sh)
+        {
+            if (!IsWide(sw, sh) || WholePictureStyles.Contains(name)) return null;
+            var heights = new Dictionary<int, string>();
+            Manifest();
+            lock (gate)
+                foreach (string key in wide.Keys)
+                {
+                    int at = key.IndexOf('@');
+                    if (at < 0 || !key.Substring(0, at).Equals(name, StringComparison.OrdinalIgnoreCase) || Pick(key) == null) continue;
+                    heights[WideHeight(key.Substring(at + 1))] = key;
+                }
+            int h = PickHeight(heights.Keys, sw, sh);
+            return h > 0 ? heights[h] : null;
+        }
+        public static long SizeOf(string key) { var e = Pick(key); return e != null ? e.Size : 0; }
+        // Fetch the style's panorama for this surface if it isn't here (false: nothing to fetch)
+        public static bool RequestWide(string name, int sw, int sh)
+        {
+            string key = WideKey(name, sw, sh);
+            return key != null && Request(key);
+        }
+        // The panoramas a surface this size would fetch, and their size; with these styles too if they're here
+        public static List<string> MissingWide(int sw, int sh, out long bytes)
+        {
+            var list = new List<string>();
+            bytes = 0;
+            foreach (string name in Manifest().Keys)
+            {
+                string key = WideKey(name, sw, sh);
+                if (key == null || !NeedsDownload(key)) continue;
+                list.Add(key);
+                bytes += Pick(key).Size;
+            }
+            return list;
+        }
+        // Remove: a style's panoramas Loopscape downloaded (a video of your own there stays). False if one is in use.
+        public static bool RemoveWide(string name)
+        {
+            var keys = new List<string>();
+            Manifest();
+            lock (gate)
+                foreach (string key in wide.Keys)
+                    if (key.StartsWith(name + "@", StringComparison.OrdinalIgnoreCase)) keys.Add(key);
+            bool ok = true;
+            foreach (string key in keys)
+                if (System.IO.File.Exists(Target(key)) && LocalFormat(key).Length > 0)
+                    try { System.IO.File.Delete(Target(key)); Log("removed " + Target(key)); }
+                    catch (Exception e) { Log("remove " + key + ": " + e.Message); ok = false; }
+            return ok;
         }
 
         // download-styles.txt in the data folder: styles the installer was asked to fetch (one name per line). They

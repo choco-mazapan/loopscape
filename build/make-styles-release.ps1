@@ -76,7 +76,9 @@ $utf8 = New-Object Text.UTF8Encoding $false
 [IO.File]::WriteAllText($manifest, $json, $utf8)
 $sums = Get-ChildItem $Out -File | Sort-Object Name | ForEach-Object { "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $($_.Name)" }
 [IO.File]::WriteAllText((Join-Path $root 'installer\styles-SHA256SUMS.txt'), "# $Tag`n" + ($sums -join "`n") + "`n", $utf8)
+# the panorama versions (build\wide), if there are any, go in the same release
+& (Join-Path $PSScriptRoot 'make-wide-release.ps1') -Out $Out | Out-Null
 $size = (Get-ChildItem $Out -File | Measure-Object Length -Sum).Sum
-"$($mp4s.Count + @($previews).Count + 2) files ($([math]::Round($size / 1MB)) MB) in $Out - upload them to the '$Tag' release"
+"$((Get-ChildItem $Out -File).Count) files ($([math]::Round($size / 1MB)) MB) in $Out - upload them to the '$Tag' release"
 "$($retired.Count) older videos listed as replaced"
 "Wrote installer\styles.json and installer\styles-SHA256SUMS.txt - commit them"

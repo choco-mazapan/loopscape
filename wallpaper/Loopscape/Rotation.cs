@@ -285,6 +285,7 @@ static partial class Loopscape
         }
         try { File.Delete(file); }
         catch (Exception e) { Log("remove " + name + ": " + e.Message); return "it's in use"; }
+        StyleDownloads.RemoveWide(name);   // (its panoramas too)
         ForgetStyleLists();
         Log("settings window: removed " + name);
         Wake.Set();
@@ -436,7 +437,8 @@ static partial class Loopscape
     }
 
     // State\wallstatus.txt for the settings window's "Playing now"
-    static string lastStatus;
+    static string lastStatus, wideLine = "";
+    static DateTime wideAt;
     static void PublishStatus(bool battery, string onBattery, bool covered)
     {
         try
@@ -455,6 +457,15 @@ static partial class Loopscape
                           "\r\nnext=" + NextChange + "\r\nstate=" + state +
                           "\r\nname=" + (style == "loop" ? "Gradient" : Pretty(style)) + "\r\npaused=" + (userPaused ? "1" : "0") +
                           "\r\nrotating=" + (StyleList("rotate").Count > 0 ? "1" : "0") + "\r\nnextat=" + nextAt + "\r\n";
+            // wide: how many panoramas the wide surfaces would fetch, and their size in bytes (the settings window's Download all)
+            if (DateTime.Now - wideAt > TimeSpan.FromSeconds(3))   // (checked every few seconds: it looks at the disk)
+            {
+                long wideBytes;
+                int wideCount = MissingWide(out wideBytes).Count;
+                wideLine = wideCount > 0 ? "wide=" + wideCount + " " + wideBytes + "\r\n" : "";
+                wideAt = DateTime.Now;
+            }
+            text += wideLine;
             if (text == lastStatus) return;
             File.WriteAllText(Path.Combine(State, "wallstatus.txt"), text);
             lastStatus = text;
