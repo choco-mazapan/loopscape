@@ -199,7 +199,14 @@ static partial class Loopscape
 
         var change = new System.Windows.Forms.ToolStripMenuItem("Change wallpaper");
         change.DropDown.ImageScalingSize = new System.Drawing.Size(40, 24);
-        var rot = new System.Windows.Forms.ToolStripMenuItem("Rotate day/night");
+        // the playlist the rotation plays (Playlists.cs): Day & night, or one of the user's
+        string plName = "Day & night", plNum, plVal;
+        if (panel.TryGetValue("WallPlaylist", out plNum) && panel.TryGetValue("WallPlaylist" + plNum.Trim(), out plVal))
+        {
+            var pl = ParsePlaylist(plVal);
+            if (pl != null && pl.Count > 0) plName = pl.Name;
+        }
+        var rot = new System.Windows.Forms.ToolStripMenuItem("Playlist: " + plName.Replace("&", "&&"));
         rot.Checked = rotating;
         rot.Click += delegate { PickStyle("rotate"); };
         change.DropDownItems.Add(rot);

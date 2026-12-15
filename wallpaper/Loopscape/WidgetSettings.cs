@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -22,7 +22,14 @@ static partial class Loopscape
         "SnapEnabled", "SnapRadius", "SnapGrid", "SnapGridSize", "MatchWidths", "SnapBottomMargin", "TopBarBuffer",
         "PanelAlpha", "TextPills", "TextColorMode", "TextBoost", "TextEffect", "WidgetScale", "AnimateWeather",
         "ShowClock", "ShowWiFi", "ShowNowShowing", "ShowSunMoon", "ShowRain", "ShowSystem", "ShowCalendar",
+        "WallPlaylist",   // (and WallPlaylist1 ... WallPlaylist20, added below: the playlists themselves)
     };
+    static readonly bool PlaylistKeysAdded = AddPlaylistKeys();
+    static bool AddPlaylistKeys()
+    {
+        for (int i = 1; i <= MaxPlaylists; i++) PanelSettingKeys.Add("WallPlaylist" + i);
+        return true;
+    }
     // The Loopscape.ini keys it may set
     static readonly HashSet<string> IniSettingKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
         "liveStyles", "nextHotkey", "fadeMs", "switchFadeMs", "manualFadeMs", "checkUpdates", "spanMonitors",
@@ -35,7 +42,7 @@ static partial class Loopscape
     // A value Settings.inc / Loopscape.ini can hold as one line, and a Rainmeter bang can carry in """quotes"""
     static bool SettingValueOk(string v)
     {
-        return v != null && v.Length <= 400 && v.IndexOf('\r') < 0 && v.IndexOf('\n') < 0 && v.IndexOf("\"\"\"", StringComparison.Ordinal) < 0;
+        return v != null && v.Length <= 2000 && v.IndexOf('\r') < 0 && v.IndexOf('\n') < 0 && v.IndexOf("\"\"\"", StringComparison.Ordinal) < 0;
     }
 
     // Saves one setting from the window; null when done, else why not
