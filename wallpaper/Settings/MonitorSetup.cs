@@ -1,0 +1,289 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.IO;
+using System.Linq;
+using System.Text.RegularExpressions;
+using System.Windows.Forms;
+
+// ================= Monitor setup =================
+// Opened from the Wallpaper page (Monitors > Setup). The monitors as Windows arranges them, each showing its
+// wallpaper; click one to pick what it shows. While spanning, one wallpaper goes over all of them: a style's
+// panorama (styles\32x9-<h>p\<style>.jpg, a picture Loopscape makes of each it has) when it has one, else its 16:9
+// picture stretched over them. Pointing at a style in the grid shows it on the map before it's picked.
+partial class SettingsForm
+{
+    int setupMonitor;   // the monitor picked on the map (0: the main one)
+
+    static bool Spanning(Dictionary<string, string> ini)
+    {
+        string v;
+        v = ini.TryGetValue("spanMonitors", out v) ? v.Trim().ToLowerInvariant() : "";
+        return v == "true" || v == "1" || v == "yes";
+    }
+
+    // Styles shown whole on each monitor even while spanning (Loopscape's MonitorSize.cs WholePictureStyles); the
+    // bouncing logo too, unless it has a panorama (WholePictureOnly)
+    static readonly HashSet<string> WholeEach = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "crt", "radar", "eclipse", "moon", "rings" };
+    static bool ShownWholeEach(string style, string panorama) { return WholeEach.Contains(style) || (panorama == null && style == "bounce"); }
+
+    // The picture of a style's panorama for monitors this size together, or null: the smallest that fills them, else
+    // the largest (as Loopscape picks: Mpv.cs PickHeight); none for a surface not wide enough (2.5:1)
+    static string PanoramaStill(string style, int sw, int sh)
+    {
+        if (sh <= 0 || sw < 2.5 * sh || WholeEach.Contains(style)) return null;
+        var found = new SortedDictionary<int, string>();
+        try
+        {
+            foreach (string d in Directory.GetDirectories(Files.Styles))
+            {
+                var m = Regex.Match(Path.GetFileName(d), "^32x9-([1-9][0-9]{2,3})p$");
+                string jpg = Path.Combine(d, style + ".jpg");
+                if (m.Success && File.Exists(jpg) && File.Exists(Path.ChangeExtension(jpg, ".mp4"))) found[int.Parse(m.Groups[1].Value)] = jpg;
+            }
+        }
+        catch { }
+        if (found.Count == 0) return null;
+        int need = (int)Math.Ceiling(Math.Max(sh, sw * 9 / 32.0));
+        foreach (var kv in found) if (kv.Key >= need) return kv.Value;
+        return found.Last().Value;
+    }
+
+    // The map: monitors where Windows puts them, scaled to fit
+    class MonitorMap : Drawn
+    {
+        public List<int[]> Monitors;          // { x, y, width, height, primary } in Loopscape's order
+        public string[] Pictures;             // each monitor's picture (not spanning)
+        public string SpanPicture;            // the one picture over all of them (spanning), or null
+        public bool SpanWhole;                // spanning, but each shows the whole picture (a test card, a planet)
+        public int Picked = -1;               // the monitor picked (-1: none, while spanning)
+        public Action<int> Pick;
+        Rectangle[] boxes;
+
+        public MonitorMap() { TabStop = true; }
+
+        void Layout(out Rectangle union)
+        {
+            int l = Monitors.Min(m => m[0]), t = Monitors.Min(m => m[1]);
+            int r = Monitors.Max(m => m[0] + m[2]), b = Monitors.Max(m => m[1] + m[3]);
+            int pad = Theme.Px(28);
+            float f = Math.Min((Width - 2f * pad) / (r - l), (Height - 2f * pad) / (b - t));
+            int ox = (int)((Width - (r - l) * f) / 2), oy = (int)((Height - (b - t) * f) / 2);
+            int gap = Theme.Px(3);   // (a hair between monitors that touch, as in Windows' own)
+            boxes = Monitors.Select(m => new Rectangle(ox + (int)((m[0] - l) * f) + gap, oy + (int)((m[1] - t) * f) + gap,
+                                                       (int)(m[2] * f) - 2 * gap, (int)(m[3] * f) - 2 * gap)).ToArray();
+            union = new Rectangle(ox, oy, (int)((r - l) * f), (int)((b - t) * f));
+        }
+
+        int At(Point p)
+        {
+            if (boxes == null) return -1;
+            for (int i = 0; i < boxes.Length; i++) if (boxes[i].Contains(p)) return i;
+            return -1;
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            Cursor = Pick != null && At(e.Location) >= 0 ? Theme.Hand : Cursors.Default;
+            base.OnMouseMove(e);
+        }
+        protected override void OnMouseClick(MouseEventArgs e)
+        {
+            int i = At(e.Location);
+            if (i >= 0 && Pick != null) Pick(i);
+            base.OnMouseClick(e);
+        }
+        protected override bool IsInputKey(Keys k) { return k == Keys.Left || k == Keys.Right || base.IsInputKey(k); }
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            if (Pick != null && Picked >= 0 && (e.KeyCode == Keys.Left || e.KeyCode == Keys.Right))
+                Pick((Picked + (e.KeyCode == Keys.Right ? 1 : Monitors.Count - 1)) % Monitors.Count);
+            base.OnKeyDown(e);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            Theme.Smooth(g);
+            using (var p = Theme.Round(new Rectangle(0, 0, Width - 1, Height - 1), Theme.Px(8)))
+            using (var b = new SolidBrush(Theme.Card)) g.FillPath(b, p);
+            if (Monitors == null || Monitors.Count == 0) return;
+            Rectangle union;
+            Layout(out union);
+            Image span = SpanPicture != null && !SpanWhole ? Thumbs.Get(SpanPicture) : null;
+            for (int i = 0; i < boxes.Length; i++)
+            {
+                var r = boxes[i];
+                if (span != null)
+                {
+                    // its part of one picture over all of them (cropped to the monitors' shape, as Loopscape plays it)
+                    using (var clip = Theme.Round(r, Theme.Px(4)))
+                    {
+                        var old = g.Clip;
+                        g.SetClip(clip, CombineMode.Intersect);
+                        float f = Math.Max((float)union.Width / span.Width, (float)union.Height / span.Height);
+                        float w = span.Width * f, h = span.Height * f;
+                        g.DrawImage(span, new RectangleF(union.X + (union.Width - w) / 2, union.Y + (union.Height - h) / 2, w, h));
+                        g.Clip = old;
+                        old.Dispose();
+                    }
+                }
+                else Thumbs.DrawCover(g, Thumbs.Get(SpanPicture ?? (Pictures != null && i < Pictures.Length ? Pictures[i] : null)), r, Theme.Px(4), 255);
+                bool picked = i == Picked;
+                using (var p = Theme.Round(r, Theme.Px(4)))
+                using (var pen = new Pen(picked ? Theme.Accent : Color.FromArgb(70, 255, 255, 255), Theme.Px(picked ? 3 : 1))) g.DrawPath(pen, p);
+                // its number, as in Windows' own
+                string n = (i + 1).ToString();
+                int d = Theme.Px(34);
+                var c = new Rectangle(r.X + (r.Width - d) / 2, r.Y + (r.Height - d) / 2, d, d);
+                using (var b = new SolidBrush(Color.FromArgb(picked ? 230 : 170, picked ? Theme.Accent : Color.FromArgb(14, 15, 19)))) g.FillEllipse(b, c);
+                TextRenderer.DrawText(g, n, Theme.Head, c, picked ? Theme.OnAccent : Theme.Text, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+            }
+            if (Focused && ShowFocusCues)
+                using (var p = Theme.Round(new Rectangle(Theme.Px(3), Theme.Px(3), Width - 1 - Theme.Px(6), Height - 1 - Theme.Px(6)), Theme.Px(6)))
+                using (var pen = new Pen(Color.White, Theme.Px(1.5f))) g.DrawPath(pen, p);
+        }
+    }
+
+    // ---- on the Wallpaper page ----
+    void MonitorsRow(List<int[]> monitors, bool spanning)
+    {
+        var setup = Button("Setup", delegate { setupMonitor = 0; ShowPage("Monitors"); });
+        setup.Name = "btn:Wallpaper:Setup";
+        setup.AccessibleName = "Monitor setup";
+        Row("Monitor setup", monitors.Count + " monitors" + (spanning ? ", one wallpaper over all" : ""), setup, null);
+    }
+
+    void BuildMonitorSetup()
+    {
+        BackButton("Wallpaper", delegate { ShowPage("Wallpaper"); });
+        PageTitle("Monitor setup");
+        var monitors = MonitorList();
+        if (monitors.Count < 2) { AddText("Only one monitor is connected", Theme.Sub); return; }
+        bool spanning = Spanning(ini);
+        var st = Files.ReadPairs(Path.Combine(Files.State, "wallstatus.txt"));
+        string main = PlayingStyle(st);
+        if (main.Length == 0) main = WallMode() == "rotate" ? "" : WallMode();
+        // what each monitor shows now (Loopscape says: screens=), else what's picked for it
+        string screensV;
+        string[] screens = st.TryGetValue("screens", out screensV) ? screensV.Split(',') : new string[0];
+        if (setupMonitor >= monitors.Count) setupMonitor = 0;
+
+        // the picture on monitor i: what it plays now, or what's picked for it
+        Func<int, string> shownOn = i =>
+        {
+            if (i < screens.Length && screens[i].Length > 0) return screens[i] == "loop" ? "gradient" : screens[i];
+            if (i == 0) return main;
+            string pick = IniValue("monitor" + (i + 1), "same").ToLowerInvariant();
+            return pick == "same" || pick == "different" ? main : pick;
+        };
+
+        var map = new MonitorMap
+        {
+            Name = "monitors:map", Monitors = monitors, Location = new Point(x0, y), Size = new Size(width, Theme.Px(250)),
+            AccessibleRole = AccessibleRole.Grouping,
+        };
+        // (read out: which one is picked; the arrow keys pick another)
+        map.Text = map.AccessibleName = spanning ? "Monitors, one wallpaper over all" : "Monitors, monitor " + (setupMonitor + 1) + " of " + monitors.Count + " picked";
+        Action<string> showStyle = null;   // the map with this style on the picked monitor (or over all), or as it is (null)
+        showStyle = s =>
+        {
+            if (spanning)
+            {
+                string still = s ?? main;
+                int l = monitors.Min(m => m[0]), r = monitors.Max(m => m[0] + m[2]), t = monitors.Min(m => m[1]), b = monitors.Max(m => m[1] + m[3]);
+                string pano = still.Length == 0 ? null : PanoramaStill(still, r - l, b - t);
+                map.SpanWhole = ShownWholeEach(still, pano);
+                map.SpanPicture = still.Length == 0 ? null : (pano ?? StillOf(still));
+            }
+            else
+            {
+                map.Pictures = Enumerable.Range(0, monitors.Count).Select(i =>
+                {
+                    string v = s != null && i == setupMonitor ? s : shownOn(i);
+                    return string.IsNullOrEmpty(v) ? null : StillOf(v);
+                }).ToArray();
+            }
+            map.Invalidate();
+        };
+        showStyle(null);
+        if (!spanning)
+        {
+            map.Picked = setupMonitor;
+            map.Pick = i => { setupMonitor = i; styleAskKind = styleAskId = null; focusNext = "monitors:map"; RebuildSoon(); };
+        }
+        content.Controls.Add(map);
+        y = map.Bottom + Theme.Px(12);
+
+        Setting("spanMonitors", "Span across monitors", spanning ? "One wallpaper over all of them" : null, new[] { "true", "On", "false", "Off" },
+                () => spanning ? "true" : "false", v => Set("ini", "spanMonitors", v), null);
+
+        // ---- what the picked monitor shows ----
+        string mode = WallMode();
+        string playing = PlayingStyle(st);
+        int at = setupMonitor;
+        string key = "monitor" + (at + 1);
+        string cur = at == 0 ? null : IniValue(key, "same").ToLowerInvariant();
+        if (spanning || at == 0)
+        {
+            Heading(spanning ? "Wallpaper" : "Monitor 1");
+            if (!spanning) AddText("Main monitor · " + monitors[0][2] + " × " + monitors[0][3], Theme.Sub);
+            else
+            {
+                int l = monitors.Min(m => m[0]), r = monitors.Max(m => m[0] + m[2]), t = monitors.Min(m => m[1]), b = monitors.Max(m => m[1] + m[3]);
+                if (r - l < 2.5 * (b - t)) AddText("Wide versions need monitors side by side", Theme.Sub);
+            }
+        }
+        else
+        {
+            Heading("Monitor " + (at + 1));
+            AddText(monitors[at][2] + " × " + monitors[at][3], Theme.Sub);
+            var box = new Panel { BackColor = Theme.Back, Height = Theme.Px(32) };
+            int bx = 0;
+            foreach (var o in new[] { new[] { "same", "Same as main" }, new[] { "different", "Different from main" } })
+            {
+                string v = o[0];
+                var b = Button(o[1], delegate { if (cur != v && Set("ini", key, v)) RebuildSoon(); });
+                b.Primary = cur == v;
+                b.Name = "monitors:" + v;
+                b.Location = new Point(bx, 0);
+                box.Controls.Add(b);
+                bx += b.Width + Theme.Px(8);
+            }
+            box.Width = bx - Theme.Px(8);
+            Row("Shows", cur == "same" || cur == "different" ? null : "Or pick a style below", box, null);
+        }
+
+        // the styles: pointing at one shows it on the map; clicking picks it (the main monitor's: the wallpaper)
+        bool forMain = spanning || at == 0;
+        var ex = Excluded();
+        string state = st.ContainsKey("state") ? st["state"] : "";
+        if (styleAskId != null && (styleAskKind == "remove") != StyleInfo.OnDisk(styleAskId)) styleAskKind = styleAskId = null;   // (done meanwhile)
+        if (forMain && styleAskId != null) StyleAskRow(mode);   // (download or remove a style: asked here, as on the Wallpaper page)
+        StyleGrid(AllStyles(), (s, tags, ts) =>
+        {
+            Tile t;
+            if (forMain) t = StyleTile(s, mode, playing, ex, ts, state, tags);
+            else
+            {
+                bool here = s == "gradient" || StyleInfo.OnDisk(s);
+                string note = !here ? "Not downloaded" : string.Join(" · ", tags.Where(g => g != "downloaded").ToArray());
+                t = new Tile(ts.Width, ts.Height)
+                {
+                    Name = "style:" + s, Title = StyleInfo.Pretty(s), Note = note.Length > 0 ? note : null,
+                    ImagePath = File.Exists(StillOf(s)) ? StillOf(s) : null, Preview = Previews.Has(s) ? s : null,
+                    Selected = cur == s, Faded = !here,
+                };
+                string id = s;
+                t.Click += delegate { if (cur != id && Set("ini", key, id)) { if (!here) Say("Downloading " + StyleInfo.Pretty(id) + "...", false); RebuildSoon(); } };
+            }
+            if (spanning && PanoramaStill(s, monitors.Max(m => m[0] + m[2]) - monitors.Min(m => m[0]), monitors.Max(m => m[1] + m[3]) - monitors.Min(m => m[1])) != null)
+                t.Badge = t.Badge ?? "Wide";
+            string sid = s;
+            t.MouseEnter += delegate { showStyle(sid); };
+            t.MouseLeave += delegate { showStyle(null); };
+            return t;
+        });
+    }
+}

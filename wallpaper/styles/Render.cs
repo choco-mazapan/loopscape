@@ -1,4 +1,4 @@
-// Procedural renderer for the dithered / halftone wallpaper styles.
+﻿// Procedural renderer for the dithered / halftone wallpaper styles.
 // Pipes raw RGB frames into ffmpeg. Every animated term is periodic in the loop phase t (0..1),
 // so the last frame flows into the first (seamless loop).
 //
@@ -27,6 +27,9 @@ static class Render
         { "h264", "-c:v libx264 -preset medium -crf 21 -g {gop}" },
         { "hevc", "-c:v libx265 -preset slow -crf 23 -x265-params log-level=error:keyint={gop}:min-keyint={gop} -tag:v hvc1" },
         { "av1", "-c:v libsvtav1 -preset 4 -crf 32 -g {gop} -svtav1-params tune=0" },
+        // panoramas (build\make-wide-release.ps1): 10 s between keyframes keeps these wide files small
+        { "av1-wide", "-c:v libsvtav1 -preset 4 -crf 40 -g 240 -svtav1-params tune=0" },
+        { "hevc-wide", "-c:v libx265 -preset slow -crf 23 -x265-params log-level=error:keyint=240:min-keyint=24 -tag:v hvc1" },
         { "lossless", "-c:v libx264 -preset ultrafast -qp 0 -g {gop}" },   // reference for quality checks
     };
 
@@ -434,25 +437,42 @@ static class Render
     // ---------- bounce: a logo bouncing around the screen, new colour on every wall hit ----------
     // Text of the logo (two lines: big word, small word in a pill)
     const string BounceTop = "DVD", BounceBottom = "PLAYER";
-    const int BounceNX = 5, BounceNY = 8;   // wall-to-wall trips per loop (x, y): integers keep the loop seamless
+    // wall-to-wall trips per loop (x, y): integers keep the loop seamless. Wider than 16:9 (a panorama over two
+    // monitors) the logo makes more trips across, so it moves as fast as on one screen.
+    const int BounceNY = 8;
+    // (odd, so it shares no factor with BounceNY: the path doesn't repeat within the loop)
+    // Trips across per loop: 5 at 16:9; wider, fewer, so the logo keeps about the same speed (the odd number
+    // nearest 5 x the 1920x1080 travel / this travel)
+    static int BounceNX
+    {
+        get
+        {
+            if (W * 9 <= H * 16) return 5;
+            double target = 5 * (1920 - 560) * (H / 1080.0) / Math.Max(1, W - LW);
+            int n = Math.Max(1, (int)Math.Round((target - 1) / 2) * 2 + 1);
+            return n;
+        }
+    }
     static float[] Logo; static int LW, LH;
     static void BuildLogo()
     {
-        LW = 560; LH = 280;
+        double zoom = H / 1080.0;   // (drawn for 1080 lines; taller videos get a bigger logo, so it looks the same size)
+        LW = (int)Math.Round(560 * zoom); LH = (int)Math.Round(280 * zoom);
         Logo = new float[LW * LH];
         using (var bmp = new System.Drawing.Bitmap(LW, LH))
         using (var gr = System.Drawing.Graphics.FromImage(bmp))
         {
             gr.Clear(System.Drawing.Color.Black);
+            gr.ScaleTransform((float)zoom, (float)zoom);
             gr.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
             gr.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias;
             var sf = new System.Drawing.StringFormat();
             sf.Alignment = System.Drawing.StringAlignment.Center; sf.LineAlignment = System.Drawing.StringAlignment.Center;
             using (var big = new System.Drawing.Font("Arial Black", 150, System.Drawing.FontStyle.Italic, System.Drawing.GraphicsUnit.Pixel))
-                gr.DrawString(BounceTop, big, System.Drawing.Brushes.White, new System.Drawing.RectangleF(-40, 0, LW + 80, 180), sf);
+                gr.DrawString(BounceTop, big, System.Drawing.Brushes.White, new System.Drawing.RectangleF(-40, 0, 560 + 80, 180), sf);   // (in 1080-line units: zoom scales the drawing)
             // pill with the small word knocked out of it
             var pill = new System.Drawing.Drawing2D.GraphicsPath();
-            float px = 118, py = 178, pw = LW - 236, ph = 64;
+            float px = 118, py = 178, pw = 560 - 236, ph = 64;
             pill.AddArc(px, py, ph, ph, 90, 180); pill.AddArc(px + pw - ph, py, ph, ph, 270, 180); pill.CloseFigure();
             gr.FillPath(System.Drawing.Brushes.White, pill);
             using (var small = new System.Drawing.Font("Arial Black", 38, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Pixel))
@@ -1184,7 +1204,7 @@ static class Render
                 // corner burst
                 double ccx = Tri(BounceNX * Math.Round(2 * t) / 2) * W, ccy = 0;
                 double cd = Math.Sqrt((px - ccx) * (px - ccx) + (py - ccy) * (py - ccy));
-                double burst = 0.30 * flash * Math.Exp(-cd / 110);
+                double burst = 0.30 * flash * Math.Exp(-cd / (110 * H / 1080.0));
                 double bg = 0.022 + 0.012 * Hash(cx, cy, 90);
                 r = bg + lr * (0.95 * cov + glow) + burst; g = bg + lg * (0.95 * cov + glow) + burst; b = bg * 1.4 + lb * (0.95 * cov + glow) + burst;
                 break;
@@ -1754,7 +1774,7 @@ static class Render
             case "embers": Cell = 3; nA = new Tex(512, 288, 151, 3, 5, 0.55f); nB = new Tex(512, 288, 152, 6, 4, 0.5f); break;
             case "deepsea": Cell = 4; nA = new Tex(512, 288, 161, 4, 3, 0.5f); nB = new Tex(512, 288, 162, 4, 3, 0.5f); break;
             case "rain": Cell = 7; nA = new Tex(256, 144, 171, 3, 3, 0.5f); nB = nA; break;
-            case "bounce": Cell = 4; nA = new Tex(16, 9, 1, 1, 1, 0.5f); nB = nA; BuildLogo(); break;
+            case "bounce": Cell = Math.Max(1, (int)Math.Round(4 * H / 1080.0)); nA = new Tex(16, 9, 1, 1, 1, 0.5f); nB = nA; BuildLogo(); break;
             default: Console.Error.WriteLine("unknown style " + Style); return 1;
         }
 

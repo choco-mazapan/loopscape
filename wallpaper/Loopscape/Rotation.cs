@@ -475,12 +475,24 @@ static partial class Loopscape
                 wideAt = DateTime.Now;
             }
             text += wideLine;
+            // screens: what each monitor's player shows (the settings window's monitor setup), in Players' order
+            var shown = new List<string>();
+            foreach (var p in Players.ToArray()) shown.Add(string.IsNullOrEmpty(p.Playing) ? "" : StyleName(p.Playing));
+            if (shown.Count > 1) text += "screens=" + string.Join(",", shown.ToArray()) + "\r\n";
+            if (wideStillsMade > 0) text += "pictures=" + wideStillsMade + "\r\n";   // (panorama pictures made: Mpv.cs)
             if (text == lastStatus) return;
             File.WriteAllText(Path.Combine(State, "wallstatus.txt"), text);
             lastStatus = text;
+            statusError = null;
         }
-        catch { }
+        catch (Exception e)
+        {
+            // (said once, not on every pass: the widgets and the settings window go by this file)
+            if (statusError != e.Message) Log("status: " + e.GetType().Name + ": " + e.Message + " " + (e.StackTrace ?? "").Replace("\r\n", " | "));
+            statusError = e.Message;
+        }
     }
+    static string statusError;
 
     // ----- global hotkey (nextHotkey=win+alt+n; empty = none) -----
     [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr h, int id, uint mods, uint vk);

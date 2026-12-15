@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -106,6 +106,14 @@ static partial class Loopscape
     // monitor shows the whole of it instead of its part of one stretched picture (EachShader)
     static readonly HashSet<string> WholePictureStyles = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
         "crt", "bounce", "radar", "eclipse", "moon", "rings" };
+    // Of those, the ones with a panorama made for spanning (the bouncing logo crosses from monitor to monitor): that
+    // plays over the monitors as one picture, like any panorama; their 16:9 video still shows whole on each
+    static bool WholePictureOnly(string name) { return WholePictureStyles.Contains(name) && !name.Equals("bounce", StringComparison.OrdinalIgnoreCase); }
+    // A panorama (styles\32x9-<h>p\<style>.mp4)
+    static bool IsPanorama(string video)
+    {
+        try { return video != null && WideFolder.IsMatch(Path.GetFileName(Path.GetDirectoryName(video))); } catch { return false; }
+    }
 
     class SpanCanvas
     {
@@ -229,7 +237,7 @@ static partial class Loopscape
     {
         var c = spanCanvas;
         if (c == null || !SameRect(c.Union, bounds)) return null;
-        return video != null && WholePictureStyles.Contains(StyleName(video)) ? c.Each : c.Shader;
+        return video != null && !IsPanorama(video) && WholePictureStyles.Contains(StyleName(video)) ? c.Each : c.Shader;
     }
     // Its file (both shaders are written when the monitors are laid out)
     static string SpanShaderFile(string shader)

@@ -85,7 +85,7 @@ static partial class Loopscape
         {
             var p = Players[i];
             // spanning monitors of another density now (or no longer): start again with the new shader (or none)
-            if (p.Running && !p.IsLive && p.SpanShader != SpanShaderFor(layout[i], p.Playing))
+            if (p.Running && !p.IsLive && p.SpanShader != SpanShaderFor(layout[i], p.PlayingFile ?? p.Playing))   // (the file: a panorama lays out otherwise)
             {
                 if (!SameRect(layout[i], p.Surface.Bounds)) p.Surface.Move(layout[i]);
                 Log("monitor sizes changed; starting the wallpaper again");
@@ -293,7 +293,7 @@ static partial class Loopscape
     static string WideVideoFor(string styles, string file, int sw, int sh)
     {
         string name = StyleName(file);
-        if (!IsWide(sw, sh) || WholePictureStyles.Contains(name)) return null;   // (those show whole on each monitor)
+        if (!IsWide(sw, sh) || WholePictureOnly(name)) return null;   // (those show whole on each monitor)
         StyleDownloads.RequestWide(name, sw, sh);
         var found = new Dictionary<int, string>();
         foreach (string d in Directory.GetDirectories(styles))
@@ -304,6 +304,95 @@ static partial class Loopscape
         }
         int pick = PickHeight(found.Keys, sw, sh);
         return pick > 0 ? found[pick] : null;
+    }
+
+    // A picture of each panorama on this PC (styles\32x9-<h>p\<style>.jpg), for the settings window's monitor setup:
+    // one frame, made by mpv in the background, for those that don't have one yet or are newer than theirs. At start
+    // and after each download.
+    static readonly object wideStillsGate = new object();
+    static bool wideStillsBusy, wideStillsAgain;
+    static int wideStillsMade;      // pictures made since start (in wallstatus.txt: the settings window shows them then)
+    static Process wideStillProc;   // the mpv making one now (stopped at quit: StopWideStill)
+    static void MakeWideStillsSoon()
+    {
+        lock (wideStillsGate)
+        {
+            if (wideStillsBusy) { wideStillsAgain = true; return; }   // (the pass running looks again when it's done)
+            wideStillsBusy = true;
+        }
+        ThreadPool.QueueUserWorkItem(delegate
+        {
+            while (true)
+            {
+                try { MakeWideStills(); }
+                catch (Exception e) { Log("panorama pictures: " + e.Message); }
+                lock (wideStillsGate)
+                {
+                    if (!wideStillsAgain || quitting) { wideStillsBusy = false; return; }
+                    wideStillsAgain = false;
+                }
+            }
+        });
+    }
+    static void MakeWideStills()
+    {
+        string mpv = FindMpv();
+        if (mpv == null) return;
+        foreach (string d in Directory.GetDirectories(Path.Combine(Dir, "styles")))
+        {
+            if (!WideFolder.IsMatch(Path.GetFileName(d))) continue;
+            foreach (string v in Directory.GetFiles(d, "*.mp4"))
+            {
+                if (quitting) return;
+                string jpg = Path.ChangeExtension(v, ".jpg");
+                DateTime made = File.GetLastWriteTimeUtc(v);
+                if (File.Exists(jpg) && File.GetLastWriteTimeUtc(jpg) >= made) continue;
+                string tmp = Path.Combine(State, "widestill-" + Process.GetCurrentProcess().Id);
+                try
+                {
+                    if (Directory.Exists(tmp)) Directory.Delete(tmp, true);
+                    Directory.CreateDirectory(tmp);
+                    var psi = new ProcessStartInfo(mpv, "--no-config --really-quiet --no-audio --frames=1 --start=3 --vo=image " +
+                        "--vo-image-format=jpg --vo-image-jpeg-quality=85 --vf=scale=1600:-2 --vo-image-outdir=\"" + tmp + "\" \"" + v + "\"");
+                    // (its input and output its own: with Loopscape's, which has no console, mpv waits)
+                    psi.UseShellExecute = false; psi.CreateNoWindow = true;
+                    psi.RedirectStandardInput = psi.RedirectStandardOutput = psi.RedirectStandardError = true;
+                    Process p;
+                    lock (MpvGate)
+                    {
+                        if (quitting) return;
+                        p = wideStillProc = Process.Start(psi);
+                    }
+                    using (p)
+                    {
+                        p.StandardInput.Close();
+                        p.OutputDataReceived += delegate { }; p.ErrorDataReceived += delegate { };
+                        p.BeginOutputReadLine(); p.BeginErrorReadLine();
+                        bool done = p.WaitForExit(20000);
+                        if (!done) { try { p.Kill(); } catch { } p.WaitForExit(5000); }
+                        lock (MpvGate) wideStillProc = null;
+                        if (!done) { Log("panorama picture: mpv took too long for " + v); continue; }
+                    }
+                    var pics = Directory.GetFiles(tmp, "*.jpg");
+                    if (pics.Length == 0) { Log("panorama picture: none made for " + v); continue; }
+                    // (only for the video it was made from: not one removed or replaced meanwhile, StyleDownloads.RemoveWide)
+                    lock (StyleDownloads.WideFilesGate)
+                    {
+                        if (!File.Exists(v) || File.GetLastWriteTimeUtc(v) != made) continue;
+                        if (File.Exists(jpg)) File.Delete(jpg);
+                        File.Move(pics[0], jpg);
+                    }
+                    Interlocked.Increment(ref wideStillsMade);
+                }
+                catch (Exception e) { Log("panorama picture: " + e.Message); }
+                finally { try { if (Directory.Exists(tmp)) Directory.Delete(tmp, true); } catch { } }
+            }
+        }
+    }
+    // At quit (with MpvGate held): the mpv making a panorama picture, if one is
+    static void StopWideStill()
+    {
+        try { if (wideStillProc != null && !wideStillProc.HasExited) wideStillProc.Kill(); } catch { }
     }
 
     // Quit holds MpvGate while it stops mpv, and Start while it starts one, so no mpv starts once Quit has begun
@@ -529,7 +618,7 @@ static partial class Loopscape
                           " --image-lut-type=normalized --screenshot-png-compression=0" +
                           " --input-ipc-server=\\\\.\\pipe\\" + pipeName;
             args += WallpaperMpvOptions(mpvPath);
-            SpanShader = SpanShaderFor(Surface.Bounds, video);
+            SpanShader = SpanShaderFor(Surface.Bounds, file);   // (the file it plays: a panorama or not)
             if (SpanShader != null)
                 args += " \"--glsl-shaders=" + SpanShaderFile(SpanShader) + "\" --video-aspect-override=" + Surface.Width + ":" + Surface.Height;
             if (lutHere != "") args += " \"--image-lut=" + lutHere + "\"";
@@ -665,7 +754,7 @@ static partial class Loopscape
             if (old == null || old.Exited || old.DrewAt == null || LiveDataFor(next) != null) return false;
             // spanning monitors of different density: the renderer's still is laid out over the monitors already, and
             // the span shader would lay it out again (a cut instead)
-            if (SpanShaderFor(Surface.Bounds, next) != null) return false;
+            if (SpanShaderFor(Surface.Bounds, VideoFor(next)) != null) return false;
             // mpv's filter reads it relative to our folder (its working folder)
             string bmp = Path.Combine(Dir, "fade-" + pipeName + ".bmp");
             string rel = RelativeToDir(bmp);
@@ -780,9 +869,9 @@ static partial class Loopscape
             if (IsMain) IncomingStill = null;
             // a style laid out another way while spanning (whole on each monitor, or one picture over all): a cut,
             // since one shader lays out both sides of a crossfade
-            string spanNext = SpanShaderFor(Surface.Bounds, next);
-            string rel = fade && spanNext == SpanShader ? RelativeToDir(PlayingFile) : null;
             string nextFile = VideoFor(next);
+            string spanNext = SpanShaderFor(Surface.Bounds, nextFile);
+            string rel = fade && spanNext == SpanShader ? RelativeToDir(PlayingFile) : null;
             string lutOld = lutHere, lutNew = LutFor(next);
             if (rel != null)
             {
@@ -855,7 +944,9 @@ static partial class Loopscape
                     }
                 }
             }
-            if (!crossfaded && !string.Equals(Playing, next, StringComparison.OrdinalIgnoreCase))
+            // (the same style in another file too: its panorama just downloaded)
+            if (!crossfaded && (!string.Equals(Playing, next, StringComparison.OrdinalIgnoreCase) ||
+                                !string.Equals(PlayingFile, nextFile, StringComparison.OrdinalIgnoreCase)))
             {
                 // A cut. If the colour table changes, the old frame (still on screen while the next file opens) would
                 // show in the new table's colours: cover it until the new video is there.

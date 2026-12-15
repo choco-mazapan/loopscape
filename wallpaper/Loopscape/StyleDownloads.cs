@@ -410,7 +410,7 @@ static partial class Loopscape
         // (Mpv.cs WideHeight); null if it's no wide surface, the style shows whole on each monitor, or none can be fetched
         static string WideKey(string name, int sw, int sh)
         {
-            if (!IsWide(sw, sh) || WholePictureStyles.Contains(name)) return null;
+            if (!IsWide(sw, sh) || WholePictureOnly(name)) return null;
             var heights = new Dictionary<int, string>();
             Manifest();
             lock (gate)
@@ -453,12 +453,20 @@ static partial class Loopscape
                 foreach (string key in wide.Keys)
                     if (key.StartsWith(name + "@", StringComparison.OrdinalIgnoreCase)) keys.Add(key);
             bool ok = true;
-            foreach (string key in keys)
-                if (System.IO.File.Exists(Target(key)) && LocalFormat(key).Length > 0)
-                    try { System.IO.File.Delete(Target(key)); Log("removed " + Target(key)); }
-                    catch (Exception e) { Log("remove " + key + ": " + e.Message); ok = false; }
+            lock (WideFilesGate)   // (not while a picture of it is being put in place: Mpv.cs MakeWideStills)
+                foreach (string key in keys)
+                {
+                    if (System.IO.File.Exists(Target(key)) && LocalFormat(key).Length > 0)
+                        try { System.IO.File.Delete(Target(key)); Log("removed " + Target(key)); }
+                        catch (Exception e) { Log("remove " + key + ": " + e.Message); ok = false; }
+                    // its picture, even when the video went earlier
+                    string jpg = Path.ChangeExtension(Target(key), ".jpg");
+                    if (!System.IO.File.Exists(Target(key)))
+                        try { if (System.IO.File.Exists(jpg)) System.IO.File.Delete(jpg); } catch { }
+                }
             return ok;
         }
+        public static readonly object WideFilesGate = new object();   // panorama videos removed / their pictures put in place
 
         // download-styles.txt in the data folder: styles the installer was asked to fetch (one name per line). They
         // are queued at every start until they're on disk, so an interrupted or offline first run finishes later.

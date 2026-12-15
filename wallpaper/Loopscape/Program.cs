@@ -52,7 +52,7 @@ static partial class Loopscape
         try { if (tray != null) tray.Visible = false; } catch { }
         // Quit runs on the tray or quit-watch thread while the main loop keeps going: without the flag, the loop could
         // see mpv gone and start a new one before Exit, which would then play on with nobody to stop it
-        lock (MpvGate) { quitting = true; KillPlayers(); }
+        lock (MpvGate) { quitting = true; KillPlayers(); StopWideStill(); }
         Environment.Exit(0);
     }
 
@@ -101,7 +101,8 @@ static partial class Loopscape
             StyleDownloads.Changed += delegate { Wake.Set(); };   // switch to a finished style, show progress
             // a downloaded style may need colour previews. Only once it is in: Changed also comes about once a second
             // while a style downloads, and each preparation pass checks every style's colour tables on disk.
-            StyleDownloads.Downloaded += delegate { ColorVariants.PrepareSoon(); downloadedAny = true; Wake.Set(); };
+            StyleDownloads.Downloaded += delegate { ColorVariants.PrepareSoon(); MakeWideStillsSoon(); downloadedAny = true; Wake.Set(); };
+            MakeWideStillsSoon();             // (pictures of the panoramas for the monitor setup, if any are missing)
 
             MergeDefaultSettings();           // settings a new version added (cheap when there are none)
             LoadConfig();
