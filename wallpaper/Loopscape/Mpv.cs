@@ -233,6 +233,8 @@ static partial class Loopscape
             string styles = Path.GetFullPath(Path.Combine(Dir, "styles"));
             if (!string.Equals(Path.GetDirectoryName(Path.GetFullPath(video)), styles, StringComparison.OrdinalIgnoreCase))
                 return video;
+            string wide = WideVideoFor(styles, Path.GetFileName(video), sw, sh);
+            if (wide != null) return wide;
             int[] own = Mp4.VideoSize(video);
             double vw = own != null ? own[0] : 1920, vh = own != null ? own[1] : 1080;
             double need = Math.Ceiling(Math.Max(sh, sw * vh / vw));
@@ -249,6 +251,27 @@ static partial class Loopscape
             return best;
         }
         catch (Exception e) { Log("video size pick: " + e.Message); return video; }
+    }
+
+    // Panorama versions for one picture spanned over two monitors side by side: styles\32x9-<height>p\NAME.mp4
+    // (5120x1440 for two 1440p monitors, or a 1440p and a 1080p one of the same size; 3840x1080 for two 1080p). A wide
+    // surface (more than 2.5 times as wide as high) plays the smallest that fills it, or the largest there is; null:
+    // none, or the surface isn't wide. They're used as found: the 16:9 rules above don't apply to them.
+    static readonly Regex WideFolder = new Regex(@"^32x9-([1-9][0-9]{2,3})p$", RegexOptions.IgnoreCase);
+    static string WideVideoFor(string styles, string file, int sw, int sh)
+    {
+        if (sw < 2.5 * sh || WholePictureStyles.Contains(StyleName(file))) return null;   // (those show whole on each monitor)
+        double need = Math.Ceiling(Math.Max(sh, sw * 9.0 / 32));
+        string best = null; int bestH = 0;
+        foreach (string d in Directory.GetDirectories(styles))
+        {
+            var m = WideFolder.Match(Path.GetFileName(d));
+            if (!m.Success) continue;
+            int h = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
+            string f = Path.Combine(d, file);
+            if ((best == null || (bestH < need ? h > bestH : h >= need && h < bestH)) && File.Exists(f)) { best = f; bestH = h; }
+        }
+        return best;
     }
 
     // Quit holds MpvGate while it stops mpv, and Start while it starts one, so no mpv starts once Quit has begun
