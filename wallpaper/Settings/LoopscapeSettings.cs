@@ -1475,9 +1475,10 @@ class SettingsForm : Form
                 var r = Command("download all", false, "Loopscape isn't running");
                 if (r.Ok) { foreach (string s in missing) askedFor.Add(s); Say("Downloading...", false); RebuildSoon(); }
             });
+            string wides = wideN + (wideN == 1 ? " wide version" : " wide versions");
             string what = wideN == 0 ? missing.Count + " not downloaded"
-                        : missing.Count == 0 ? wideN + " wide versions not downloaded"
-                        : missing.Count + " styles and " + wideN + " wide versions not downloaded";
+                        : missing.Count == 0 ? wides + " not downloaded"
+                        : missing.Count + (missing.Count == 1 ? " style and " : " styles and ") + wides + " not downloaded";
             Row(what, bytes > 0 ? "About " + StyleInfo.MB(bytes) : null, getAll, busy ? "Downloading..." : null);
             if (busy) getAll.Enabled = false;
         }
