@@ -28,7 +28,8 @@ static partial class Loopscape
     //   next                         the next wallpaper
     //   update                       check for an update (as the tray menu's Update Loopscape)
     //   download <style>             download a style without playing it (the Wallpaper page); "error ..." if it can't be
-    //   download all                 download every style that isn't here yet ("ok <how many>")
+    //   download all                 download every style that isn't here yet, and the panoramas a wide surface
+    //                                would play ("ok <how many>")
     //   remove <style>               delete a downloaded style's video (the Wallpaper page: right-click > Remove); "error ..." if it's in use
     //   profile save <1-3> <name>    the widget settings as a profile (as the old panel's Profiles tab)
     //   profile load <1-3>
@@ -182,6 +183,8 @@ static partial class Loopscape
             {
                 int n = 0;
                 foreach (string s in StyleDownloads.Missing()) if (StyleDownloads.Request(s)) n++;
+                long bytes;
+                foreach (string k in MissingWide(out bytes)) if (StyleDownloads.Request(k)) n++;   // (and the panoramas the wide surfaces use)
                 Log("settings window: download all (" + n + ")");
                 return "ok " + n;
             }

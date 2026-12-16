@@ -45,7 +45,9 @@ static partial class Loopscape
         // stills from a fade cut short when Loopscape last stopped (FadeToLive, FadeFromLive)
         DeleteFadeStills(Dir, ".bmp");
         DeleteFadeStills(State, ".png");
-        var layout = SurfaceLayout(Displays());
+        var displays = Displays();
+        var layout = SurfaceLayout(displays);
+        UpdateSpanCanvas(displays, layout);
         for (int i = 0; i < layout.Count; i++)
         {
             var s = Surface.Create(parent, layout[i]);
@@ -75,11 +77,21 @@ static partial class Loopscape
     {
         displaysChanged = false;
         if (Players.Count == 0) return;
-        var layout = SurfaceLayout(Displays());
+        var displays = Displays();
+        var layout = SurfaceLayout(displays);
         if (layout.Count != Players.Count) { Log("monitor layout changed; restarting the wallpaper"); StopPlayers(); return; }
+        UpdateSpanCanvas(displays, layout);
         for (int i = 0; i < layout.Count; i++)
         {
             var p = Players[i];
+            // spanning monitors of another density now (or no longer): start again with the new shader (or none)
+            if (p.Running && !p.IsLive && p.SpanShader != SpanShaderFor(layout[i], p.Playing))
+            {
+                if (!SameRect(layout[i], p.Surface.Bounds)) p.Surface.Move(layout[i]);
+                Log("monitor sizes changed; starting the wallpaper again");
+                p.Stop();
+                continue;
+            }
             if (SameRect(layout[i], p.Surface.Bounds)) continue;
             p.Surface.Move(layout[i]);
             // another resolution may want the style in another size: stop it, the main loop starts it again (fading in).
@@ -221,6 +233,8 @@ static partial class Loopscape
             string styles = Path.GetFullPath(Path.Combine(Dir, "styles"));
             if (!string.Equals(Path.GetDirectoryName(Path.GetFullPath(video)), styles, StringComparison.OrdinalIgnoreCase))
                 return video;
+            string wide = WideVideoFor(styles, Path.GetFileName(video), sw, sh);
+            if (wide != null) return wide;
             int[] own = Mp4.VideoSize(video);
             double vw = own != null ? own[0] : 1920, vh = own != null ? own[1] : 1080;
             double need = Math.Ceiling(Math.Max(sh, sw * vh / vw));
@@ -237,6 +251,59 @@ static partial class Loopscape
             return best;
         }
         catch (Exception e) { Log("video size pick: " + e.Message); return video; }
+    }
+
+    // Panorama versions for one picture spanned over two monitors side by side: styles\32x9-<height>p\NAME.mp4
+    // (5120x1440 for two 1440p monitors, or a 1440p and a 1080p one of the same size; 3840x1080 for two 1080p). A wide
+    // surface (at least 2.5 times as wide as high) plays the smallest that fills it, or the largest there is, and asks
+    // for the one styles.json lists for it if that isn't here yet (StyleDownloads.RequestWide). Null: none, the surface
+    // isn't wide, or the style shows whole on each monitor. They're used as found: the 16:9 rules above don't apply.
+    internal static readonly Regex WideFolder = new Regex(@"^32x9-([1-9][0-9]{2,3})p$", RegexOptions.IgnoreCase);
+    static int WideHeight(string folder)
+    {
+        var m = WideFolder.Match(folder);
+        return m.Success ? int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) : 0;
+    }
+    static bool IsWide(int sw, int sh) { return sw >= 2.5 * sh; }
+    // Of these heights, the smallest that fills a sw x sh surface with a 32:9 picture, else the largest; 0 if none
+    static int PickHeight(IEnumerable<int> heights, int sw, int sh)
+    {
+        double need = Math.Ceiling(Math.Max(sh, sw * 9.0 / 32));
+        int best = 0;
+        foreach (int h in heights)
+            if (h > 0 && (best == 0 || (best < need ? h > best : h >= need && h < best))) best = h;
+        return best;
+    }
+    // The panoramas the wide surfaces would fetch (styles.json lists them, they aren't here), and their size
+    static List<string> MissingWide(out long bytes)
+    {
+        var keys = new List<string>();
+        bytes = 0;
+        MpvPlayer[] all;
+        lock (Players) all = Players.ToArray();
+        foreach (var p in all)
+        {
+            long b;
+            foreach (string k in StyleDownloads.MissingWide(p.Surface.Width, p.Surface.Height, out b))
+                if (!keys.Contains(k)) keys.Add(k);
+        }
+        foreach (string k in keys) bytes += StyleDownloads.SizeOf(k);
+        return keys;
+    }
+    static string WideVideoFor(string styles, string file, int sw, int sh)
+    {
+        string name = StyleName(file);
+        if (!IsWide(sw, sh) || WholePictureStyles.Contains(name)) return null;   // (those show whole on each monitor)
+        StyleDownloads.RequestWide(name, sw, sh);
+        var found = new Dictionary<int, string>();
+        foreach (string d in Directory.GetDirectories(styles))
+        {
+            int h = WideHeight(Path.GetFileName(d));
+            string f = Path.Combine(d, file);
+            if (h > 0 && File.Exists(f)) found[h] = f;
+        }
+        int pick = PickHeight(found.Keys, sw, sh);
+        return pick > 0 ? found[pick] : null;
     }
 
     // Quit holds MpvGate while it stops mpv, and Start while it starts one, so no mpv starts once Quit has begun
@@ -394,7 +461,25 @@ static partial class Loopscape
         // own path, which the colour options, widgets and style comparisons go by.
         public string PlayingFile { get; private set; }
         public string VideoFor(string video) { return Loopscape.VideoFor(video, Surface.Width, Surface.Height); }
-        int[] BlendSize(string file) { return Loopscape.BlendSize(file, Surface.Width, Surface.Height); }
+        // The span shader this mpv started with (SpanCanvas), null if none
+        public string SpanShader { get; private set; }
+        // Changes the span shader (SpanCanvas) on the running mpv: the shader and the shape mpv shows the video in
+        // False if mpv refused: the caller starts it again, with the right one from the start
+        bool SetSpanShader(string shader)
+        {
+            bool ok = Ok(Cmd("{\"command\":[\"set_property\",\"glsl-shaders\"," + Q(shader != null ? SpanShaderFile(shader) : "") + "]}")) &&
+                      Ok(Cmd("{\"command\":[\"set_property\",\"video-aspect-override\"," + Q(shader != null ? Surface.Width + ":" + Surface.Height : "no") + "]}"));
+            if (ok) SpanShader = shader;
+            else Log("span: mpv didn't take the shader change; starting it again");
+            return ok;
+        }
+        // The fades blend at the surface's shape, as mpv shows the video; with the span shader, at the video's own
+        // shape, which the shader then lays out over the monitors like the video itself
+        int[] BlendSize(string file)
+        {
+            int[] v = SpanShader != null ? Mp4.VideoSize(file) : null;
+            return v != null ? Loopscape.BlendSize(file, v[0], v[1]) : Loopscape.BlendSize(file, Surface.Width, Surface.Height);
+        }
         // sharp 2x scaling is for the 1080p videos only
         bool SharpScaling(string video, string file)
         {
@@ -412,6 +497,7 @@ static partial class Loopscape
         void Start(string video, bool startOnWallpaper, string fadeFrom)
         {
             Stop();
+            SpanShader = null;   // (until mpv starts with it below; a live renderer fits any size by itself)
             string data = LiveDataFor(video);
             if (data != null && hostTainted)
             {
@@ -443,6 +529,9 @@ static partial class Loopscape
                           " --image-lut-type=normalized --screenshot-png-compression=0" +
                           " --input-ipc-server=\\\\.\\pipe\\" + pipeName;
             args += WallpaperMpvOptions(mpvPath);
+            SpanShader = SpanShaderFor(Surface.Bounds, video);
+            if (SpanShader != null)
+                args += " \"--glsl-shaders=" + SpanShaderFile(SpanShader) + "\" --video-aspect-override=" + Surface.Width + ":" + Surface.Height;
             if (lutHere != "") args += " \"--image-lut=" + lutHere + "\"";
             if (startOnWallpaper) args += " \"--vf=" + BlendFilter(BlendSize(file), 1, lutAfterFade, fadeFrom ?? "static.jpg") + "\"";
             args += " " + Get("mpvArgs", "");
@@ -574,6 +663,9 @@ static partial class Loopscape
         {
             var old = live;
             if (old == null || old.Exited || old.DrewAt == null || LiveDataFor(next) != null) return false;
+            // spanning monitors of different density: the renderer's still is laid out over the monitors already, and
+            // the span shader would lay it out again (a cut instead)
+            if (SpanShaderFor(Surface.Bounds, next) != null) return false;
             // mpv's filter reads it relative to our folder (its working folder)
             string bmp = Path.Combine(Dir, "fade-" + pipeName + ".bmp");
             string rel = RelativeToDir(bmp);
@@ -686,7 +778,10 @@ static partial class Loopscape
             }
             bool crossfaded = false;
             if (IsMain) IncomingStill = null;
-            string rel = fade ? RelativeToDir(PlayingFile) : null;
+            // a style laid out another way while spanning (whole on each monitor, or one picture over all): a cut,
+            // since one shader lays out both sides of a crossfade
+            string spanNext = SpanShaderFor(Surface.Bounds, next);
+            string rel = fade && spanNext == SpanShader ? RelativeToDir(PlayingFile) : null;
             string nextFile = VideoFor(next);
             string lutOld = lutHere, lutNew = LutFor(next);
             if (rel != null)
@@ -765,10 +860,18 @@ static partial class Loopscape
                 // A cut. If the colour table changes, the old frame (still on screen while the next file opens) would
                 // show in the new table's colours: cover it until the new video is there.
                 bool covered = false;
-                if (lutNew != lutHere)
+                if (lutNew != lutHere || spanNext != SpanShader)
                 {
                     covered = Cover();
-                    SetLut(lutNew);
+                    if (lutNew != lutHere) SetLut(lutNew);
+                    if (spanNext != SpanShader && !SetSpanShader(spanNext))
+                    {
+                        if (covered) Uncover();
+                        Start(next, false);
+                        Log("switched to " + next + " (restart)");
+                        if (IsMain) WidgetThemes.Kick();
+                        return;
+                    }
                 }
                 // tell the widgets only once the new frame is on screen, so they move together with the wallpaper
                 LoadAndWaitForFrame(next, nextFile, 2000);

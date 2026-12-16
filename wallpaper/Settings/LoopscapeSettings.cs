@@ -1456,17 +1456,30 @@ class SettingsForm : Form
         var missing = MissingList();
         if (styleAskId != null && (styleAskKind == "remove") != StyleInfo.OnDisk(styleAskId)) styleAskKind = styleAskId = null;   // (done meanwhile)
 
-        if (missing.Count > 1)
+        // (Loopscape says in wallstatus.txt how many wide versions its spanned monitors would fetch: "wide=<count> <bytes>")
+        int wideN = 0; long wideBytes = 0;
+        string wideV;
+        if (st.TryGetValue("wide", out wideV))
         {
-            long bytes = 0;
+            var wp = wideV.Split(' ');
+            if (wp.Length == 2) { int.TryParse(wp[0], out wideN); long.TryParse(wp[1], out wideBytes); }
+        }
+        if (missing.Count > 1 || wideN > 0)
+        {
+            long bytes = wideBytes;
             foreach (string s in missing) bytes += StyleInfo.SizeOf(s);
-            bool busy = missing.Any(s => { string x = DownloadState(s, state); return x != null && x != "Download failed"; });
+            bool busy = missing.Any(s => { string x = DownloadState(s, state); return x != null && x != "Download failed"; })
+                        || state.Contains("downloading wide ");
             var getAll = Button("Download all", delegate
             {
                 var r = Command("download all", false, "Loopscape isn't running");
-                if (r.Ok) { foreach (string s in missing) askedFor.Add(s); Say("Downloading " + missing.Count + " styles...", false); RebuildSoon(); }
+                if (r.Ok) { foreach (string s in missing) askedFor.Add(s); Say("Downloading...", false); RebuildSoon(); }
             });
-            Row(missing.Count + " not downloaded", bytes > 0 ? "About " + StyleInfo.MB(bytes) : null, getAll, busy ? "Downloading..." : null);
+            string wides = wideN + (wideN == 1 ? " wide version" : " wide versions");
+            string what = wideN == 0 ? missing.Count + " not downloaded"
+                        : missing.Count == 0 ? wides + " not downloaded"
+                        : missing.Count + (missing.Count == 1 ? " style and " : " styles and ") + wides + " not downloaded";
+            Row(what, bytes > 0 ? "About " + StyleInfo.MB(bytes) : null, getAll, busy ? "Downloading..." : null);
             if (busy) getAll.Enabled = false;
         }
         if (styleAskId != null) StyleAskRow(mode);
