@@ -71,12 +71,15 @@ static partial class Loopscape
     {
         var cfg = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         ReadIni(Path.Combine(Dir, "Loopscape.ini"), cfg);
-        var panel = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        try { ReadIni(Path.Combine(Res, "Settings.inc"), panel); } catch { }
+        // the wallpaper settings (Wallpaper.ini over Settings.inc: WallSettings.cs). One Wallpaper.ini holds wins even
+        // when empty (cleared in the settings window: the default), but an empty WallAlwaysAnimate still means
+        // "as Loopscape.ini says"
+        HashSet<string> wallHas;
+        var panel = ReadPanel(out wallHas);
         foreach (var k in PanelKeys)
         {
             string v;
-            if (panel.TryGetValue(k[0], out v) && v.Length > 0) cfg[k[1]] = v;
+            if (panel.TryGetValue(k[0], out v) && (v.Length > 0 || (wallHas.Contains(k[0]) && k[0] != "WallAlwaysAnimate"))) cfg[k[1]] = v;
         }
         // The style picked in the panel / tray (Settings.inc WallpaperMode) wins over Loopscape.ini: a single style, or
         // "rotate". A style that isn't on disk yet is still chosen: CurrentVideo() downloads it and plays something else
@@ -158,7 +161,7 @@ static partial class Loopscape
     static long ConfigStamp()
     {
         long s = 0;
-        foreach (string p in new[] { Path.Combine(Dir, "Loopscape.ini"), Path.Combine(Res, "Settings.inc") })
+        foreach (string p in new[] { Path.Combine(Dir, "Loopscape.ini"), Path.Combine(Res, "Settings.inc"), WallFile })
             try { if (File.Exists(p)) s = s * 31 + File.GetLastWriteTimeUtc(p).Ticks; } catch { }
         return s;
     }

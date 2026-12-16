@@ -157,8 +157,7 @@ static partial class Loopscape
         // what is chosen now: Loopscape.ini read fresh (Cfg belongs to the main loop)
         var ini = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         try { ReadIni(Path.Combine(Dir, "Loopscape.ini"), ini); } catch { }
-        var panel = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        try { ReadIni(Path.Combine(Res, "Settings.inc"), panel); } catch { }
+        var panel = ReadPanel();   // (the wallpaper settings: WallSettings.cs)
         string v, mode = panel.TryGetValue("WallpaperMode", out v) ? v.Trim().ToLowerInvariant() : "";
         bool rotating = mode.Length > 0 ? mode == "rotate" : (ini.TryGetValue("rotate", out v) && v.Trim().Length > 0);
         string single = mode.Length > 0 && mode != "rotate" ? mode
@@ -182,7 +181,6 @@ static partial class Loopscape
         // Same setting as Settings > Playback > Never pause: WallAlwaysAnimate in Settings.inc, which wins over
         // alwaysAnimate= in Loopscape.ini (where it lived before the panel had it). Saved to Settings.inc when the
         // widgets are installed, so the panel shows the change; the main loop picks it up through its settings reload.
-        string incPath = Path.Combine(Res, "Settings.inc");
         bool always = panel.TryGetValue("WallAlwaysAnimate", out v) && v.Trim().Length > 0 ? IsTrue(v)
                     : ini.TryGetValue("alwaysAnimate", out v) && IsTrue(v);
         var force = new System.Windows.Forms.ToolStripMenuItem("Never pause");
@@ -191,8 +189,8 @@ static partial class Loopscape
         force.Click += delegate
         {
             if (!always) userPaused = false;   // turning it on also resumes a paused wallpaper
-            if (File.Exists(incPath)) SetLine(incPath, "WallAlwaysAnimate", always ? "0" : "1", false);
-            else SetLine(Path.Combine(Dir, "Loopscape.ini"), "alwaysAnimate", always ? "false" : "true", true);
+            string err = SetWallKey("WallAlwaysAnimate", always ? "0" : "1");
+            if (err != null) Log("tray: couldn't save Never pause: " + err);
             Log("tray: always animate " + (always ? "off" : "on"));
         };
         menu.Items.Add(force);

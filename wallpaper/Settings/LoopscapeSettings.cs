@@ -419,7 +419,7 @@ partial class SettingsForm : Form
 
     void Reload()
     {
-        inc = Files.ReadPairs(Files.Inc);
+        inc = Files.ReadPanel();   // (the wallpaper settings from Wallpaper.ini)
         ini = Files.ReadPairs(Files.Ini);
         searchIndex = null;   // (pages may read differently now)
     }
@@ -432,7 +432,7 @@ partial class SettingsForm : Form
             Files.Inc, Files.Ini, Path.Combine(Files.State, "wallstatus.txt"), Path.Combine(Files.State, "wallscreens.txt"), Path.Combine(Files.State, "updatestatus.txt"),
             Path.Combine(Files.State, "weathernow.txt"), Path.Combine(Files.State, "weatherdns.txt"),
             Path.Combine(Files.Res, "Profile1.ini"), Path.Combine(Files.Res, "Profile2.ini"), Path.Combine(Files.Res, "Profile3.ini"),
-            Path.Combine(Files.Res, "ColorSets.txt"), Path.Combine(Files.Colors, "colors.txt"), Files.Styles });
+            Path.Combine(Files.Dir, "ColorSets.txt"), Path.Combine(Files.Colors, "colors.txt"), Files.Wall, Files.Styles });
     }
     // Each watched file's date, read once a second for both the page and the accent colour (Poll)
     Dictionary<string, long> ReadStamps()
@@ -463,7 +463,7 @@ partial class SettingsForm : Form
     int accentTries;
     void UpdateAccent(Dictionary<string, long> now, bool force)
     {
-        string sig = now[Path.Combine(Files.State, "wallstatus.txt")] + "|" + now[Files.Inc] + "|" + now[Files.Ini] + "|" +
+        string sig = now[Path.Combine(Files.State, "wallstatus.txt")] + "|" + now[Files.Inc] + "|" + now[Files.Wall] + "|" + now[Files.Ini] + "|" +
                      now[Path.Combine(Files.Colors, "colors.txt")];
         if (!force && sig == accentStamps && (accentStill == null || Files.Stamp(accentStill) == accentStillStamp)) return;
         string style = PlayingStyle(), still = style.Length > 0 ? StillOf(style) : null;
@@ -516,7 +516,7 @@ partial class SettingsForm : Form
     // Loopscape.ini plays (Updates.cs SaveWallpaperModeInIni): a rotation, or one video
     string WallMode()
     {
-        if (File.Exists(Files.Inc)) return Inc("WallpaperMode", "rotate");
+        if (inc.ContainsKey("WallpaperMode")) return Inc("WallpaperMode", "rotate");
         if (IniValue("rotate", "").Length > 0) return "rotate";
         string name = Path.GetFileNameWithoutExtension(IniValue("video", ""));
         return name.Length == 0 ? "rotate" : name.Equals("loop", StringComparison.OrdinalIgnoreCase) ? "gradient" : name.ToLowerInvariant();
@@ -538,7 +538,7 @@ partial class SettingsForm : Form
 
     bool Settle(Reply r, string where, string key, string value)
     {
-        string path = where == "panel" ? Files.Inc : Files.Ini;
+        string path = where != "panel" ? Files.Ini : Files.IsWallKey(key) ? Files.Wall : Files.Inc;
         switch (r.Outcome)
         {
             case Outcome.Ok:
@@ -551,7 +551,7 @@ partial class SettingsForm : Form
                 break;
             case Outcome.Absent:
                 if (key == null) break;
-                string err = Files.SetLine(path, key, value, where != "panel");
+                string err = Files.Locked(() => Files.SetLine(path, key, value, where == "ini"));
                 if (err == null)
                 {
                     // a widget shown or hidden: Loopscape would tell Rainmeter, so do it here
@@ -1702,7 +1702,7 @@ partial class SettingsForm : Form
     // (<style>-<option>.png). The choice is WallColors ("halftone:ember,riso:original,..."): every style is written, so
     // it always wins over colors= in Loopscape.ini. Custom colours are in the option's name, as hex codes in
     // ColorVariants.cs's order ("moon:custom-070402-6b3f1a-ffe3a8"); WallCustomColors keeps each style's last custom
-    // colours, so picking a preset doesn't lose them. Saved colour sets are in @Resources\ColorSets.txt.
+    // colours, so picking a preset doesn't lose them. Saved colour sets are in the data folder's ColorSets.txt.
 
     static readonly string[] ColorStyles = { "halftone", "riso", "moon", "code-rain" };
     class CustomInfo { public string[] Names; public int[] Swatch; public string Note; public string[] Original; }
@@ -2237,9 +2237,18 @@ partial class SettingsForm : Form
         return m;
     }
 
-    // ---- saved colour sets: @Resources\ColorSets.txt, style|custom-...|name ----
+    // ---- saved colour sets: ColorSets.txt in the data folder, style|custom-...|name ----
     // (not Settings.inc, so loading a profile keeps them; the window is the only one that writes this file)
-    string SetsPath { get { return Path.Combine(Files.Res, "ColorSets.txt"); } }
+    // (in the data folder, so they work without the widgets; they used to be in @Resources: copied over once)
+    string SetsPath
+    {
+        get
+        {
+            string path = Path.Combine(Files.Dir, "ColorSets.txt"), old = Path.Combine(Files.Res, "ColorSets.txt");
+            try { if (!File.Exists(path) && File.Exists(old)) File.Copy(old, path); } catch { }
+            return path;
+        }
+    }
 
     List<string[]> ReadSets()
     {

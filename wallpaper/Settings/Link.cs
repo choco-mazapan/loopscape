@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -163,6 +163,34 @@ static class Files
     public static readonly string State = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Loopscape");
     public static readonly string Res = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), @"Rainmeter\Skins\Loopscape\@Resources");
     public static readonly string Inc = Path.Combine(Res, "Settings.inc");
+    // the wallpaper's own settings (Loopscape's WallSettings.cs): they used to be in Settings.inc
+    public static readonly string Wall = Path.Combine(Dir, "Wallpaper.ini");
+    static readonly HashSet<string> WallKeyNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
+        "WallpaperMode", "WallExclude", "WallColors", "WallCustomColors", "WallRotateMinutes", "WallNight", "WallWeather",
+        "WallOnBattery", "WallPauseCovered", "WallAlwaysAnimate", "WallPlaylist" };
+    public static bool IsWallKey(string key)
+    {
+        return key != null && (WallKeyNames.Contains(key) || System.Text.RegularExpressions.Regex.IsMatch(key, "^WallPlaylist([1-9]|1[0-9]|20)$", System.Text.RegularExpressions.RegexOptions.IgnoreCase));
+    }
+    // Settings.inc, with Wallpaper.ini's wallpaper settings over it (as Loopscape reads them)
+    public static Dictionary<string, string> ReadPanel()
+    {
+        var d = ReadPairs(Inc);
+        foreach (var kv in ReadPairs(Wall)) if (IsWallKey(kv.Key)) d[kv.Key] = kv.Value;
+        return d;
+    }
+    // The settings files are written one program at a time (the same lock as Loopscape's)
+    static readonly System.Threading.Mutex FilesMutex = new System.Threading.Mutex(false, @"Local\Loopscape-settings-files");
+    public static string Locked(Func<string> f)
+    {
+        bool mine = false;
+        try
+        {
+            try { mine = FilesMutex.WaitOne(5000); } catch (System.Threading.AbandonedMutexException) { mine = true; }
+            return f();
+        }
+        finally { if (mine) FilesMutex.ReleaseMutex(); }
+    }
     public static readonly string ExeDir = AppDomain.CurrentDomain.BaseDirectory;
 
     // key=value lines (an .ini or .inc, or wallstatus.txt), last one wins; sections and comments are skipped
@@ -194,8 +222,10 @@ static class Files
     {
         try
         {
-            if (!File.Exists(path)) return "the file isn't there";
-            var lines = new List<string>(File.ReadAllLines(path));
+            // (Wallpaper.ini may not be there yet: Loopscape moves the rest over when it next starts)
+            bool wall = string.Equals(path, Wall, StringComparison.OrdinalIgnoreCase);
+            if (!File.Exists(path) && !wall) return "the file isn't there";
+            var lines = File.Exists(path) ? new List<string>(File.ReadAllLines(path)) : new List<string> { "; Loopscape's wallpaper settings" };
             bool done = false;
             for (int i = 0; i < lines.Count; i++)
                 if (lines[i].TrimStart('\uFEFF').StartsWith(key + "=", StringComparison.OrdinalIgnoreCase)) { lines[i] = key + "=" + value; done = true; }
@@ -248,7 +278,7 @@ static class Files
 
     public static void WriteWhole(string path, string text, Encoding enc)
     {
-        string tmp = path + ".new";
+        string tmp = path + "." + Process.GetCurrentProcess().Id + ".new";
         File.WriteAllText(tmp, text, enc);
         if (File.Exists(path)) File.Replace(tmp, path, null, true);
         else File.Move(tmp, path);

@@ -72,8 +72,7 @@ partial class SettingsForm
 
     bool PlayPlaylist(int n)
     {
-        // (a PC without the widgets has no Settings.inc: only Day & night, saved in Loopscape.ini by WallpaperMode)
-        if (File.Exists(Files.Inc) && !Set("panel", "WallPlaylist", n == 0 ? "" : n.ToString())) return false;
+        if (!Set("panel", "WallPlaylist", n == 0 ? "" : n.ToString())) return false;
         return Set("panel", "WallpaperMode", "rotate");
     }
 
@@ -338,7 +337,6 @@ partial class SettingsForm
             else PlayPlaylist(int.Parse(v));
             RebuildSoon();
         };
-        if (!File.Exists(Files.Inc)) { Row("Playlist", null, c, null); return; }   // (no widgets, no Settings.inc: nowhere to keep playlists)
         // the dropdown, and Edit beside it (the Playlists page)
         var open = Button("Edit", delegate { playlistEdit = 0; ForgetPlaylistAsks(); ShowPage("Playlists"); });
         open.Name = "btn:Wallpaper:Playlists";

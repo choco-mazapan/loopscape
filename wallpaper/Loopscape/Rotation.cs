@@ -402,7 +402,8 @@ static partial class Loopscape
         if (i < 0 && dir < 0) i = 0;   // not in the list (e.g. the gradient): "previous" lands on the last one
         string nextVid = group[((i + dir) % group.Count + group.Count) % group.Count];
         SetLine(Path.Combine(Dir, "Loopscape.ini"), "video", nextVid, true);
-        SetLine(Path.Combine(Res, "Settings.inc"), "WallpaperMode", StyleName(nextVid), false);
+        string err = SetWallKey("WallpaperMode", StyleName(nextVid));
+        if (err != null) Log("skip: couldn't save the wallpaper: " + err);
         Log("skip: " + StyleName(nextVid));
     }
 
@@ -439,7 +440,7 @@ static partial class Loopscape
     // Writes a settings file in one step: a temporary file beside it, then swapped in
     static void WriteWhole(string path, string text, Encoding enc)
     {
-        string tmp = path + ".new";
+        string tmp = path + "." + Process.GetCurrentProcess().Id + ".new";   // (its own: another program may be saving too)
         File.WriteAllText(tmp, text, enc);
         if (File.Exists(path)) File.Replace(tmp, path, null, true);
         else File.Move(tmp, path);
@@ -452,7 +453,6 @@ static partial class Loopscape
     {
         try
         {
-            if (!Directory.Exists(Res)) return;
             CurrentVideo();
             string state = battery ? (onBattery == "pause" ? "paused (on battery)" : onBattery == "static" ? "still image (on battery)" : "")
                                    : (covered ? "paused (window covers the desktop)" : "");

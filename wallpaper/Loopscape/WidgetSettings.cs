@@ -54,16 +54,13 @@ static partial class Loopscape
         {
             if (!PanelSettingKeys.Contains(key)) return "unknown setting " + key;
             string inc = Path.Combine(Res, "Settings.inc");
-            if (!File.Exists(inc))
+            if (IsWallKey(key))
             {
-                var pair = Array.Find(PanelKeys, p => p[0].Equals(key, StringComparison.OrdinalIgnoreCase));
-                string err;
-                if (key.Equals("WallpaperMode", StringComparison.OrdinalIgnoreCase)) err = SaveWallpaperModeInIni(value);
-                else if (pair != null) err = SetLineChecked(Path.Combine(Dir, "Loopscape.ini"), pair[1], value, true);
-                else return key + " needs the widgets' Settings.inc, which is missing";
+                string err = SetWallKey(key, value);   // (the wallpaper's own file: WallSettings.cs)
                 if (err != null) return err;
-                Log("settings window: " + key + "=" + value + " (Loopscape.ini)");
+                Log("settings window: " + key + "=" + value);
             }
+            else if (!File.Exists(inc)) return key + " needs the widgets, which aren't installed";
             else
             {
                 lock (SettingsFileGate)
@@ -295,8 +292,7 @@ static partial class Loopscape
         {
             try
             {
-                var inc = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                ReadIni(Path.Combine(Res, "Settings.inc"), inc);
+                var inc = ReadPanel();   // (widget and wallpaper settings both: WallSettings.cs)
                 foreach (var d in ProfileDefaults) if (!inc.ContainsKey(d[0])) inc[d[0]] = d[1];
                 if (!inc.ContainsKey("WallAlwaysAnimate")) inc["WallAlwaysAnimate"] = GetBool("alwaysAnimate", false) ? "1" : "0";
                 var keys = new List<string>(inc.Keys);
@@ -332,6 +328,16 @@ static partial class Loopscape
         if (!p.TryGetValue("Settings", out settings)) return "that profile has no settings";
         if (!p.TryGetValue("Views", out views)) views = new Dictionary<string, string>();
         var before = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        // its wallpaper settings into Wallpaper.ini (WallSettings.cs; only those it has: an older profile without
+        // playlists keeps the ones there are), the rest into Settings.inc
+        var wallPart = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var kv in settings) if (IsWallKey(kv.Key) && SettingValueOk(kv.Value)) wallPart[kv.Key] = kv.Value;
+        if (wallPart.Count > 0)
+        {
+            string werr = SetWallKeys(wallPart);
+            if (werr != null) return "the wallpaper settings weren't loaded: " + werr;
+        }
+        foreach (string k in wallPart.Keys) settings.Remove(k);
         lock (SettingsFileGate)
         {
             try

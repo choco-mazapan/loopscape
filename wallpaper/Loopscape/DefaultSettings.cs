@@ -1,4 +1,4 @@
-// Adds the settings a newer Loopscape introduced to the user's own files, keeping every value already there:
+﻿// Adds the settings a newer Loopscape introduced to the user's own files, keeping every value already there:
 //   %USERPROFILE%\Loopscape\Loopscape.ini                         (template: wallpaper\Loopscape.ini)
 //   Documents\Rainmeter\Skins\Loopscape\@Resources\Settings.inc   (template: rainmeter\Loopscape\@Resources\Settings.inc)
 // Both templates are compiled into Loopscape.exe (build\build.ps1, /resource), so the defaults always match this
@@ -21,6 +21,7 @@ static partial class Loopscape
 
     internal static void MergeDefaultSettings()
     {
+        MigrateWallSettings();   // (the wallpaper settings out of Settings.inc, once: WallSettings.cs)
         MergeTemplate("Loopscape.ini", Path.Combine(Dir, "Loopscape.ini"));
         // only where the widgets are installed (their @Resources folder exists)
         if (Directory.Exists(Res)) MergeTemplate("Settings.inc", Path.Combine(Res, "Settings.inc"));

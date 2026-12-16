@@ -23,7 +23,7 @@ static partial class Loopscape
     // widget buttons (wallcmd.txt) and the power-state testing aid (force-power.txt). Others in the same folders,
     // such as our log and the status files we write ourselves, don't wake us.
     static readonly HashSet<string> WakeFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
-        "Loopscape.ini", "force-power.txt", "Settings.inc", "wallnext.txt", "wallcmd.txt" };
+        "Loopscape.ini", "Wallpaper.ini", "force-power.txt", "Settings.inc", "wallnext.txt", "wallcmd.txt" };
 
     // A sleep or wake Windows told us about (two ways: SystemEvents' window message, and the direct callback below,
     // which doesn't depend on a window or a message thread). Live renderers get more time around them

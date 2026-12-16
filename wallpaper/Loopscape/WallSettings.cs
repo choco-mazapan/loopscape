@@ -1,0 +1,154 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+
+// ---------------- the wallpaper's own settings file ----------------
+// Wallpaper.ini in the data folder holds what the settings window and the tray set for the wallpaper (the style or
+// playlist, rotation, colours, pausing), so it works without the widgets. They used to live in the widgets'
+// Settings.inc: at start the ones there are copied over once (MigrateWallSettings), each key on its own, and left in
+// Settings.inc as they were (an older Loopscape still finds them). From then on Wallpaper.ini wins: readers take
+// Settings.inc, then Wallpaper.ini over it (ReadPanel).
+static partial class Loopscape
+{
+    static string WallFile { get { return Path.Combine(Dir, "Wallpaper.ini"); } }
+
+    static readonly HashSet<string> WallKeyNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
+        "WallpaperMode", "WallExclude", "WallColors", "WallCustomColors", "WallRotateMinutes", "WallNight", "WallWeather",
+        "WallOnBattery", "WallPauseCovered", "WallAlwaysAnimate", "WallPlaylist" };
+    static readonly Regex WallPlaylistKey = new Regex("^WallPlaylist([1-9]|1[0-9]|20)$", RegexOptions.IgnoreCase);
+    // A key that belongs in Wallpaper.ini (the playlists too: WallPlaylist1 ... WallPlaylist20)
+    static bool IsWallKey(string key) { return key != null && (WallKeyNames.Contains(key) || WallPlaylistKey.IsMatch(key)); }
+
+    // Settings files are written by Loopscape, the settings window (when Loopscape isn't running) and the installer's
+    // --merge-settings run: one at a time, across processes
+    static readonly Mutex SettingsFilesMutex = new Mutex(false, @"Local\Loopscape-settings-files");
+    static T WithSettingsFiles<T>(Func<T> f)
+    {
+        bool mine = false;
+        try
+        {
+            try { mine = SettingsFilesMutex.WaitOne(5000); } catch (AbandonedMutexException) { mine = true; }
+            lock (SettingsFileGate) return f();
+        }
+        finally { if (mine) SettingsFilesMutex.ReleaseMutex(); }
+    }
+
+    // Settings.inc, then Wallpaper.ini over it. wallHas: the keys Wallpaper.ini itself holds (an empty value there
+    // means "default", not "whatever Settings.inc or Loopscape.ini says")
+    static Dictionary<string, string> ReadPanel(out HashSet<string> wallHas)
+    {
+        var panel = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        try { ReadIni(Path.Combine(Res, "Settings.inc"), panel); } catch { }
+        var wall = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        try { ReadIni(WallFile, wall); } catch { }
+        wallHas = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var kv in wall)
+            if (IsWallKey(kv.Key)) { panel[kv.Key] = kv.Value; wallHas.Add(kv.Key); }
+        return panel;
+    }
+    static Dictionary<string, string> ReadPanel() { HashSet<string> unused; return ReadPanel(out unused); }
+
+    // Saves wallpaper settings in Wallpaper.ini (made, and moved over first, when it isn't there yet); null when done
+    static string SetWallKeys(IDictionary<string, string> values)
+    {
+        return WithSettingsFiles(delegate
+        {
+            try
+            {
+                string err = MigrateWallSettingsLocked();
+                if (err != null) return err;
+                var lines = new List<string>(File.ReadAllLines(WallFile));
+                foreach (var kv in values)
+                {
+                    if (!IsWallKey(kv.Key)) return "not a wallpaper setting: " + kv.Key;
+                    bool done = false;
+                    for (int i = 0; i < lines.Count; i++)
+                        if (lines[i].TrimStart('﻿').StartsWith(kv.Key + "=", StringComparison.OrdinalIgnoreCase)) { lines[i] = kv.Key + "=" + kv.Value; done = true; }
+                    if (!done) lines.Add(kv.Key + "=" + kv.Value);
+                }
+                WriteWhole(WallFile, string.Join("\r\n", lines.ToArray()) + "\r\n", new UTF8Encoding(false));
+                return null;
+            }
+            catch (Exception e) { return e.Message; }
+        });
+    }
+    static string SetWallKey(string key, string value)
+    {
+        return SetWallKeys(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { { key, value } });
+    }
+
+    // The move from Settings.inc, at start and before the first write. Done once (Migrated=1); a key Wallpaper.ini
+    // already has (set by the settings window before Loopscape ever ran) is kept. Null when done or nothing to do.
+    static string MigrateWallSettings() { return WithSettingsFiles(MigrateWallSettingsLocked); }
+    static string MigrateWallSettingsLocked()
+    {
+        try
+        {
+            var wall = new List<string>();
+            var has = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (File.Exists(WallFile))
+            {
+                // (read strictly: a file that can't be read now must not be taken for an empty one)
+                foreach (string raw in File.ReadAllLines(WallFile))
+                {
+                    wall.Add(raw);
+                    var m = Regex.Match(raw.TrimStart('﻿'), @"^\s*([A-Za-z0-9_]+)\s*=");
+                    if (m.Success) has.Add(m.Groups[1].Value);
+                }
+                if (has.Contains("Migrated")) return null;
+            }
+            else wall.Add("; Loopscape's wallpaper settings (the settings window and the tray write them)");
+
+            var from = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            string inc = Path.Combine(Res, "Settings.inc");
+            if (File.Exists(inc))
+                foreach (string raw in File.ReadAllLines(inc))
+                {
+                    var m = Regex.Match(raw.TrimStart('﻿'), @"^\s*([A-Za-z0-9_]+)\s*=(.*)$");
+                    if (m.Success && IsWallKey(m.Groups[1].Value)) from[m.Groups[1].Value] = m.Groups[2].Value.Trim();
+                }
+            else
+            {
+                // No widgets: what the tray and the settings window saved into Loopscape.ini instead (the PanelKeys
+                // names), and the wallpaper from its video / rotate keys
+                var ini = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                string iniPath = Path.Combine(Dir, "Loopscape.ini");
+                if (File.Exists(iniPath)) { File.ReadAllLines(iniPath); ReadIni(iniPath, ini); }
+                string v;
+                foreach (var k in PanelKeys)
+                    if (ini.TryGetValue(k[1], out v) && v.Length > 0)
+                        from[k[0]] = k[0] == "WallPauseCovered" ? (IsTrue(v) ? "1" : "0") : v;
+                if (ini.TryGetValue("alwaysAnimate", out v) && v.Length > 0) from["WallAlwaysAnimate"] = IsTrue(v) ? "1" : "0";
+                string mode = ModeFromIni(ini);
+                if (mode != null) from["WallpaperMode"] = mode;
+            }
+            foreach (var kv in from)
+                if (!has.Contains(kv.Key)) { wall.Add(kv.Key + "=" + kv.Value); has.Add(kv.Key); }
+            wall.Add("Migrated=1");
+            WriteWhole(WallFile, string.Join("\r\n", wall.ToArray()) + "\r\n", new UTF8Encoding(false));
+            Log("wallpaper settings: " + from.Count + " moved to Wallpaper.ini");
+            return null;
+        }
+        catch (Exception e) { Log("wallpaper settings: not moved yet: " + e.Message); return e.Message; }
+    }
+
+    // The wallpaper Loopscape.ini plays, as a WallpaperMode: "rotate", a style's name, or null for a video of the
+    // user's own (Loopscape.ini keeps playing it) or nothing to say. The untouched first-run Loopscape.ini (the
+    // gradient, nothing rotating) counts as the rotation, Loopscape's own default.
+    static string ModeFromIni(Dictionary<string, string> ini)
+    {
+        string v;
+        if (ini.TryGetValue("rotate", out v) && v.Trim().Length > 0) return "rotate";
+        if (!ini.TryGetValue("video", out v) || v.Trim().Length == 0) return "rotate";
+        string video;
+        try { video = Path.GetFullPath(Environment.ExpandEnvironmentVariables(v.Trim())); } catch { return null; }
+        if (string.Equals(video, Path.GetFullPath(Path.Combine(Dir, "loop.mp4")), StringComparison.OrdinalIgnoreCase)) return "rotate";
+        string styles = Path.GetFullPath(Path.Combine(Dir, "styles"));
+        if (string.Equals(Path.GetDirectoryName(video), styles, StringComparison.OrdinalIgnoreCase))
+            return Path.GetFileNameWithoutExtension(video).ToLowerInvariant();
+        return null;
+    }
+}
