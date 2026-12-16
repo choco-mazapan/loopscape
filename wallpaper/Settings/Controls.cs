@@ -1728,3 +1728,99 @@ class DarkMenu : ContextMenuStrip
     }
 }
 
+
+// A message over the bottom of the page, in place of a status line: a problem stays until closed (×); a note that
+// something was done goes by itself after a few seconds (not while the mouse is on it). One at a time: a new one
+// takes the place of the last.
+class Toast : Control
+{
+    public bool Warn;
+    readonly System.Windows.Forms.Timer life = new System.Windows.Forms.Timer();
+    bool overClose;
+    public event Action Closed;
+    public Toast()
+    {
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+        Font = Theme.Body;
+        Visible = false;
+        TabStop = false;
+        AccessibleRole = AccessibleRole.Alert;
+        life.Tick += delegate { if (ClientRectangle.Contains(PointToClient(Cursor.Position))) return; Dismiss(); };
+    }
+    Rectangle CloseBox { get { int s = Theme.Px(24); return new Rectangle(Width - s - Theme.Px(8), (Height - s) / 2, s, s); } }
+
+    // Shows text; for a problem warn (it stays until closed)
+    public void Show(string text, bool warn)
+    {
+        Text = text; Warn = warn; AccessibleName = text;
+        int max = Parent == null ? Theme.Px(560) : Math.Min(Theme.Px(560), Parent.ClientSize.Width - Theme.Px(48));
+        int textW = max - Theme.Px(16 + 14 + 12 + 40);
+        var sz = TextRenderer.MeasureText(text, Font, new Size(textW, 1000), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
+        Size = new Size(sz.Width + Theme.Px(16 + 14 + 12 + 40), Math.Max(Theme.Px(44), sz.Height + Theme.Px(22)));
+        using (var p = Theme.Round(new Rectangle(0, 0, Width, Height), Theme.Px(8))) Region = new Region(p);
+        Place();
+        Visible = true;
+        BringToFront();
+        Invalidate();
+        life.Stop();
+        if (!warn) { life.Interval = 4000; life.Start(); }
+        AccessibilityNotifyClients(AccessibleEvents.NameChange, -1);
+    }
+    public void Dismiss()
+    {
+        life.Stop();
+        if (!Visible) return;
+        Visible = false;
+        if (Closed != null) Closed();
+    }
+    // bottom centre of what's under it (the page, in from its right edge for the scroll bar)
+    public void Place()
+    {
+        if (Parent == null || Under == null) return;
+        var r = Parent.RectangleToClient(Under.RectangleToScreen(Under.ClientRectangle));
+        Location = new Point(r.Left + (r.Width - Width) / 2, r.Bottom - Height - Theme.Px(16));
+    }
+    public Control Under;
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        Theme.Smooth(g);
+        g.Clear(Theme.Card);
+        var edge = new Rectangle(0, 0, Width - 1, Height - 1);
+        using (var p = Theme.Round(edge, Theme.Px(8)))
+        using (var pen = new Pen(Warn ? Theme.Warn : Theme.Stroke, Theme.Px(1))) g.DrawPath(pen, p);
+        // a mark: ! in a circle for a problem, a tick for a note
+        int d = Theme.Px(16), x = Theme.Px(16), y = (Height - d) / 2;
+        using (var pen = new Pen(Warn ? Theme.Warn : Theme.Accent, Theme.Px(1.6f)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+        {
+            g.DrawEllipse(pen, x, y, d, d);
+            if (Warn) { g.DrawLine(pen, x + d / 2f, y + d * 0.28f, x + d / 2f, y + d * 0.56f); g.DrawLine(pen, x + d / 2f, y + d * 0.74f, x + d / 2f, y + d * 0.75f); }
+            else g.DrawLines(pen, new[] { new PointF(x + d * 0.3f, y + d * 0.52f), new PointF(x + d * 0.45f, y + d * 0.67f), new PointF(x + d * 0.72f, y + d * 0.36f) });
+        }
+        var tr = new Rectangle(x + d + Theme.Px(12), 0, CloseBox.Left - (x + d + Theme.Px(12)) - Theme.Px(4), Height);
+        TextRenderer.DrawText(g, Text, Font, tr, Theme.Text, TextFormatFlags.VerticalCenter | TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
+        var c = CloseBox;
+        if (overClose) using (var p = Theme.Round(c, Theme.Px(4))) using (var b = new SolidBrush(Theme.Hover)) g.FillPath(b, p);
+        int k = Theme.Px(4);
+        using (var pen = new Pen(overClose ? Theme.Text : Theme.Sub, Theme.Px(1.4f)))
+        {
+            int cx = c.X + c.Width / 2, cy = c.Y + c.Height / 2;
+            g.DrawLine(pen, cx - k, cy - k, cx + k, cy + k);
+            g.DrawLine(pen, cx + k, cy - k, cx - k, cy + k);
+        }
+    }
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        bool o = CloseBox.Contains(e.Location);
+        if (o != overClose) { overClose = o; Cursor = o ? Theme.Hand : Cursors.Default; Invalidate(); }
+        base.OnMouseMove(e);
+    }
+    protected override void OnMouseLeave(EventArgs e) { if (overClose) { overClose = false; Invalidate(); } base.OnMouseLeave(e); }
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        if (e.Button == MouseButtons.Left && CloseBox.Contains(e.Location)) Dismiss();
+        base.OnMouseUp(e);
+    }
+    protected override void Dispose(bool disposing) { if (disposing) life.Dispose(); base.Dispose(disposing); }
+}

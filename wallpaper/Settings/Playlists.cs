@@ -174,7 +174,7 @@ partial class SettingsForm
             buttons.Add(new Label { Text = "✓ Playing", ForeColor = Theme.Accent, AutoSize = true, BackColor = Color.Transparent, Padding = new Padding(0, Theme.Px(6), 0, 0) });
         else if (playable)
         {
-            var play = Button("Play", delegate { if (PlayPlaylist(n)) { Say("Playing " + name, false); RebuildSoon(); } });
+            var play = Button("Play", delegate { if (PlayPlaylist(n)) RebuildSoon(); });
             play.Name = "playlist:play:" + n;
             play.AccessibleName = "Play " + name;
             buttons.Add(play);
@@ -207,7 +207,7 @@ partial class SettingsForm
         var acts = new List<FlatButton>();
         if (!playing && p.Count > 0)
         {
-            var play = Button("Play", delegate { if (PlayPlaylist(p.N)) { Say("Playing " + p.Name, false); RebuildSoon(); } });
+            var play = Button("Play", delegate { if (PlayPlaylist(p.N)) RebuildSoon(); });
             play.Primary = true;
             acts.Add(play);
         }

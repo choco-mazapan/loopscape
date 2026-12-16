@@ -80,7 +80,6 @@ partial class SettingsForm
             return;
         }
         gettingWidgets = true;
-        Say("Getting widgets...", false);
         RebuildSoon();
         var t = new Thread(delegate ()
         {

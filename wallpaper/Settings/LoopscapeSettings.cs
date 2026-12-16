@@ -204,7 +204,7 @@ partial class SettingsForm : Form
     ScrollBox content = new ScrollBox();   // (a scratch one stands in while the search reads every page: SearchIndex)
     readonly CaptionStrip caption = new CaptionStrip();
     readonly CaptionButton maxButton = new CaptionButton(CaptionButton.Kind.Maximize);
-    readonly Label status = new Label();
+    readonly Toast toast = new Toast();   // problems and things done, over the bottom of the page (no status line)
     readonly Dictionary<string, Control> navs = new Dictionary<string, Control>();
     readonly System.Windows.Forms.Timer poll = new System.Windows.Forms.Timer();
     readonly Dictionary<string, long> stamps = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
@@ -424,13 +424,8 @@ partial class SettingsForm : Form
         pageHost.Resize += delegate { fit(); };
         fit();
         content.BackColor = Theme.Back;
-        status.Dock = DockStyle.Bottom;
-        status.Height = Theme.Px(34);
-        status.Padding = new Padding(Theme.Px(24), 0, Theme.Px(12), 0);
-        status.TextAlign = ContentAlignment.MiddleLeft;
-        status.BackColor = Theme.Side;
-        status.ForeColor = Theme.Sub;
-        status.AutoEllipsis = true;
+        toast.Under = pageHost;
+        pageHost.Resize += delegate { if (toast.Visible) toast.Place(); };
         // the title bar is the window's own (WndProc): a strip over the page, the sidebar running up to the top edge
         caption.Dock = DockStyle.Top;
         foreach (var b in new[] { new CaptionButton(CaptionButton.Kind.Minimize), maxButton, new CaptionButton(CaptionButton.Kind.Close) })
@@ -442,7 +437,7 @@ partial class SettingsForm : Form
         Deactivate += delegate { foreach (Control b in caption.Controls) b.Invalidate(); };
         Controls.Add(pageHost);
         Controls.Add(caption);
-        Controls.Add(status);
+        Controls.Add(toast);
         Controls.Add(side);
         BuildSide();
         Reload();
@@ -450,7 +445,7 @@ partial class SettingsForm : Form
 
         // Loopscape running? (it answers hello)
         var hi = link.Send("hello", true);
-        if (hi.Outcome == Outcome.Absent) { loopscapeAway = true; Say("Loopscape isn't running: changes apply when it starts", false); }
+        if (hi.Outcome == Outcome.Absent) { loopscapeAway = true; toldAway = true; Say("Loopscape isn't running: changes apply when it starts", false); }
         else if (hi.Outcome == Outcome.Error) Say(hi.Text, true);
 
         UpdateAccent(ReadStamps(), true);
@@ -680,10 +675,12 @@ partial class SettingsForm : Form
         Rebuild();
     }
 
+    // A toast: warn for a problem (it stays until closed), else a note that something was done (it goes by itself).
+    // Only what the page doesn't show by itself: no "Downloading..." while a tile says so.
     void Say(string text, bool warn)
     {
-        status.Text = text;
-        status.ForeColor = warn ? Theme.Warn : Theme.Sub;
+        if (string.IsNullOrEmpty(text)) return;
+        toast.Show(text, warn);
     }
 
     string Inc(string key, string def)
@@ -737,7 +734,7 @@ partial class SettingsForm : Form
                     if (where == "panel" && key.StartsWith("Show")) Files.ShowWidget(key.Substring(4), value == "1");
                     loopscapeAway = true;
                     Remember(where, key, value);
-                    Say("Saved: applies when Loopscape starts", false);
+                    if (!toldAway) { toldAway = true; Say("Loopscape isn't running: changes apply when it starts", false); }
                     return true;
                 }
                 Say("Couldn't save: " + err, true);
@@ -751,6 +748,7 @@ partial class SettingsForm : Form
         return false;
     }
 
+    bool toldAway;   // (said once a session, not at every change)
     void Remember(string where, string key, string value)
     {
         if (key == null) return;
@@ -1052,7 +1050,7 @@ partial class SettingsForm : Form
     Dictionary<string, List<string>> searchIndex;   // page -> each control's words, read when needed (SearchIndex)
     readonly System.Windows.Forms.Timer searchTimer = new System.Windows.Forms.Timer { Interval = 200 };
     readonly List<Control> found = new List<Control>();   // what's marked on the page shown, in page order
-    bool indexing, searchSaid;
+    bool indexing;
 
     void RunSearch()
     {
@@ -1093,14 +1091,6 @@ partial class SettingsForm : Form
         }
         if (searchBox != null)
             searchBox.AccessibleDescription = search.Length == 0 ? null : total == 0 ? "No matches" : total + (total == 1 ? " match" : " matches");
-        if (!announce && status.ForeColor == Theme.Warn && status.Text.Length > 0) return;
-        if (search.Length > 0)
-        {
-            Say(total == 0 ? "Nothing matches \"" + search + "\"."
-                : total + (total == 1 ? " match" : " matches") + (pages > 1 ? " on " + pages + " pages. Enter goes to the next one; Esc clears." : ". Esc clears."), false);
-            searchSaid = true;
-        }
-        else if (searchSaid) { Say("", false); searchSaid = false; }
     }
 
     // Every page laid out once, unseen, into a scratch panel, to read its words: labels, tile names and notes, buttons,
@@ -1730,7 +1720,7 @@ partial class SettingsForm : Form
         var next = Button("Next wallpaper", delegate
         {
             var r = Command("next", false, "Loopscape isn't running");
-            if (r.Ok) Say("Changing wallpaper...", false);
+            
         });
         next.Primary = true;
         // taller when the lines about it need the room (a rotation, what's next, paused)
@@ -1895,7 +1885,7 @@ partial class SettingsForm : Form
             var getAll = Button("Download all", delegate
             {
                 var r = Command("download all", false, "Loopscape isn't running");
-                if (r.Ok) { foreach (string s in missing) askedFor.Add(s); Say("Downloading...", false); RebuildSoon(); }
+                if (r.Ok) { foreach (string s in missing) askedFor.Add(s); RebuildSoon(); }
             });
             string wides = wideN + (wideN == 1 ? " wide version" : " wide versions");
             string what = wideN == 0 ? missing.Count + " not downloaded"
@@ -2043,7 +2033,7 @@ partial class SettingsForm : Form
             var get = Button("Download", delegate
             {
                 var r = Command("download " + id, false, "Loopscape isn't running");
-                if (r.Ok) { askedFor.Add(id); Say("Downloading " + name + "...", false); }
+                if (r.Ok) askedFor.Add(id);
                 done();
             });
             get.Primary = true;
@@ -2051,7 +2041,7 @@ partial class SettingsForm : Form
             buttons.Add(get);
             var play = Button("Download and play", delegate
             {
-                if (Set("panel", "WallpaperMode", id) && !loopscapeAway) Say("Downloading " + name + "...", false);
+                Set("panel", "WallpaperMode", id);
                 done();
             });
             play.AccessibleName = "Download and play " + name;
@@ -3069,7 +3059,7 @@ partial class SettingsForm : Form
             {
                 before = v;
                 if (v.Length > 0 && Inc("WeatherLocation", "city") != "city") Set("panel", "WeatherLocation", "city");
-                Say(v.Length > 0 ? "Weather for " + v : "", false);
+                
             }
         };
         city.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; saveCity(); RebuildSoon(); } };
@@ -3415,8 +3405,7 @@ partial class SettingsForm : Form
             hint = "Version " + st["latest"] + " is available" + (day != null ? ", checked " + day : "");
         Row(label, hint, Button(button, delegate
         {
-            if (Command("update", false, "Loopscape isn't running").Ok)
-                Say("Checking for updates...", false);
+            Command("update", false, "Loopscape isn't running");
         }), null);
         Setting("checkUpdates", "Check for updates every week", null,
                 new[] { "true", "On", "false", "Off" }, () => IniValue("checkUpdates", "false") == "true" ? "true" : "false",

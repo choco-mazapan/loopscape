@@ -450,7 +450,7 @@ partial class SettingsForm
                     Selected = cur == s, Faded = !here,
                 };
                 string id = s;
-                t.Click += delegate { if (cur != id && Set("ini", key, id)) { if (!here) Say("Downloading " + StyleInfo.Pretty(id) + "...", false); RebuildSoon(); } };
+                t.Click += delegate { if (cur != id && Set("ini", key, id)) RebuildSoon(); };
             }
             if (spanning && PanoramaStill(s, monitors.Max(m => m[0] + m[2]) - monitors.Min(m => m[0]), monitors.Max(m => m[1] + m[3]) - monitors.Min(m => m[1])) != null)
                 t.Badge = t.Badge ?? "Wide";
