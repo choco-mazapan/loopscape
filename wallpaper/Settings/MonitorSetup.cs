@@ -297,7 +297,7 @@ partial class SettingsForm
         content.Controls.Add(map);
         y = map.Bottom + Theme.Px(12);
 
-        Setting("spanMonitors", "Span across monitors", spanning ? "One wallpaper over all of them" : null, new[] { "true", "On", "false", "Off" },
+        Setting("spanMonitors", "Extend wallpaper", spanning ? "One wallpaper over all of them" : null, new[] { "true", "On", "false", "Off" },
                 () => spanning ? "true" : "false", v => Set("ini", "spanMonitors", v), null);
 
         // ---- what the picked monitor shows ----

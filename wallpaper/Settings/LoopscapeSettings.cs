@@ -1352,7 +1352,7 @@ partial class SettingsForm : Form
         Heading("Monitors");
         string span = IniValue("spanMonitors", "false").ToLowerInvariant();
         bool spanning = span == "true" || span == "1" || span == "yes";
-        Setting("spanMonitors", "Span across monitors", null, new[] { "true", "On", "false", "Off" },
+        Setting("spanMonitors", "Extend wallpaper", null, new[] { "true", "On", "false", "Off" },
                 () => spanning ? "true" : "false", v => Set("ini", "spanMonitors", v), null);
         MonitorsRow(monitors, spanning);   // (what each monitor shows: the Monitor setup page)
     }
