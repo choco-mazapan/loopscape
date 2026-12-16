@@ -630,6 +630,7 @@ partial class SettingsForm : Form
     }
 
     [DllImport("user32.dll")] static extern bool RedrawWindow(IntPtr hwnd, IntPtr rect, IntPtr region, uint flags);
+    [DllImport("user32.dll")] static extern bool RedrawWindow(IntPtr hwnd, ref RECT rect, IntPtr region, uint flags);
     [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr hwnd, int msg, IntPtr wParam, string lParam);
 
@@ -2421,6 +2422,7 @@ partial class SettingsForm : Form
     void LayoutSticky(int h)
     {
         if (stickyCard == null || stickyCard.IsDisposed) return;
+        Rectangle before = sticky.Bounds;
         sticky.SuspendLayout();
         sticky.Bounds = new Rectangle(0, 0, pageHost.ClientSize.Width - Theme.Px(14), h + Theme.Px(18));
         stickyCard.Size = new Size(width, h);
@@ -2438,7 +2440,16 @@ partial class SettingsForm : Form
         stickyKnob.Location = new Point(x0 + width / 2 - r, stickyCard.Bottom - r);
         stickyKnob.BringToFront();
         sticky.ResumeLayout();
-        sticky.Update();
+        if (sticky.Visible) RepaintSticky(Rectangle.Union(before, sticky.Bounds));
+    }
+
+    // The picture and rounded card change even inside their old bounds. Paint from their
+    // common host with the page so the rows uncovered by a shrinking bar are drawn too.
+    void RepaintSticky(Rectangle area)
+    {
+        if (!pageHost.IsHandleCreated) return;
+        var rect = new RECT { Left = area.Left, Top = area.Top, Right = area.Right, Bottom = area.Bottom };
+        RedrawWindow(pageHost.Handle, ref rect, IntPtr.Zero, 0x1 | 0x4 | 0x80 | 0x100);   // INVALIDATE | ERASE | ALLCHILDREN | UPDATENOW
     }
 
     // The circle: drawn on the bar's bottom edge, a grip in it
@@ -2532,7 +2543,11 @@ partial class SettingsForm : Form
             string key = string.Join("|", c.StickyInfo) + "|" + width + "|" + x0 + "|" + pageHost.ClientSize.Width;
             if (key != stickyFor) { MakeSticky(c.StickyInfo); stickyFor = key; }
         }
-        if (sticky.Visible != show) sticky.Visible = show;
+        if (sticky.Visible != show)
+        {
+            sticky.Visible = show;
+            if (!show) RepaintSticky(sticky.Bounds);
+        }
         // (over the page: a new page box comes in on top of it)
         if (show && pageHost.Controls.GetChildIndex(sticky) > pageHost.Controls.GetChildIndex(content)) { sticky.BringToFront(); slimBar.BringToFront(); }
     }
