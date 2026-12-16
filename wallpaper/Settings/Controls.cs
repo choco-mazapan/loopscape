@@ -2192,7 +2192,7 @@ class FrameTimer : IDisposable
         if (dead) return;
         dead = true; on = false;
         if (thread == null) { wake.Dispose(); ran.Dispose(); }
-        else { wake.Set(); ran.Set(); }   // (the thread frees them as it ends)
+        else try { wake.Set(); ran.Set(); } catch (ObjectDisposedException) { }   // (the thread frees them as it ends: it may have already)
     }
     void Run()
     {
@@ -2209,8 +2209,11 @@ class FrameTimer : IDisposable
             if (!waited || now - last < 2) Thread.Sleep(waited ? 2 : 8);
             last = sw.Elapsed.TotalMilliseconds;
             if (dead) break;
-            // the last step still running: the next is asked for the moment it's done (a step late rather than skipped)
-            if (posted) { ran.WaitOne(250); posted = false; if (dead) break; }
+            // the last step still running: waited for, and the next asked for at the refresh after it. (Asked for the
+            // moment it was done, a step was always waiting in the window's queue, and Windows hands a window what is
+            // queued that way before the mouse and keyboard: the wheel's notches waited until the glide had ended, and
+            // the page went on moving by itself after the wheel had stopped.)
+            if (posted) { ran.WaitOne(250); posted = false; if (dead) break; continue; }
             if (!on) continue;
             ran.Reset();   // (one left from a step already counted)
             posted = true;

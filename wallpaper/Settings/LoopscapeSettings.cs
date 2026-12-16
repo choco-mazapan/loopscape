@@ -257,15 +257,13 @@ partial class SettingsForm : Form
     static string[] Pages { get { return PageGroups.SelectMany(g => g).ToArray(); } }
 
     // A panel that scrolls without flicker
-    // The mouse wheel glides there instead of jumping (GlideTo); its own scroll bar is kept out of sight by the
-    // page's frame (pageHost), and SlimBar is drawn in its place
+    // The mouse wheel moves the page at once, by Windows' usual amount (no glide: a glide that fell behind the wheel
+    // went on moving after the wheel had stopped); its own scroll bar is kept out of sight by the page's frame
+    // (pageHost), and SlimBar is drawn in its place
     class ScrollBox : Panel
     {
-        readonly FrameTimer glide;   // (a step per screen refresh)
-        static readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
-        long lastTick;
-        float pos;
-        int target, dragTo = -1;
+        readonly FrameTimer glide;   // dragging the bar: a step per screen refresh
+        int dragTo = -1;
         [DllImport("user32.dll")] static extern bool RedrawWindow(IntPtr hwnd, IntPtr rect, IntPtr rgn, uint flags);
         [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam);
         // The page and everything on it painted off screen and shown whole (WS_EX_COMPOSITED): scrolling showed the
@@ -280,15 +278,8 @@ partial class SettingsForm : Form
             glide = new FrameTimer(this);
             glide.Tick += delegate
             {
-                if (dragTo >= 0) { int to = dragTo; dragTo = -1; glide.Stop(); SetOffset(to); return; }
-                // (by the time gone, not per tick: the timer's ticks come unevenly, and a fixed share per tick
-                // stuttered; about 90 ms to cover most of the way)
-                long now = clock.ElapsedTicks;
-                double dt = Math.Min(50, (now - lastTick) * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
-                lastTick = now;
-                pos += (target - pos) * (float)(1 - Math.Exp(-dt / 45.0));
-                if (Math.Abs(target - pos) < 0.75f) { pos = target; glide.Stop(); }
-                SetOffset((int)Math.Round(pos));
+                glide.Stop();
+                if (dragTo >= 0) { int to = dragTo; dragTo = -1; SetOffset(to); }
             };
         }
         // One step: the page moves, and everything it uncovers is drawn at once (each control drawing itself at its
@@ -314,19 +305,17 @@ partial class SettingsForm : Form
         public int Offset { get { return -AutoScrollPosition.Y; } }
         public int Range { get { return Math.Max(0, DisplayRectangle.Height - ClientSize.Height); } }
         float wheelRest;   // a wheel's part-steps not yet moved (a fine-turning wheel sends many small ones)
-        public void GlideTo(int y)
+        // the page moves there at once
+        public void ScrollTo(int y)
         {
-            // (from where a drag was going, when it hasn't got there yet)
-            if (dragTo >= 0) { SetOffset(dragTo); dragTo = -1; glide.Stop(); }
-            if (!glide.Enabled) { pos = Offset; lastTick = clock.ElapsedTicks; }
-            target = Math.Max(0, Math.Min(Range, y));
-            glide.Start();
+            StopGlide();   // (a drag step not shown yet is dropped: this is where the page goes)
+            SetOffset(y);
         }
         // dragging the bar: the page goes where it's dragged, once per tick however often the mouse moves
         public void JumpTo(int y) { dragTo = Math.Max(0, Math.Min(Range, y)); if (!glide.Enabled) glide.Start(); }
         public void StopGlide() { glide.Stop(); dragTo = -1; }
-        // a wheel turn: about 60 px a notch at the usual three lines (Windows' own lists move about that), on from
-        // where a glide is heading. Windows' "lines to scroll" setting makes it more or less.
+        // a wheel turn: about 60 px a notch at the usual three lines (Windows' own lists move about that). Windows'
+        // "lines to scroll" setting makes it more or less.
         public void Wheel(int delta)
         {
             int lines = SystemInformation.MouseWheelScrollLines;
@@ -337,7 +326,7 @@ partial class SettingsForm : Form
             int whole = (int)move;
             wheelRest = move - whole;
             if (whole == 0) return;
-            GlideTo((glide.Enabled && dragTo < 0 ? target : dragTo >= 0 ? dragTo : Offset) - whole);
+            ScrollTo((dragTo >= 0 ? dragTo : Offset) - whole);
         }
         protected override void WndProc(ref Message m)
         {
@@ -413,7 +402,7 @@ partial class SettingsForm : Form
             var t = Thumb();
             if (t.IsEmpty || e.Button != MouseButtons.Left) return;
             if (e.Y >= t.Top && e.Y < t.Bottom) { box.StopGlide(); grab = e.Y - t.Top; Capture = true; Invalidate(); }
-            else box.GlideTo(box.Offset + (e.Y < t.Top ? -1 : 1) * (int)(box.ClientSize.Height * 0.9));
+            else box.ScrollTo(box.Offset + (e.Y < t.Top ? -1 : 1) * (int)(box.ClientSize.Height * 0.9));
         }
         protected override void OnMouseMove(MouseEventArgs e)
         {
@@ -2258,7 +2247,7 @@ partial class SettingsForm : Form
         {
             var head = content.Controls["styles:head"];
             if (head == null) return;
-            content.GlideTo(TopOnPage(head) - Theme.Px(Space.S) - StickyCover());
+            content.ScrollTo(TopOnPage(head) - Theme.Px(Space.S) - StickyCover());
             var box = content.Controls["styles:search"];
             if (box != null) box.Focus();
         };
@@ -2566,7 +2555,7 @@ partial class SettingsForm : Form
         var nm = new Label { Text = info[0], Font = Theme.Body, ForeColor = Theme.Text, UseMnemonic = false, AutoEllipsis = true, AutoSize = false, BackColor = Color.Transparent };
         var sub = new Label { Text = "Playing · back to top", Font = Theme.Small, ForeColor = Theme.Sub, AutoSize = false, BackColor = Color.Transparent };
         // the picture and its name go back up to the big preview
-        foreach (Control k in new Control[] { card, pic, nm, sub }) { k.Cursor = Theme.Hand; k.Click += delegate { content.GlideTo(0); }; }
+        foreach (Control k in new Control[] { card, pic, nm, sub }) { k.Cursor = Theme.Hand; k.Click += delegate { content.ScrollTo(0); }; }
         card.Controls.Add(pic); card.Controls.Add(nm); card.Controls.Add(sub); card.Controls.Add(next);
         sticky.Controls.Add(card);
         var knob = new SizeKnob { Name = "sticky:size" };
@@ -3141,14 +3130,38 @@ partial class SettingsForm : Form
     static Font BigName { get { return Theme.Name; } }
 
     // A rounded card behind a group of controls
+    // Drawn once into a picture and shown again (as the tiles): at each step of a scroll every card in view is drawn,
+    // and filling a large rounded card smoothly each time made the page fall behind the wheel and keep moving after it
     class CardPanel : Panel
     {
+        Bitmap cache;
+        string cacheKey;
         public CardPanel() { DoubleBuffered = true; BackColor = Theme.Back; }
+        bool Opaque { get { return BackColor.A == 255; } }
+        protected override void OnPaintBackground(PaintEventArgs e) { if (!Opaque) base.OnPaintBackground(e); }
         protected override void OnPaint(PaintEventArgs e)
         {
-            Theme.Smooth(e.Graphics);
+            if (!Opaque) { Draw(e.Graphics); return; }
+            string key = Width + "x" + Height + "|" + BackColor.ToArgb() + "|" + Theme.Card.ToArgb() + "|" + Theme.Px(8);
+            if (cache == null || key != cacheKey)
+            {
+                if (cache != null) cache.Dispose();
+                cache = new Bitmap(Math.Max(1, Width), Math.Max(1, Height), System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+                using (var g = Graphics.FromImage(cache)) { g.Clear(BackColor); Draw(g); }
+                cacheKey = key;
+            }
+            e.Graphics.DrawImageUnscaled(cache, 0, 0);
+        }
+        void Draw(Graphics g)
+        {
+            Theme.Smooth(g);
             using (var p = Theme.Round(new Rectangle(0, 0, Width - 1, Height - 1), Theme.Px(8)))
-            using (var b = new SolidBrush(Theme.Card)) e.Graphics.FillPath(b, p);
+            using (var b = new SolidBrush(Theme.Card)) g.FillPath(b, p);
+        }
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && cache != null) { cache.Dispose(); cache = null; }
+            base.Dispose(disposing);
         }
     }
 
@@ -3248,13 +3261,36 @@ partial class SettingsForm : Form
         public string Style;   // no still on this PC: the style's preview's first frame, as the tiles show
         public bool Large;     // the big preview: a sharper picture (Thumbs' large ones)
         public PictureFrame() { SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.SupportsTransparentBackColor, true); BackColor = Color.Transparent; TabStop = false; }
+        // The picture scaled once to the frame and kept (scaling the big preview's large picture smoothly at every
+        // step of a scroll took longer than a frame); made again when the size or the picture changes
+        Bitmap cache;
+        Image cacheImg;
+        string cacheKey;
         protected override void OnPaint(PaintEventArgs e)
         {
-            Theme.Smooth(e.Graphics);
             // (large: the small one meanwhile, so it isn't blank while the big one loads)
             Image img = Large ? (Thumbs.Get(ImagePath, true) ?? Thumbs.Get(ImagePath)) : Thumbs.Get(ImagePath);
             if (img == null && Style != null && Previews.Has(Style)) img = Previews.First(Style);
-            Thumbs.DrawCover(e.Graphics, img, new Rectangle(0, 0, Width - 1, Height - 1), Theme.Px(Large ? 8 : 6), 255);
+            string key = Width + "x" + Height + "|" + Large + "|" + Theme.Px(Large ? 8 : 6);
+            if (cache == null || key != cacheKey || !ReferenceEquals(img, cacheImg))
+            {
+                if (cache != null) cache.Dispose();
+                // (see-through outside the rounded corners: what's behind shows there, as before)
+                cache = new Bitmap(Math.Max(1, Width), Math.Max(1, Height), System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+                using (var g = Graphics.FromImage(cache))
+                {
+                    Theme.Smooth(g);
+                    Thumbs.DrawCover(g, img, new Rectangle(0, 0, Width - 1, Height - 1), Theme.Px(Large ? 8 : 6), 255);
+                }
+                cacheKey = key;
+                cacheImg = img;
+            }
+            e.Graphics.DrawImageUnscaled(cache, 0, 0);
+        }
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && cache != null) { cache.Dispose(); cache = null; }
+            base.Dispose(disposing);
         }
     }
 
