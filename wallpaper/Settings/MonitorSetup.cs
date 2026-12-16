@@ -417,7 +417,7 @@ partial class SettingsForm
             AddText(monitors[at][2] + " × " + monitors[at][3], Theme.Sub);
             // Match monitor 1 | Any other style | Pick a style (a menu of the styles on this PC; pointing at one
             // shows it on the map)
-            var seg = new Segments(new[] { "Match monitor 1", "Any other style", "Pick a style ▾" },
+            var seg = new Segments(new[] { "Match monitor 1", "Any other wallpaper", "Pick a wallpaper ▾" },
                                    cur == "same" ? 0 : cur == "different" ? 1 : 2) { Name = "monitors:shows" };
             seg.Choose = (i, where) =>
             {

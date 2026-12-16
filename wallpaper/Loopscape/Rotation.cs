@@ -276,13 +276,13 @@ static partial class Loopscape
         MpvPlayer[] all;
         lock (Players) all = Players.ToArray();
         foreach (var p in all) if (p.Playing != null && StyleName(p.Playing) == name) return "it's playing";
-        if (StyleList("rotate").Count == 0 && StyleName(Get("video", "")) == name) return "it's the style you picked";
+        if (StyleList("rotate").Count == 0 && StyleName(Get("video", "")) == name) return "it's the wallpaper you picked";
         for (int m = 2; m <= 9; m++)
             if (Get("monitor" + m, "").Trim().ToLowerInvariant() == name) return "Monitor " + m + " shows it";
         foreach (string key in new[] { "rotate", "rotateDark" })
         {
             var list = StyleList(key, false);
-            if (list.Count == 1 && StyleName(list[0]) == name) return key == "rotate" ? "it's your last day style" : "it's your last night style";
+            if (list.Count == 1 && StyleName(list[0]) == name) return key == "rotate" ? "it's your last day wallpaper" : "it's your last night wallpaper";
         }
         try { File.Delete(file); }
         catch (Exception e) { Log("remove " + name + ": " + e.Message); return "it's in use"; }
@@ -328,7 +328,7 @@ static partial class Loopscape
         // (a playlist whose day styles aren't on this PC yet: its night styles meanwhile, day and night)
         if (vids.Count == 0 && StyleList("rotateDark").Count > 0) vids = StyleList("rotateDark");
         activeStyles = null; activeStep = 0;
-        if (vids.Count == 0) { Reason = "One style"; NextChange = ""; NextAt = null; return Available(single); }
+        if (vids.Count == 0) { Reason = "One wallpaper"; NextChange = ""; NextAt = null; return Available(single); }
         bool dark = IsDarkTime();
         bool sun; TimeSpan f, t; DarkWindow(out f, out t, out sun);
         Reason = dark ? "Night rotation" : "Day rotation";

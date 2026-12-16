@@ -91,13 +91,14 @@ static class StyleInfo
         { "nebula", new[] { "space" } }, { "rings", new[] { "space" } }, { "eclipse", new[] { "space" } },
         { "lake", new[] { "water" } }, { "shore", new[] { "water" } }, { "deepsea", new[] { "water" } } };
     // The tags offered as pills, in this order (status tags last)
-    public static readonly string[] TagOrder = { "light", "dark", "postcard", "rainy", "space", "water", "clouds", "retro", "pixel", "riso", "halftone", "custom", "downloaded", "not downloaded" };
+    public static readonly string[] TagOrder = { "light", "dark", "wide", "postcard", "rainy", "space", "water", "clouds", "retro", "pixel", "riso", "halftone", "custom", "downloaded", "not downloaded" };
     // A style's own tags (not the ones about this PC)
     public static List<string> LookTags(string s)
     {
         var t = new List<string>();
         if (Array.IndexOf(Day, s) >= 0 || s == "gradient") t.Add("light");
         if (Array.IndexOf(Night, s) >= 0) t.Add("dark");
+        if (Wide().Contains(s)) t.Add("wide");
         if (s.StartsWith("postcard", StringComparison.OrdinalIgnoreCase)) t.Add("postcard");
         string[] l;
         if (looks.TryGetValue(s, out l)) t.AddRange(l);
@@ -121,6 +122,29 @@ static class StyleInfo
 
     // Styles styles.json (beside Loopscape.exe) can download
     static HashSet<string> catalogue;
+    // The wallpapers with a wide version (one picture across monitors side by side): styles.json lists each as
+    // { "wide": <name>, "folder": "32x9-<height>p", ... }; one made on this PC counts too (styles\32x9-<h>p\<name>.mp4)
+    static HashSet<string> wide;
+    public static HashSet<string> Wide()
+    {
+        if (wide != null) return wide;
+        wide = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            string json = File.ReadAllText(Path.Combine(Files.ExeDir, "styles.json"));
+            foreach (Match m in Regex.Matches(json, "\"wide\"\\s*:\\s*\"([a-z0-9][a-z0-9-]{0,40})\""))
+                wide.Add(m.Groups[1].Value);
+        }
+        catch { }
+        try
+        {
+            foreach (string d in Directory.GetDirectories(Files.Styles, "32x9-*p"))
+                foreach (string f in Directory.GetFiles(d, "*.mp4")) wide.Add(Path.GetFileNameWithoutExtension(f));
+        }
+        catch { }
+        return wide;
+    }
+
     public static HashSet<string> Catalogue()
     {
         if (catalogue != null) return catalogue;
@@ -1711,8 +1735,8 @@ partial class SettingsForm : Form
         var nm = new Label { Text = name, Font = BigName, ForeColor = Theme.Text, AutoSize = true, MaximumSize = new Size(textW, 0), Location = new Point(tx, Theme.Px(14)), BackColor = Color.Transparent };
         int nameH = nm.GetPreferredSize(new Size(textW, 0)).Height;
         var lines = new List<string>();
-        // "One style" isn't shown: the Rotate switch below already says whether it's rotating
-        if (st.ContainsKey("reason") && st["reason"].Length > 0 && st["reason"] != "One style") lines.Add(st["reason"]);
+        // "One wallpaper" isn't shown: the Rotate switch below already says whether it's rotating
+        if (st.ContainsKey("reason") && st["reason"].Length > 0 && st["reason"] != "One style" && st["reason"] != "One wallpaper") lines.Add(st["reason"]);
         if (st.ContainsKey("next") && st["next"].Length > 0) lines.Add(st["next"]);
         if (st.ContainsKey("state") && st["state"].Length > 0) lines.Add(st["state"]);
         if (loopscapeAway) lines.Add("Loopscape isn't running");
@@ -1860,7 +1884,7 @@ partial class SettingsForm : Form
 
     void BuildStyles(string mode, string playing)
     {
-        Heading("Styles");
+        Heading("All wallpapers");
         var st = Files.ReadPairs(Path.Combine(Files.State, "wallstatus.txt"));
         string state = st.ContainsKey("state") ? st["state"] : "";
         var ex = Excluded();
@@ -1890,7 +1914,7 @@ partial class SettingsForm : Form
             string wides = wideN + (wideN == 1 ? " wide version" : " wide versions");
             string what = wideN == 0 ? missing.Count + " not downloaded"
                         : missing.Count == 0 ? wides + " not downloaded"
-                        : missing.Count + (missing.Count == 1 ? " style and " : " styles and ") + wides + " not downloaded";
+                        : missing.Count + (missing.Count == 1 ? " wallpaper and " : " wallpapers and ") + wides + " not downloaded";
             Row(what, bytes > 0 ? "About " + StyleInfo.MB(bytes) : null, getAll, busy ? "Downloading..." : null);
             if (busy) getAll.Enabled = false;
         }
@@ -1910,7 +1934,7 @@ partial class SettingsForm : Form
             BackColor = Theme.Card, ForeColor = Theme.Text, AccessibleName = "Search styles", Width = width,
             Location = new Point(x0, y + Theme.Px(4))
         };
-        search.HandleCreated += delegate { SendMessage(search.Handle, 0x1501, IntPtr.Zero, "Search styles or tags"); search.SelectionStart = search.Text.Length; };
+        search.HandleCreated += delegate { SendMessage(search.Handle, 0x1501, IntPtr.Zero, "Search wallpapers or tags"); search.SelectionStart = search.Text.Length; };
         search.KeyDown += (s, e) => { if (e.KeyCode == Keys.Escape && search.Text.Length > 0) { e.SuppressKeyPress = true; search.Clear(); } };
         content.Controls.Add(search);
         y = search.Bottom + Theme.Px(10);
@@ -1942,7 +1966,7 @@ partial class SettingsForm : Form
             tiles.Add(new KeyValuePair<Tile, string>(t, s));
             Thumbs.Get(t.ImagePath);   // (every picture starts loading now, not as it scrolls into view)
         }
-        var none = new Label { Text = "No styles match", ForeColor = Theme.Sub, AutoSize = true, Location = new Point(x0, y), BackColor = Color.Transparent };
+        var none = new Label { Text = "No wallpapers match", ForeColor = Theme.Sub, AutoSize = true, Location = new Point(x0, y), BackColor = Color.Transparent };
         content.Controls.Add(none);
         int top = y, gap = Theme.Px(12);
         int across = Math.Max(1, (width + gap) / (ts.Width + gap));
@@ -2306,7 +2330,7 @@ partial class SettingsForm : Form
         if (!styles.Contains(colorStyle)) colorStyle = styles[0];
 
         // the styles, as one row of small choices showing each in its chosen colours (what's below is for the one picked)
-        Heading("Style");
+        Heading("Wallpaper");
         var styleTiles = new List<Tile>();
         int across = Math.Max(4, styles.Count), gap = Theme.Px(12);
         var small = new Size(Math.Max(Theme.Px(130), (width - (across - 1) * gap) / across), Theme.Px(48));
@@ -2326,7 +2350,7 @@ partial class SettingsForm : Form
         bool isCustom = chosen.StartsWith("custom-");
 
         Heading(StyleInfo.Pretty(colorStyle) + " colours");
-        if (opts.Count == 0) AddText("Play this style once to see its colours", Theme.Sub);
+        if (opts.Count == 0) AddText("Play this wallpaper once to see its colours", Theme.Sub);
         var tiles = new List<Tile>();
         Size ts = TileSize(width >= Theme.Px(760) ? 4 : 3, false);
         foreach (var o in opts)
@@ -2750,7 +2774,7 @@ partial class SettingsForm : Form
         var allSets = ReadSets();
         var same = allSets.FirstOrDefault(s => s[0] == colorStyle && s[1] == id);
         if (same != null) same[2] = name;
-        else if (allSets.Count(s => s[0] == colorStyle) >= SetsMax) { Say("Up to " + SetsMax + " per style: delete one first", true); return true; }
+        else if (allSets.Count(s => s[0] == colorStyle) >= SetsMax) { Say("Up to " + SetsMax + " per wallpaper: delete one first", true); return true; }
         else allSets.Add(new[] { colorStyle, id, name });
         if (WriteSets(allSets)) Say("Saved as " + name, false);
         return true;
@@ -2771,7 +2795,7 @@ partial class SettingsForm : Form
         var save = m.Add("Save these colours...", delegate
         {
             if (ReadSets().Count(s => s[0] == colorStyle) >= SetsMax && !ReadSets().Any(s => s[0] == colorStyle && s[1] == CustomId(colors)))
-            { Say("Up to " + SetsMax + " per style: delete one first", true); return; }
+            { Say("Up to " + SetsMax + " per wallpaper: delete one first", true); return; }
             StartEntry("colorname", "btn:Colors:Saved colours  ▾");
             entryColors = CustomId(colors);
         });
@@ -2808,8 +2832,8 @@ partial class SettingsForm : Form
              new[] { "15", "15 minutes", "30", "30 minutes", "60", "1 hour", "120", "2 hours", "240", "4 hours" }, "60", null);
         // (sunset and the weather come from the weather widget's readings: with the widgets only)
         bool sun = widgets || Inc("WallNight", "fixed") == "sun";
-        Pick("WallNight", "Night styles", null, sun ? new[] { "fixed", NightHours(), "sun", "Sunset to sunrise" } : new[] { "fixed", NightHours() }, "fixed", null);
-        if (widgets) Toggle("WallWeather", "Match weather", "Rainy styles when it rains", "0", null);
+        Pick("WallNight", "Night wallpapers", null, sun ? new[] { "fixed", NightHours(), "sun", "Sunset to sunrise" } : new[] { "fixed", NightHours() }, "fixed", null);
+        if (widgets) Toggle("WallWeather", "Match weather", "Rainy wallpapers when it rains", "0", null);
         Heading("Pausing");
         Pick("WallOnBattery", "On battery", null, new[] { "pause", "Pause", "play", "Keep playing", "static", "Still image" }, "pause",
              always ? "Never pause is on" : null);
@@ -2856,11 +2880,11 @@ partial class SettingsForm : Form
     {
         Heading("Live drawing");
         string on = IniValue("liveStyles", "false").ToLowerInvariant();
-        Setting("liveStyles", "Live-drawn styles", "Sharper, uses more graphics power",
+        Setting("liveStyles", "Live-drawn wallpapers", "Sharper, uses more graphics power",
                 new[] { "true", "On", "false", "Off" }, () => on == "true" || on == "1" || on == "yes" ? "true" : "false",
                 v => Settle(link.Send("save live " + v, true), "ini", "liveStyles", v), null);
         var styles = LiveStyles();
-        if (styles.Count == 0) { AddText("No style on this PC can be drawn live yet.", Theme.Sub); return; }
+        if (styles.Count == 0) { AddText("No wallpaper on this PC can be drawn live yet.", Theme.Sub); return; }
         foreach (string name in styles)
         {
             string n = name;
@@ -3415,7 +3439,7 @@ partial class SettingsForm : Form
         var notices = Button("Open  ›", delegate { ShowPage("Notices"); });
         notices.AccessibleName = "Open notices";
         Row("Third-party notices", "mpv, Rainmeter, fonts, weather data", notices, null);
-        AddText("Loopscape's own styles are MIT licensed.", Theme.Sub);
+        AddText("Loopscape's own wallpapers are MIT licensed.", Theme.Sub);
 
         var credits = new List<string[]>();
         try

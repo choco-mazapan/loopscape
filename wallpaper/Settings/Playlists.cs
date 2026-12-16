@@ -94,7 +94,7 @@ partial class SettingsForm
     string Summary(Playlist p)
     {
         var parts = new List<string>();
-        if (p.Count == 0) parts.Add("No styles yet");
+        if (p.Count == 0) parts.Add("No wallpapers yet");
         if (p.Day.Count > 0) parts.Add(p.Day.Count + " day");
         if (p.Night.Count > 0) parts.Add(p.Night.Count + " night");
         if (p.Any.Count > 0) parts.Add(p.Any.Count + " any time");
@@ -126,7 +126,7 @@ partial class SettingsForm
         PageTitle("Playlists");
         int playing = PlayingPlaylist();
         string first = StyleInfo.Day.FirstOrDefault(StyleInfo.OnDisk) ?? StyleInfo.Night.FirstOrDefault(StyleInfo.OnDisk);
-        PlaylistCard(0, "Day & night", "Every style · Every " + EveryLabel(Inc("WallRotateMinutes", "60")).Replace("1 hour", "hour"),
+        PlaylistCard(0, "Day & night", "Every wallpaper · Every " + EveryLabel(Inc("WallRotateMinutes", "60")).Replace("1 hour", "hour"),
                      first, playing == 0, true);
         var lists = Playlists();
         foreach (var p in lists) PlaylistCard(p.N, p.Name, Summary(p), p.First, playing == p.N, p.Count > 0);
@@ -217,7 +217,7 @@ partial class SettingsForm
         int ax = 0;
         foreach (var b in acts) { b.Location = new Point(ax, 0); box.Controls.Add(b); ax += b.Width + Theme.Px(8); }
         box.Width = ax - Theme.Px(8);
-        Row(playing ? "Playing now" : p.Count == 0 ? "Add styles below" : "Not playing", null, box, null);
+        Row(playing ? "Playing now" : p.Count == 0 ? "Add wallpapers below" : "Not playing", null, box, null);
 
         if (entryFor == "playlist:name" && !indexing)
             EntryRow("New name", p.Name, 30, 220, "Rename", typed =>
@@ -269,8 +269,8 @@ partial class SettingsForm
         Setting("PlaylistOrder", "Order", null, new[] { "order", "In order", "shuffle", "Shuffle" }, () => p.Order,
                 v => { p.Order = v; return SavePlaylist(p); }, null);
 
-        Heading("Styles");
-        AddText(p.Count == 0 ? "Click a style to add it" : Summary(p).Split(new[] { " · Every" }, StringSplitOptions.None)[0], Theme.Sub);
+        Heading("Wallpapers");
+        AddText(p.Count == 0 ? "Click a wallpaper to add it" : Summary(p).Split(new[] { " · Every" }, StringSplitOptions.None)[0], Theme.Sub);
         StyleGrid(AllStyles(), (s, tags, ts) => PlaylistTile(p, s, tags, ts));
     }
 
