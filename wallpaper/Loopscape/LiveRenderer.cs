@@ -19,7 +19,7 @@ static partial class Loopscape
     //   - the renderer at live\loopscape-live.exe beside Loopscape.exe (liveRenderer=<path> in Loopscape.ini overrides)
     //   - the style hasn't failed live in this session, and no live start found the graphics chip unsuitable
     // liveArgs=... in Loopscape.ini is added to the renderer's command line (for testing).
-    // Colour options work as for the video: the renderer applies the same colour table (--lut, "set lut").
+    // Color options work as for the video: the renderer applies the same color table (--lut, "set lut").
     // Switches to and from a live style fade like the videos' (MpvPlayer.FadeToLive, FadeFromLive): the incoming side
     // starts by showing a still of what the window showed and fades it away.
     //
@@ -154,7 +154,7 @@ static partial class Loopscape
 
         LiveLaunch(Process proc, string style, string pipe, int epoch) { Proc = proc; Style = style; pipeName = pipe; Epoch = epoch; }
 
-        // lut: colour table ("" for the style's own colours); fadeFrom: a picture to show until a fade (null for none);
+        // lut: color table ("" for the style's own colors); fadeFrom: a picture to show until a fade (null for none);
         // speed: how fast it moves (LiveSpeedFor)
         public static LiveLaunch Start(string data, string style, IntPtr hwnd, string lut, string fadeFrom, double speed)
         {
@@ -215,7 +215,7 @@ static partial class Loopscape
         }
         volatile bool quitWanted;
 
-        // ---- one-off commands (colour table, fade, freeze), sent by the watcher between its pings ----
+        // ---- one-off commands (color table, fade, freeze), sent by the watcher between its pings ----
         class Request { public string Body, Reply; public bool Done; }
         readonly Queue<Request> requests = new Queue<Request>();
         bool requestsClosed;   // the watcher has ended: nothing more will be sent (under requests)

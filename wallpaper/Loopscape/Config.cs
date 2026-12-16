@@ -32,7 +32,7 @@ static partial class Loopscape
     public static readonly string Res = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), @"Rainmeter\Skins\Loopscape\@Resources");
     // Files shared with the widgets while we run, rewritten often: wallstyle.txt / wallstatus.txt (what we play),
     // wallnext.txt (touched to skip to the next style), wallcmd.txt (widget buttons), bgtheme.txt, moveto.txt and
-    // lines-*.txt (adaptive text colour), weathernow.txt (written by WeatherFetch.exe). They live in %LOCALAPPDATA%,
+    // lines-*.txt (adaptive text color), weathernow.txt (written by WeatherFetch.exe). They live in %LOCALAPPDATA%,
     // not in Documents, which OneDrive may sync: it would upload every change.
     public static readonly string State = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Loopscape");
     // Earlier versions kept those files in @Resources: delete the leftovers
@@ -71,12 +71,15 @@ static partial class Loopscape
     {
         var cfg = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         ReadIni(Path.Combine(Dir, "Loopscape.ini"), cfg);
-        var panel = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        try { ReadIni(Path.Combine(Res, "Settings.inc"), panel); } catch { }
+        // the wallpaper settings (Wallpaper.ini over Settings.inc: WallSettings.cs). One Wallpaper.ini holds wins even
+        // when empty (cleared in the settings window: the default), but an empty WallAlwaysAnimate still means
+        // "as Loopscape.ini says"
+        HashSet<string> wallHas;
+        var panel = ReadPanel(out wallHas);
         foreach (var k in PanelKeys)
         {
             string v;
-            if (panel.TryGetValue(k[0], out v) && v.Length > 0) cfg[k[1]] = v;
+            if (panel.TryGetValue(k[0], out v) && (v.Length > 0 || (wallHas.Contains(k[0]) && k[0] != "WallAlwaysAnimate"))) cfg[k[1]] = v;
         }
         // The style picked in the panel / tray (Settings.inc WallpaperMode) wins over Loopscape.ini: a single style, or
         // "rotate". A style that isn't on disk yet is still chosen: CurrentVideo() downloads it and plays something else
@@ -98,11 +101,11 @@ static partial class Loopscape
         ForgetStyleLists();   // the lists and the left-out styles may have changed
     }
 
-    // The colours picked per style ("colors" parsed once per LoadConfig: the players ask on every pass)
+    // The colors picked per style ("colors" parsed once per LoadConfig: the players ask on every pass)
     static volatile Dictionary<string, string> ColorPicks = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
     static readonly string StylesDirFull = Path.GetFullPath(Path.Combine(Dir, "styles"));
 
-    // The colour option picked for a video (ColorVariants), or null: only the styles in our styles folder have them
+    // The color option picked for a video (ColorVariants), or null: only the styles in our styles folder have them
     static string ColorOption(string video)
     {
         if (string.IsNullOrEmpty(video)) return null;
@@ -115,7 +118,7 @@ static partial class Loopscape
         return ColorPicks.TryGetValue(StyleName(video), out id) ? id : null;
     }
 
-    // The colour table mpv should use for a video: a full path, or "" for the video's own colours (also while the
+    // The color table mpv should use for a video: a full path, or "" for the video's own colors (also while the
     // table is still being made; the player picks it up once it is there)
     static string LutFor(string video)
     {
@@ -158,7 +161,7 @@ static partial class Loopscape
     static long ConfigStamp()
     {
         long s = 0;
-        foreach (string p in new[] { Path.Combine(Dir, "Loopscape.ini"), Path.Combine(Res, "Settings.inc") })
+        foreach (string p in new[] { Path.Combine(Dir, "Loopscape.ini"), Path.Combine(Res, "Settings.inc"), WallFile })
             try { if (File.Exists(p)) s = s * 31 + File.GetLastWriteTimeUtc(p).Ticks; } catch { }
         return s;
     }

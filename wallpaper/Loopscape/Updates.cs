@@ -115,30 +115,8 @@ static partial class Loopscape
     static void PickStyleNow(string name)
     {
         Log("tray: style " + name);
-        string inc = Path.Combine(Res, "Settings.inc");
-        if (File.Exists(inc)) SetLine(inc, "WallpaperMode", name, false);
-        else
-        {
-            string err = SaveWallpaperModeInIni(name);
-            if (err != null) Log("tray: couldn't save wallpaper: " + err);
-        }
+        string err = SetWallKey("WallpaperMode", name);
+        if (err != null) Log("tray: couldn't save wallpaper: " + err);
     }
 
-    // Without Settings.inc, the tray and settings window both pick a wallpaper through the video and rotation keys.
-    static string SaveWallpaperModeInIni(string name)
-    {
-        string ini = Path.Combine(Dir, "Loopscape.ini");
-        lock (SettingsFileGate)
-        {
-            if (name == "rotate")
-            {
-                string darkError = SetLineChecked(ini, "rotateDark", string.Join(",", KnownStyles(true).ToArray()), true);
-                if (darkError != null) return darkError;
-                return SetLineChecked(ini, "rotate", string.Join(",", KnownStyles(false).ToArray()), true);
-            }
-            string video = name == "gradient" ? Path.Combine(Dir, "loop.mp4") : Path.Combine(Dir, "styles", name + ".mp4");
-            string err = SetLineChecked(ini, "video", video, true);
-            return err ?? SetLineChecked(ini, "rotate", "", true);
-        }
-    }
 }

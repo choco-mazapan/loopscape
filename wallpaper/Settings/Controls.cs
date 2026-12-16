@@ -9,16 +9,36 @@ using System.IO;
 using System.Threading;
 using System.Windows.Forms;
 
-// The settings window's look: its colours, and the few controls drawn by hand (tiles, switches, buttons, colour chips)
+// ---- The window's design values: every size, gap and corner comes from these (at 100%, through Theme.Px) ----
+// Gaps and padding: one step of this scale, never a number of its own.
+static class Space
+{
+    public const int XS = 4, S = 8, M = 12, L = 16, XL = 24, XXL = 32, Huge = 48;
+}
+// Corners: small parts (buttons, fields, chips, tags) and cards (a group of rows, a tile, a toast).
+static class Radius
+{
+    public const int Control = 6, Card = 10;
+}
+// Heights: a row with one line, a row with a hint under it, and a control in a row.
+static class Size2
+{
+    public const int Row = 48, RowHint = 60, Control = 32, ControlWidth = 230;
+}
+
+// The settings window's look: its colors, and the few controls drawn by hand (tiles, switches, buttons, color chips)
 // so the window is dark all through and reads as one piece with the widgets.
+// Color roles: Back the page, Side the sidebar, Card a raised surface (a group of rows), Hover a control on one or
+// under the mouse, Line a hairline between rows, Text / Sub / Faint the three text levels, Accent the one color, Warn
+// a problem. Text styles: Title (a page's name), Head (a section, a card's name), Body, Small (a hint).
 static class Theme
 {
     public static readonly Color Back = Color.FromArgb(27, 29, 34);
     public static readonly Color Side = Color.FromArgb(20, 22, 26);
     public static readonly Color Card = Color.FromArgb(37, 40, 47);
     public static readonly Color Hover = Color.FromArgb(48, 52, 61);
-    // The accent follows the wallpaper (SetAccentFrom): the button, switch and selection colour. Blue until a picture
-    // gives one, and for a picture without a clear colour. Selected is a card tinted with it.
+    // The accent follows the wallpaper (SetAccentFrom): the button, switch and selection color. Blue until a picture
+    // gives one, and for a picture without a clear color. Selected is a card tinted with it.
     public static readonly Color DefaultAccent = Color.FromArgb(96, 146, 255);
     public static Color Accent = DefaultAccent;
     public static Color Selected = Mix(Card, DefaultAccent, 0.2f);
@@ -30,7 +50,7 @@ static class Theme
     // the edge of a field or an off switch: 3:1 on the page and on a card (WCAG's minimum for a control's outline)
     public static readonly Color Stroke = Color.FromArgb(106, 114, 128);
     public static readonly Color StrokeHot = Color.FromArgb(121, 131, 145);
-    // text on the accent colour (6:1; white on it is under 3:1), and a hint on a selected tile (5.9:1)
+    // text on the accent color (6:1; white on it is under 3:1), and a hint on a selected tile (5.9:1)
     public static readonly Color OnAccent = Color.FromArgb(20, 22, 26);
     public static readonly Color SubOnSelected = Color.FromArgb(188, 195, 207);
 
@@ -39,8 +59,8 @@ static class Theme
         return Color.FromArgb((int)(a.R + (b.R - a.R) * k), (int)(a.G + (b.G - a.G) * k), (int)(a.B + (b.B - a.B) * k));
     }
 
-    // The wallpaper's most colourful hue, made light enough for dark text on it (OnAccent at 6:1 or more) and for a
-    // ring on the dark cards. Null if the picture has no clear colour (then the blue stays). Returns whether it changed.
+    // The wallpaper's most colorful hue, made light enough for dark text on it (OnAccent at 6:1 or more) and for a
+    // ring on the dark cards. Null if the picture has no clear color (then the blue stays). Returns whether it changed.
     public static bool SetAccentFrom(Bitmap img)
     {
         Color c = DefaultAccent;
@@ -57,7 +77,7 @@ static class Theme
     }
     static Color? PickAccent(Bitmap img)
     {
-        // 12 hue buckets, each pixel weighted by how colourful it is (saturated, neither near black nor near white)
+        // 12 hue buckets, each pixel weighted by how colorful it is (saturated, neither near black nor near white)
         var weight = new float[12]; var r = new float[12]; var gr = new float[12]; var b = new float[12];
         float total = 0;
         const int nx = 16, ny = 9;
@@ -76,7 +96,7 @@ static class Theme
         if (total < 4 || weight[best] < 2) return null;   // a grey or nearly grey picture
         var avg = Color.FromArgb((int)(r[best] / weight[best]), (int)(gr[best] / weight[best]), (int)(b[best] / weight[best]));
         float h = avg.GetHue(), sat = Math.Max(0.45f, Math.Min(0.85f, avg.GetSaturation()));
-        // the lightest needed for 6:1 against OnAccent, no lighter than that unless the picture's own colour is
+        // the lightest needed for 6:1 against OnAccent, no lighter than that unless the picture's own color is
         for (float lt = Math.Max(0.55f, avg.GetBrightness()); lt <= 0.86f; lt += 0.01f)
         {
             var c = FromHsl(h, sat, lt);
@@ -106,7 +126,39 @@ static class Theme
         return (Math.Max(x, y) + 0.05) / (Math.Min(x, y) + 0.05);
     }
 
+    // A rectangle rounded at the top corners, the bottom ones, both or neither (rows that make up one card)
+    public static GraphicsPath RoundEnds(RectangleF r, float radius, bool top, bool bottom)
+    {
+        var p = new GraphicsPath();
+        float d = Math.Min(radius * 2, Math.Min(r.Width, r.Height));
+        if (top) { p.AddArc(r.X, r.Y, d, d, 180, 90); p.AddArc(r.Right - d, r.Y, d, d, 270, 90); }
+        else { p.AddLine(r.X, r.Y, r.Right, r.Y); }
+        if (bottom) { p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90); p.AddArc(r.X, r.Bottom - d, d, d, 90, 90); }
+        else { p.AddLine(r.Right, r.Bottom, r.X, r.Bottom); }
+        p.CloseFigure();
+        return p;
+    }
+
+    // Text's size as it draws: measured on a drawing surface (with none, GDI measures a bundled font wider than it
+    // draws, by about a letter on a line)
+    static readonly Graphics measurer = Graphics.FromHwnd(IntPtr.Zero);   // (the screen's: its DPI is the window's)
+    public static Size Measure(string text, Font font, TextFormatFlags flags)
+    {
+        return TextRenderer.MeasureText(measurer, text, font, Size.Empty, flags);
+    }
+
     public static float Scale = 1;
+    // The scale Windows draws this program's text at (its DPI when it started): fonts are in points, drawn at that
+    // DPI, so on a monitor at another scale (Scale) they're made bigger or smaller by the difference
+    public static float SystemScale = 1;
+    public static float Pt(float points) { return points * Scale / SystemScale; }
+    // Another scale (the window moved to a monitor at another one): the fonts made again; the dropdown's look fonts too
+    public static void Rescale(float scale)
+    {
+        Scale = scale;
+        lookFonts.Clear();
+        MakeFonts(WindowFont);
+    }
     public static int Px(float logical) { return (int)Math.Round(logical * Scale); }
 
     // Windows 11's ramp, in points at 96 dpi: body 10.5 (14 px), hints 9, group headings and the page title semibold
@@ -116,7 +168,7 @@ static class Theme
     // Retro: names, titles and headings in Doto's dots (big sizes only, its dots break up small); everything else in
     //   the pixel font Departure Mono (one weight, so bold text is the same font).
     // All from the skin's Fonts folder; Segoe UI if they aren't there.
-    public static Font Body, Small, Bold, Head, Title, Logo, Name;
+    public static Font Body, Small, Bold, Head, Title, Logo, Name, Lead;   // Lead: a page's opening sentence
     public static string WindowFont = "readable";
     public static void MakeFonts() { MakeFonts(Pref("windowfont.txt", "readable", "readable", "retro")); }
     public static bool SaveWindowFont(string look) { return SavePref("windowfont.txt", look); }
@@ -153,13 +205,30 @@ static class Theme
             brand = Bundled("SpaceGrotesk-Medium.ttf", "Space Grotesk Medium");
         }
         bool retro = WindowFont == "retro";
-        Body = read != null ? new Font(read, 10f) : new Font("Segoe UI", 10f);
-        Small = read != null ? new Font(read, 9f) : new Font("Segoe UI", 9f);
-        Bold = readBold != null ? new Font(readBold, 10f, readBold.IsStyleAvailable(FontStyle.Regular) ? FontStyle.Regular : FontStyle.Bold) : new Font("Segoe UI Semibold", 10f);
-        Head = brand != null ? new Font(brand, retro ? 16f : 11f) : new Font("Segoe UI Semibold", 10.5f);
-        Title = brand != null ? new Font(brand, retro ? 30f : 18f) : new Font("Segoe UI Semibold", 17f);
-        Logo = brand != null ? new Font(brand, retro ? 21f : 16f) : new Font("Segoe UI Semibold", 15f);
-        Name = brand != null ? new Font(brand, retro ? 21f : 15f) : new Font("Segoe UI Semibold", 14f);
+        Body = read != null ? new Font(read, Pt(10f)) : new Font("Segoe UI", Pt(10f));
+        Small = read != null ? new Font(read, Pt(9f)) : new Font("Segoe UI", Pt(9f));
+        Bold = readBold != null ? new Font(readBold, Pt(10f), readBold.IsStyleAvailable(FontStyle.Regular) ? FontStyle.Regular : FontStyle.Bold) : new Font("Segoe UI Semibold", Pt(10f));
+        Head = brand != null ? new Font(brand, Pt(retro ? 16f : 11f)) : new Font("Segoe UI Semibold", Pt(10.5f));
+        Title = brand != null ? new Font(brand, Pt(retro ? 30f : 18f)) : new Font("Segoe UI Semibold", Pt(17f));
+        Logo = brand != null ? new Font(brand, Pt(retro ? 21f : 16f)) : new Font("Segoe UI Semibold", Pt(15f));
+        Name = brand != null ? new Font(brand, Pt(retro ? 21f : 15f)) : new Font("Segoe UI Semibold", Pt(14f));
+        Lead = read != null ? new Font(read, Pt(retro ? 12f : 13f)) : new Font("Segoe UI", Pt(13f));
+    }
+
+    // A look's text font (heading: its heading font), whichever look the window has now: for the font dropdown
+    static readonly Dictionary<string, Font> lookFonts = new Dictionary<string, Font>();
+    public static Font LookFont(string look, bool heading)
+    {
+        string k = look + (heading ? ":h" : "");
+        Font f;
+        if (lookFonts.TryGetValue(k, out f)) return f;
+        FontFamily fam = look == "retro"
+            ? (heading ? Bundled("Doto-Black.ttf", "Doto Black") : Bundled("DepartureMono-Regular.ttf", "Departure Mono"))
+            : (heading ? Bundled("SpaceGrotesk-Medium.ttf", "Space Grotesk Medium") : Bundled("AtkinsonHyperlegibleNext-Regular.ttf", "Atkinson Hyperlegible Next"));
+        float size = heading ? (look == "retro" ? 16f : 12f) : look == "retro" ? 9.5f : 10.5f;
+        size = Pt(size);
+        f = fam != null ? new Font(fam, size) : new Font("Segoe UI", size);
+        return lookFonts[k] = f;
     }
 
     // A bundled font file, for this window only: GDI+ gets it from a private collection, and GDI (which
@@ -178,7 +247,7 @@ static class Theme
     {
         try
         {
-            string path = Path.Combine(Path.Combine(Files.Res, "Fonts"), file);
+            string path = Files.ResFile(Path.Combine("Fonts", file));
             if (!File.Exists(path)) return null;
             int before = bundled.Families.Length;
             bundled.AddFontFile(path);
@@ -279,21 +348,25 @@ static class Marks
     public static void Draw(Graphics g, string text, string q, Font font, Rectangle box, TextFormatFlags flags)
     {
         if (!Has(text, q) || box.Width <= 0 || box.Height <= 0) return;
-        var state = g.Save();
         try
         {
             foreach (Rectangle r in Spans(text, q, font, box, flags))
             {
                 var r2 = Rectangle.Intersect(r, box);
                 if (r2.Width <= 0 || r2.Height <= 0) continue;
-                g.SetClip(r2, CombineMode.Intersect);   // (within what's being painted)
-                using (var b = new SolidBrush(Back)) g.FillRectangle(b, r2);
-                // (TextRenderer ignores the clip unless told to keep it)
-                TextRenderer.DrawText(g, text, font, box, Fore, flags | TextFormatFlags.PreserveGraphicsClipping);
+                // (each within what's being painted, set afresh for each: narrowed to one, the next would be cut away)
+                var state = g.Save();
+                try
+                {
+                    g.SetClip(r2, CombineMode.Intersect);
+                    using (var b = new SolidBrush(Back)) g.FillRectangle(b, r2);
+                    // (TextRenderer ignores the clip unless told to keep it)
+                    TextRenderer.DrawText(g, text, font, box, Fore, flags | TextFormatFlags.PreserveGraphicsClipping);
+                }
+                finally { g.Restore(state); }
             }
         }
         catch { }
-        finally { g.Restore(state); }
     }
 
     // Where each q is, laid out as DrawText lays out text (near enough: the box is a little wider than the word)
@@ -396,6 +469,85 @@ class Drawn : Control
     protected override void OnMouseEnter(EventArgs e) { hot = true; Invalidate(); base.OnMouseEnter(e); }
     protected override void OnMouseLeave(EventArgs e) { hot = false; Invalidate(); base.OnMouseLeave(e); }
     protected override void OnEnabledChanged(EventArgs e) { Cursor = Enabled ? Theme.Hand : Cursors.Default; Invalidate(); base.OnEnabledChanged(e); }
+
+    // ---- what a screen reader is told (DrawnAccess): each kind says what it is and what state it's in, and its
+    // default action is a click. A control drawn in parts (the monitor map, a choice bar) lists them as children.
+    protected override AccessibleObject CreateAccessibilityInstance() { return new DrawnAccess(this); }
+    protected internal virtual AccessibleRole DefaultRole { get { return AccessibleRole.PushButton; } }
+    protected internal virtual AccessibleStates AccessStates() { return AccessibleStates.None; }
+    protected internal virtual string AccessValue() { return null; }
+    protected internal virtual string AccessAction() { return "Press"; }
+    protected internal virtual void AccessPress() { OnClick(EventArgs.Empty); }
+    // (its state changed: said again)
+    public void AccessChanged() { if (IsHandleCreated) AccessibilityNotifyClients(AccessibleEvents.StateChange, -1); }
+    protected internal virtual int PartCount() { return 0; }
+    protected internal virtual Rectangle PartBounds(int i) { return Rectangle.Empty; }
+    protected internal virtual string PartName(int i) { return null; }
+    protected internal virtual AccessibleRole PartRole { get { return AccessibleRole.RadioButton; } }
+    protected internal virtual AccessibleStates PartStates(int i) { return AccessibleStates.None; }
+    protected internal virtual void PartPress(int i) { }
+}
+
+class DrawnAccess : Control.ControlAccessibleObject
+{
+    readonly Drawn d;
+    public DrawnAccess(Drawn d) : base(d) { this.d = d; }
+    public override string Name { get { return d.AccessibleName ?? (d.Text ?? "").Replace("&&", "&"); } }
+    public override AccessibleRole Role { get { return d.AccessibleRole != AccessibleRole.Default ? d.AccessibleRole : d.DefaultRole; } }
+    public override AccessibleStates State
+    {
+        get
+        {
+            var s = base.State | d.AccessStates();
+            if (!d.Enabled) s |= AccessibleStates.Unavailable;
+            return s;
+        }
+    }
+    public override string Value { get { return d.AccessValue() ?? base.Value; } set { } }
+    public override string DefaultAction { get { return d.Enabled ? d.AccessAction() : null; } }
+    // (later, on its own thread, and only if it's still there and can be used)
+    public override void DoDefaultAction()
+    {
+        if (d.IsDisposed || !d.IsHandleCreated) return;
+        try { d.BeginInvoke((MethodInvoker)delegate { if (!d.IsDisposed && d.Enabled && d.Visible) d.AccessPress(); }); }
+        catch (InvalidOperationException) { }   // (gone meanwhile)
+    }
+    public override int GetChildCount() { return d.PartCount() > 0 ? d.PartCount() : base.GetChildCount(); }
+    public override AccessibleObject GetChild(int index) { return d.PartCount() > 0 ? (index >= 0 && index < d.PartCount() ? new PartAccess(d, this, index) : null) : base.GetChild(index); }
+    public override AccessibleObject HitTest(int x, int y)
+    {
+        if (d.IsDisposed || !d.IsHandleCreated) return null;
+        var p = d.PointToClient(new Point(x, y));
+        for (int i = 0; i < d.PartCount(); i++) if (d.PartBounds(i).Contains(p)) return new PartAccess(d, this, i);
+        return base.HitTest(x, y);
+    }
+}
+
+// One part of a drawn control (a monitor on the map, one choice of a bar)
+class PartAccess : AccessibleObject
+{
+    readonly Drawn d; readonly AccessibleObject parent; readonly int i;
+    public PartAccess(Drawn d, AccessibleObject parent, int i) { this.d = d; this.parent = parent; this.i = i; }
+    public override string Name { get { return i < d.PartCount() ? d.PartName(i) : null; } }
+    public override AccessibleRole Role { get { return d.PartRole; } }
+    public override AccessibleObject Parent { get { return parent; } }
+    public override Rectangle Bounds { get { return d.IsDisposed || !d.IsHandleCreated || i >= d.PartCount() ? Rectangle.Empty : d.RectangleToScreen(d.PartBounds(i)); } }
+    // (a picture's parts, as in the big preview, can't be picked)
+    public override AccessibleStates State { get { return (d.PartRole == AccessibleRole.Graphic ? AccessibleStates.ReadOnly : AccessibleStates.Focusable | AccessibleStates.Selectable) | d.PartStates(i); } }
+    public override string DefaultAction { get { return d.PartRole == AccessibleRole.Graphic ? null : "Press"; } }
+    public override void DoDefaultAction()
+    {
+        if (d.IsDisposed || !d.IsHandleCreated) return;
+        try { d.BeginInvoke((MethodInvoker)delegate { if (!d.IsDisposed && d.Enabled && d.Visible && i < d.PartCount()) d.PartPress(i); }); }
+        catch (InvalidOperationException) { }   // (gone meanwhile)
+    }
+    public override AccessibleObject Navigate(AccessibleNavigation n)
+    {
+        int c = d.PartCount();
+        if ((n == AccessibleNavigation.Next || n == AccessibleNavigation.Right || n == AccessibleNavigation.Down) && i + 1 < c) return new PartAccess(d, parent, i + 1);
+        if ((n == AccessibleNavigation.Previous || n == AccessibleNavigation.Left || n == AccessibleNavigation.Up) && i > 0) return new PartAccess(d, parent, i - 1);
+        return null;
+    }
 }
 
 // ---- the window's own title bar: a strip along the top you can drag, with minimize, maximize and close ----
@@ -456,9 +608,8 @@ class TopLabel : Label
 }
 
 // The sidebar's "Loopscape", drawn moving (Options > Window > Logo). It arrives as pixel rain: pixels fall and pile
-// up into the letters, which then turn into the chosen look (when the window opens, and again when the look or the
-// font changes). Wallpaper ink fills the letters with the
-// playing wallpaper's colours, left to right as they are on screen, drifting slowly. Sky window shows a small sky
+// up into the letters, which then turn into the chosen look (once, when the window opens). Wallpaper ink fills the letters with the
+// playing wallpaper's colors, left to right as they are on screen, drifting slowly. Sky window shows a small sky
 // through them that follows the clock: dawn, day, dusk and night, clouds by day and stars by night. Still is plain
 // text. It moves only while the window is in front (30 frames a second, this small box only); otherwise it holds
 // still. Clicks and drags go through to the window, as on the title bar.
@@ -598,9 +749,12 @@ class AnimatedLogo : Control
     List<float[]> drops;   // each: x, y where it lands, when it starts to fall, the height it falls from
     float dropSize;
 
-    void StartIntro() { introOn = true; intro.Reset(); }
+    // The rain plays once, as the window first opens: not when the sidebar is expanded later (a new logo) or the look
+    // changes. Opened with the sidebar narrow, there's no logo then, so none at all.
+    public static bool Opened;
+    void StartIntro() { if (Opened) return; introOn = true; intro.Reset(); }
     // From the start again (the window shows only once it is drawn: the rain starts as it comes on screen)
-    public void Replay() { StartIntro(); Run(); }
+    public void Replay() { StartIntro(); Opened = true; Run(); }
 
     List<float[]> Drops(GraphicsPath p)
     {
@@ -625,7 +779,7 @@ class AnimatedLogo : Control
         int a = (int)(255 * (1 - into));
         if (into > 0)
         {
-            // the look comes up from the sidebar colour, so it doesn't pop into the gaps between the pixels
+            // the look comes up from the sidebar color, so it doesn't pop into the gaps between the pixels
             PaintLook(g, p, t);
             if (a > 0)
                 using (var veil = new SolidBrush(Color.FromArgb(a, BackColor)))
@@ -679,7 +833,7 @@ class AnimatedLogo : Control
     }
     void StopRetry() { if (retry != null) { retry.Dispose(); retry = null; } }
 
-    // Five colours across the picture, left to right, lifted to read on the dark sidebar
+    // Five colors across the picture, left to right, lifted to read on the dark sidebar
     static Color[] Sample(Bitmap img)
     {
         const int n = 5;
@@ -868,10 +1022,11 @@ class CaptionButton : Drawn
     }
 }
 
-// A rounded button: Text, and Primary for the accent colour (Danger: red, for a delete)
+// A rounded button: Text, and Primary for the accent color (Danger: red, for a delete)
 class FlatButton : Drawn
 {
     public bool Primary, Danger;
+    public bool OnCard;   // on a card (the card's own color): a lighter grey, so it still shows as a button
     static readonly Color Red = Color.FromArgb(196, 43, 28), RedHot = Color.FromArgb(214, 58, 42);   // white on them: 5.6:1, 4.8:1
     public string Mark;   // a search: marked in its name (Marks)
     public FlatButton(string text)
@@ -887,8 +1042,11 @@ class FlatButton : Drawn
         var g = e.Graphics;
         Theme.Smooth(g);
         var r = new Rectangle(0, 0, Width - 1, Height - 1);
+        // (on a question's card, which is the Hover grey itself: a step lighter, or it would vanish into it)
+        Color grey = Parent != null && Parent.BackColor.ToArgb() == Theme.Hover.ToArgb() ? ControlPaint.Light(Theme.Hover, 0.3f) : Theme.Hover;
         Color fill = !Enabled ? Color.FromArgb(32, 34, 40) : Danger ? (hot ? RedHot : Red)
                    : Primary ? (hot ? ControlPaint.Light(Theme.Accent, 0.15f) : Theme.Accent)
+                   : OnCard ? (hot ? ControlPaint.Light(grey, 0.25f) : grey)
                    : hot ? Theme.Hover : Theme.Card;
         using (var p = Theme.Round(r, Theme.Px(6)))
         using (var b = new SolidBrush(fill)) g.FillPath(b, p);
@@ -941,7 +1099,7 @@ class Switch : Drawn
     {
         var g = e.Graphics;
         Theme.Smooth(g);
-        // As Windows 11 draws it: off, an outline with a grey knob; on, the accent colour with a dark knob
+        // As Windows 11 draws it: off, an outline with a grey knob; on, the accent color with a dark knob
         int f = Theme.Px(2);
         var r = new Rectangle(f, f, Width - 1 - 2 * f, Height - 1 - 2 * f);
         if (on)
@@ -956,7 +1114,7 @@ class Switch : Drawn
             using (var pen = new Pen(!Enabled ? Theme.Line : hot ? Theme.StrokeHot : Theme.Stroke, Theme.Px(1)))
             { g.FillPath(b, p); g.DrawPath(pen, p); }
         if (Focused && ShowFocusCues)
-            using (var p = Theme.Round(new Rectangle(0, 0, Width - 1, Height - 1), (Height - 1) / 2))
+            using (var p = Theme.Round(new Rectangle(Theme.Px(1), Theme.Px(1), Width - 1 - Theme.Px(2), Height - 1 - Theme.Px(2)), (Height - 1 - Theme.Px(2)) / 2))   // (inset: a pen on the edge is half cut off)
             using (var pen = new Pen(Color.White, Theme.Px(1.5f))) g.DrawPath(pen, p);
         int k = r.Height - Theme.Px(hot && Enabled ? 8 : 10);
         int inset = (r.Height - k) / 2;
@@ -973,14 +1131,27 @@ static class Thumbs
     static readonly Dictionary<string, Image> done = new Dictionary<string, Image>(StringComparer.OrdinalIgnoreCase);
     static readonly Dictionary<string, string> newest = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);   // path -> key
     static readonly HashSet<string> queued = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    static readonly Dictionary<string, int> failed = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);   // key -> when (tried again after a while: the file may have been busy)
     static readonly Dictionary<string, KeyValuePair<int, string>> dated = new Dictionary<string, KeyValuePair<int, string>>(StringComparer.OrdinalIgnoreCase);
     public static Control Owner;   // told to redraw when one is ready
+    public static Control Also;    // and this, outside it (the Wallpaper page's slim bar), when it shows
     public static Size Max = new Size(320, 180);
     static int redrawPending;   // pictures finishing together share one redraw
 
-    public static Image Get(string path)
+    public static Size LargeMax = new Size(1600, 900);
+    // Pictures made at another size (the scale changed): all made again as they're asked for; ones on their way are dropped
+    static int generation;   // (in each picture's key: one made for the old size is dropped when it's ready)
+    public static void Forget()
+    {
+        lock (done) { generation++; done.Clear(); newest.Clear(); largeKeys.Clear(); failed.Clear(); }
+    }   // the big preview's pictures (Large: a few kept)
+    static readonly List<string> largeKeys = new List<string>();   // the large ones kept, newest last
+    public static Image Get(string path) { return Get(path, false); }
+    // large: up to LargeMax rather than Max, for the Wallpaper page's big preview. Kept apart from the small ones.
+    public static Image Get(string path, bool large)
     {
         if (string.IsNullOrEmpty(path)) return null;
+        string kind = large ? "|L" : "";
         // the file's date (a picture made again under the same name gets a new key): asked at most once a second per
         // picture, not on every paint of every tile
         string key;
@@ -996,13 +1167,17 @@ static class Thumbs
                 dated[path] = new KeyValuePair<int, string>(t, key);
             }
         }
+        key += kind + "|g" + generation;
         lock (done)
         {
             Image img;
             if (done.TryGetValue(key, out img)) return img;
+            int when;
+            if (failed.TryGetValue(key, out when) && unchecked(t - when) < 5000) return null;
             if (!queued.Add(key)) return null;
-            newest[path] = key;
+            newest[path + kind] = key;
         }
+        Size max = large ? LargeMax : Max;
         ThreadPool.QueueUserWorkItem(delegate
         {
             Image small = null;
@@ -1012,7 +1187,7 @@ static class Thumbs
                     using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
                     using (var src = Image.FromStream(fs))
                     {
-                        float f = Math.Min(1f, Math.Min((float)Max.Width / src.Width, (float)Max.Height / src.Height));
+                        float f = Math.Min(1f, Math.Min((float)max.Width / src.Width, (float)max.Height / src.Height));
                         int w = Math.Max(1, (int)(src.Width * f)), h = Math.Max(1, (int)(src.Height * f));
                         var bmp = new Bitmap(w, h);
                         using (var g = Graphics.FromImage(bmp))
@@ -1028,16 +1203,34 @@ static class Thumbs
             {
                 queued.Remove(key);
                 string latest;
-                if (!newest.TryGetValue(path, out latest) || latest != key) return;   // a newer version was asked for meanwhile
-                // drop the older versions (whoever still draws one keeps it until it lets go)
+                if (!newest.TryGetValue(path + kind, out latest) || latest != key) { if (small != null) small.Dispose(); return; }   // a newer version was asked for meanwhile
+                if (small == null) { failed[key] = Environment.TickCount; return; }   // (not kept: asked again later)
+                failed.Remove(key);
+                // drop the older versions of the same size (whoever still draws one keeps it until it lets go)
                 var old = new List<string>();
-                foreach (string k in done.Keys) if (k != key && k.StartsWith(path + "|", StringComparison.OrdinalIgnoreCase)) old.Add(k);
+                foreach (string k in done.Keys)
+                    if (k != key && k.StartsWith(path + "|", StringComparison.OrdinalIgnoreCase) && k.EndsWith("|L") == large) old.Add(k);
                 foreach (string k in old) done.Remove(k);
                 done[key] = small;
+                // (only the last few large ones, each a few MB: enough for the big preview's three and the three it fades from)
+                if (large)
+                {
+                    largeKeys.Remove(key); largeKeys.Add(key);
+                    while (largeKeys.Count > 6) { done.Remove(largeKeys[0]); largeKeys.RemoveAt(0); }
+                }
             }
             var o = Owner;
             if (small != null && o != null && o.IsHandleCreated && Interlocked.Exchange(ref redrawPending, 1) == 0)
-                try { o.BeginInvoke((MethodInvoker)delegate { redrawPending = 0; o.Invalidate(true); }); } catch { redrawPending = 0; }
+                try
+                {
+                    o.BeginInvoke((MethodInvoker)delegate
+                    {
+                        redrawPending = 0; o.Invalidate(true); Tile.Warm(o);
+                        var a = Also;
+                        if (a != null && !a.IsDisposed && a.Visible) a.Invalidate(true);
+                    });
+                }
+                catch { redrawPending = 0; }
         });
         return null;
     }
@@ -1081,18 +1274,20 @@ static class Thumbs
     }
 }
 
-// A picture tile with a name under it: a wallpaper style, a colour option, a widget
+// A picture tile with a name under it: a wallpaper style, a color option, a widget
 class Tile : Drawn
 {
+    protected internal override AccessibleStates AccessStates() { return Selected ? AccessibleStates.Selected | AccessibleStates.Checked : AccessibleStates.None; }
+    protected internal override string AccessValue() { return Playing ? "Playing" : Badge; }
     public string ImagePath;
     public string Title, Note;
     public bool Selected, Faded, Struck;   // Struck: a style left out of the rotation (its picture in grey)
-    public bool Playing;        // the style on screen now: a "Playing" label in the accent colour
+    public bool Playing;        // the style on screen now: a "Playing" label in the accent color
     public string Badge;        // else a label of its own in that corner (a playlist's "Day", "Night", "Any time")
-    public string[] Swatches;   // hex colours drawn as dots on the picture
+    public string[] Swatches;   // hex colors drawn as dots on the picture
     public bool Compact;        // one line: a small picture with the name beside it (a choice that leads to more below)
     public string Mark;         // a search: marked in the name and the note (Marks)
-    public string Preview;      // a style whose preview plays under the mouse (Previews), for one not downloaded yet
+    public string Preview;      // a style not downloaded yet, with no still: its preview's first frame (Previews)
     // the text keeps the lift's shift (TextRenderer ignores the Graphics transform unless told)
     const TextFormatFlags Keep = TextFormatFlags.PreserveGraphicsTranslateTransform;
     public Tile(int w, int h) { Size = new Size(w, h); Font = Theme.Body; TabStop = true; }
@@ -1101,9 +1296,72 @@ class Tile : Drawn
     public static int TitleH { get { return Theme.Px(28); } }
     public static int NoteH { get { return Theme.Px(18); } }
 
+    // At rest a tile is drawn once into a picture and that is shown again (scrolling a page of tiles redraws them all
+    // at every step, and scaling their pictures each time made it lag); under the mouse it's drawn as it is
+    Bitmap cache;
+    Image cacheImg;
+    string cacheKey;
+    bool Cached { get { return !hot && Parent != null && Parent.BackColor.A == 255; } }
+    Image Picture(bool fetch = true)
+    {
+        Image img = Thumbs.Get(ImagePath);
+        if (img == null && Preview != null) img = fetch ? Previews.First(Preview) : Previews.FirstIfHere(Preview);   // no still on this PC: the preview's first frame
+        return img;
+    }
+    protected override void OnPaintBackground(PaintEventArgs e) { if (!Cached) base.OnPaintBackground(e); }
     protected override void OnPaint(PaintEventArgs e)
     {
-        var g = e.Graphics;
+        Image img = Compact ? null : Picture();
+        if (!Cached) { PaintTile(e.Graphics, img); return; }
+        Ready(img);
+        e.Graphics.DrawImageUnscaled(cache, 0, 0);
+    }
+    // Every tile on a page drawn ahead (when the page is made and as pictures arrive), so one scrolled into view
+    // only shows its picture: drawing it from nothing as it came in left the rows below behind, torn
+    public static void Warm(Control page)
+    {
+        if (page == null || page.IsDisposed) return;
+        foreach (Control c in page.Controls)
+        {
+            var t = c as Tile;
+            if (t != null && t.Visible && t.Cached) t.Ready(t.Compact ? null : t.Picture(false));   // (a style's preview is fetched only once it shows)
+        }
+    }
+    void Ready(Image img)
+    {
+        string key = string.Join("|", new[] { Width + "x" + Height, ImagePath, Title, Note, Badge, Mark, Selected + "" + Faded + Struck + Playing + Compact,
+                                              (Focused && ShowFocusCues) + "", Enabled + "", Parent.BackColor.ToArgb() + "",
+                                              Swatches == null ? "" : string.Join(",", Swatches), Font.Name + Font.Size,
+                                              Theme.Accent.ToArgb() + "/" + Theme.Selected.ToArgb() });   // (the accent follows the wallpaper)
+        // (a compact tile draws its small picture itself: that's the one to compare)
+        var shown = Compact ? Thumbs.Get(ImagePath) : img;   // (taken once: one arriving while it's drawn is drawn next time)
+        if (cache == null || key != cacheKey || !ReferenceEquals(shown, cacheImg))
+        {
+            if (cache != null) cache.Dispose();
+            // drawn on an opaque picture (GDI text leaves see-through holes in one with transparency), then copied
+            // once into the form the screen takes fastest: at each scroll step every tile in view is shown again
+            using (var made = new Bitmap(Math.Max(1, Width), Math.Max(1, Height), PixelFormat.Format24bppRgb))
+            {
+                using (var g = Graphics.FromImage(made))
+                {
+                    g.Clear(Parent.BackColor);
+                    PaintTile(g, img);
+                }
+                cache = new Bitmap(made.Width, made.Height, PixelFormat.Format32bppPArgb);
+                using (var g = Graphics.FromImage(cache)) { g.CompositingMode = CompositingMode.SourceCopy; g.DrawImageUnscaled(made, 0, 0); }
+            }
+            cacheKey = key;
+            cacheImg = shown;
+        }
+    }
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing && cache != null) { cache.Dispose(); cache = null; }
+        base.Dispose(disposing);
+    }
+
+    void PaintTile(Graphics g, Image img)
+    {
         Theme.Smooth(g);
         int pad = Theme.Px(6), rad = Theme.Px(8);
         // Under the mouse a picture tile lifts a little: it's drawn lift pixels higher over a soft shadow (at rest it
@@ -1122,7 +1380,7 @@ class Tile : Drawn
         if (Selected)
             using (var p = Theme.Round(new Rectangle(1, 1, Width - 3, Height - 3), rad))
             using (var pen = new Pen(Theme.Accent, Theme.Px(2))) g.DrawPath(pen, p);
-        else if (up)   // a thin edge in the accent colour
+        else if (up)   // a thin edge in the accent color
             using (var p = Theme.Round(new Rectangle(0, 0, Width - 1, Height - 1), rad))
             using (var pen = new Pen(Color.FromArgb(150, Theme.Accent), Theme.Px(1))) g.DrawPath(pen, p);
         // focus: its own ring inside, so it shows on the selected tile too
@@ -1149,13 +1407,6 @@ class Tile : Drawn
         }
         int textH = TitleH + (Note != null ? NoteH : 0);
         var pic = new Rectangle(pad, pad, Width - 2 * pad, Height - 2 * pad - textH);
-        Image img = Thumbs.Get(ImagePath);
-        if (Preview != null)
-        {
-            Image frame = hot ? Previews.Frame(Preview, Previews.Now) : null;
-            if (frame != null) { img = frame; Previews.Again(this); }
-            else if (img == null) img = Previews.First(Preview);   // no still on this PC: the preview's first frame
-        }
         Thumbs.DrawCover(g, img, pic, Theme.Px(5), Struck ? 90 : Faded ? 120 : 255, Struck);
         if (Swatches != null && Swatches.Length > 0)
         {
@@ -1196,16 +1447,31 @@ class Tile : Drawn
     protected override void OnKeyUp(KeyEventArgs e)
     {
         if (e.KeyCode == Keys.Enter || e.KeyCode == Keys.Space) OnClick(EventArgs.Empty);
-        else if (e.KeyCode == Keys.Apps && ContextMenuStrip != null) ContextMenuStrip.Show(this, new Point(Width / 2, Height / 2));
+        else if (e.KeyCode == Keys.Apps && EnsureMenu() != null) ContextMenuStrip.Show(this, new Point(Width / 2, Height / 2));
         base.OnKeyUp(e);
+    }
+    // The right-click menu, made when it's first opened: a page of tiles made each one's menu ahead, ~1 ms a tile,
+    // and seldom opened any
+    public Func<ContextMenuStrip> MenuMaker;
+    ContextMenuStrip EnsureMenu()
+    {
+        if (ContextMenuStrip == null && MenuMaker != null) { var make = MenuMaker; MenuMaker = null; ContextMenuStrip = make(); }
+        return ContextMenuStrip;
+    }
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == 0x007B) EnsureMenu();   // WM_CONTEXTMENU (a right-click, Shift+F10)
+        base.WndProc(ref m);
     }
 }
 
-// A colour chip (one of a style's custom colours) with its name under it
+// A color chip (one of a style's custom colors) with its name under it
 class Chip : Drawn
 {
     public Color Color = Color.Gray;
     public string Caption;
+    public override string ToString() { return Caption; }
+    protected internal override string AccessValue() { return Caption; }
     public string Mark;   // a search: marked in the caption (Marks)
     public Chip() { Size = new Size(Theme.Px(56), Theme.Px(64)); TabStop = true; Font = Theme.Small; }
     protected override void OnPaint(PaintEventArgs e)
@@ -1227,10 +1493,12 @@ class Chip : Drawn
     protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
 }
 
-// A tag to filter by (the Wallpaper page): a small rounded pill, in the accent colour while On
+// A tag to filter by (the Wallpaper page): a small rounded pill, in the accent color while On
 class TagPill : Drawn
 {
-    public bool On;
+    bool on;
+    public bool On { get { return on; } set { if (on == value) return; on = value; Invalidate(); AccessChanged(); } }
+    protected internal override AccessibleStates AccessStates() { return on ? AccessibleStates.Checked : AccessibleStates.None; }
     public TagPill(string text)
     {
         Text = text;
@@ -1263,7 +1531,96 @@ class TagPill : Drawn
     protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
 }
 
-// A drop-down list in the dark colours
+// A drop-down list in the dark colors
+// A one-line text box as tall as the dropdowns, its text (and the grey hint in an empty box) in the middle: a plain
+// TextBox is only as tall as its font, which puts this font's letters near its top. The extra room is the box's
+// frame (WM_NCCALCSIZE), drawn in its color with a thin border, so the box is otherwise an ordinary TextBox.
+class PadBox : TextBox
+{
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr GetWindowDC(IntPtr hwnd);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern int ReleaseDC(IntPtr hwnd, IntPtr dc);
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    struct RECT { public int Left, Top, Right, Bottom; }
+
+    public PadBox()
+    {
+        BorderStyle = BorderStyle.None;
+        AutoSize = false;
+        Height = Theme.Px(32);
+    }
+
+    // the text's line: as tall as the font's line, in the middle
+    int LineHeight { get { return TextRenderer.MeasureText("Ag", Font, new Size(1000, 1000), TextFormatFlags.NoPadding).Height; } }
+
+    void Reframe()
+    {
+        if (IsHandleCreated) SetWindowPos(Handle, IntPtr.Zero, 0, 0, 0, 0, 0x0027);   // NOSIZE|NOMOVE|NOZORDER|FRAMECHANGED
+    }
+    protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); Reframe(); }
+    protected override void OnSizeChanged(EventArgs e) { base.OnSizeChanged(e); Reframe(); }
+    protected override void OnFontChanged(EventArgs e) { base.OnFontChanged(e); Reframe(); }
+
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == 0x83 && m.WParam != IntPtr.Zero)   // WM_NCCALCSIZE: the client area, the text's line in the middle
+        {
+            var r = (RECT)System.Runtime.InteropServices.Marshal.PtrToStructure(m.LParam, typeof(RECT));
+            int line = Math.Min(LineHeight, r.Bottom - r.Top - 2);
+            // (a pixel lower than the middle of the line: capitals and small letters then sit about evenly about the
+            // box's middle, which reads as centred; the line's own middle leaves the capitals high)
+            int top = r.Top + (r.Bottom - r.Top - line) / 2 + Theme.Px(1);
+            r.Left += Theme.Px(7); r.Right -= Theme.Px(7);
+            r.Top = top; r.Bottom = top + line;
+            System.Runtime.InteropServices.Marshal.StructureToPtr(r, m.LParam, false);
+            m.Result = IntPtr.Zero;
+            return;
+        }
+        if (m.Msg == 0x84)   // WM_NCHITTEST: a click on the frame goes to the text
+        {
+            base.WndProc(ref m);
+            if ((int)m.Result != 0) m.Result = (IntPtr)1;   // HTCLIENT
+            return;
+        }
+        if (m.Msg == 0x85)   // WM_NCPAINT: the frame is all ours (Windows would paint it light first: a flash under the dark one)
+        {
+            PaintFrame();
+            m.Result = IntPtr.Zero;
+            return;
+        }
+        base.WndProc(ref m);
+        if (m.Msg == 0x86 || m.Msg == 0x7 || m.Msg == 0x8)   // NCACTIVATE, focus: the frame again
+            PaintFrame();
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
+    void PaintFrame()
+    {
+        if (!IsWindowVisible(Handle)) return;   // (its page's drawing is paused, as while the sidebar slides)
+        IntPtr dc = GetWindowDC(Handle);
+        if (dc == IntPtr.Zero) return;
+        try
+        {
+            using (var g = Graphics.FromHdc(dc))
+            {
+                var all = new Rectangle(0, 0, Width, Height);
+                var client = RectangleToScreen(ClientRectangle);
+                var origin = PointToScreen(Point.Empty);
+                var at = Parent != null ? Parent.PointToScreen(Location) : origin;
+                client.Offset(-at.X, -at.Y);
+                using (var back = new Region(all))
+                {
+                    back.Exclude(client);
+                    using (var b = new SolidBrush(BackColor)) g.FillRegion(b, back);
+                }
+                using (var pen = new Pen(Focused ? Theme.StrokeHot : Theme.Stroke)) g.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
+            }
+        }
+        finally { ReleaseDC(Handle, dc); }
+    }
+}
+
 class Choice : ComboBox
 {
     public Choice()
@@ -1293,8 +1650,8 @@ class Choice : ComboBox
         }
     }
 
-    // Windows draws a flat list's frame and arrow box in light colours: draw them again over it, dark, with a
-    // chevron, an outline that shows where the field is (3:1), and the accent colour while it has the focus
+    // Windows draws a flat list's frame and arrow box in light colors: draw them again over it, dark, with a
+    // chevron, an outline that shows where the field is (3:1), and the accent color while it has the focus
     bool over;
     protected override void OnMouseEnter(EventArgs e) { over = true; Invalidate(); base.OnMouseEnter(e); }
     protected override void OnMouseLeave(EventArgs e) { over = false; Invalidate(); base.OnMouseLeave(e); }
@@ -1380,6 +1737,8 @@ class Choice : ComboBox
         set { preview = value; int h = ItemHeight; DrawMode = value != null ? DrawMode.OwnerDrawVariable : DrawMode.OwnerDrawFixed; ItemHeight = h; }
     }
     public static int PreviewW { get { return Theme.Px(104); } }
+    // each choice's own font in the open list (the closed field keeps the window's)
+    public Func<int, Font> ItemFont;
     protected override void OnMeasureItem(MeasureItemEventArgs e)
     {
         if (preview != null) e.ItemHeight = Theme.Px(44);
@@ -1402,13 +1761,15 @@ class Choice : ComboBox
             r.Width -= PreviewW + Theme.Px(12);
         }
         r.X += Theme.Px(6);
-        TextRenderer.DrawText(e.Graphics, Items[e.Index].ToString(), Font, r, Enabled ? Theme.Text : Theme.Faint,
+        Font itemFont = Font;
+        if (ItemFont != null) { try { itemFont = ItemFont(e.Index) ?? Font; } catch { } }
+        TextRenderer.DrawText(e.Graphics, Items[e.Index].ToString(), itemFont, r, Enabled ? Theme.Text : Theme.Faint,
                               TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
-        Marks.Draw(e.Graphics, Items[e.Index].ToString(), mark, Font, r, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+        Marks.Draw(e.Graphics, Items[e.Index].ToString(), mark, itemFont, r, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
     }
 }
 
-// A slider in the window's colours: a thin rail filled in the accent colour up to the knob. Drag or click it, turn
+// A slider in the window's colors: a thin rail filled in the accent color up to the knob. Drag or click it, turn
 // the mouse wheel over it, or use the arrow keys, Page Up/Down, Home and End. Scroll fires on each change.
 class Slider : Drawn
 {
@@ -1523,7 +1884,7 @@ class Slider : Drawn
     }
 }
 
-// A menu in the dark colours
+// A menu in the dark colors
 class DarkMenu : ContextMenuStrip
 {
     public DarkMenu()
@@ -1554,7 +1915,7 @@ class DarkMenu : ContextMenuStrip
         public override Color SeparatorDark { get { return Theme.Line; } }
         public override Color SeparatorLight { get { return Theme.Card; } }
     }
-    // A small image of colour dots, for a menu item
+    // A small image of color dots, for a menu item
     public static Image Dots(string[] hex)
     {
         int d = Theme.Px(12);
@@ -1565,7 +1926,306 @@ class DarkMenu : ContextMenuStrip
             for (int i = 0; i < hex.Length; i++)
                 using (var b = new SolidBrush(Theme.Parse(hex[i]))) g.FillEllipse(b, i * (d + 2), 1, d, d);
         }
+        lock (made) made.Add(bmp);
         return bmp;
+    }
+    static readonly HashSet<Image> made = new HashSet<Image>();   // Dots' pictures: freed with the menu that shows them
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) FreeDots(Items);
+        base.Dispose(disposing);
+    }
+    static void FreeDots(ToolStripItemCollection items)
+    {
+        foreach (ToolStripItem i in items)
+        {
+            var mi = i as ToolStripMenuItem;
+            if (mi != null && mi.HasDropDownItems) FreeDots(mi.DropDownItems);
+            var img = i.Image;
+            bool mine;
+            lock (made) mine = img != null && made.Remove(img);
+            if (mine) { i.Image = null; img.Dispose(); }
+        }
     }
 }
 
+
+// A message over the bottom of the page, in place of a status line: a problem stays until closed (×); a note that
+// something was done goes by itself after a few seconds (not while the mouse is on it). One at a time: a new one
+// takes the place of the last.
+class Toast : Control
+{
+    public bool Warn;
+    readonly System.Windows.Forms.Timer life = new System.Windows.Forms.Timer();
+    bool overClose;
+    public event Action Closed;
+    public Toast()
+    {
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+        Font = Theme.Body;
+        Visible = false;
+        TabStop = false;
+        AccessibleRole = AccessibleRole.Alert;
+        life.Tick += delegate { if (ClientRectangle.Contains(PointToClient(Cursor.Position))) return; Dismiss(); };
+    }
+    Rectangle CloseBox { get { int s = Theme.Px(24); return new Rectangle(Width - s - Theme.Px(8), (Height - s) / 2, s, s); } }
+
+    // Shows text; for a problem warn (it stays until closed)
+    public void Show(string text, bool warn)
+    {
+        Text = text; Warn = warn; AccessibleName = text;
+        int max = Parent == null ? Theme.Px(560) : Math.Min(Theme.Px(560), Parent.ClientSize.Width - Theme.Px(48));
+        int textW = max - Theme.Px(16 + 14 + 12 + 40);
+        var sz = TextRenderer.MeasureText(text, Font, new Size(textW, 1000), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
+        Size = new Size(sz.Width + Theme.Px(16 + 14 + 12 + 40), Math.Max(Theme.Px(44), sz.Height + Theme.Px(22)));
+        using (var p = Theme.Round(new Rectangle(0, 0, Width, Height), Theme.Px(8))) Region = new Region(p);
+        Place();
+        Visible = true;
+        BringToFront();
+        Invalidate();
+        life.Stop();
+        if (!warn) { life.Interval = 4000; life.Start(); }
+        AccessibilityNotifyClients(AccessibleEvents.NameChange, -1);
+    }
+    public void Dismiss()
+    {
+        life.Stop();
+        if (!Visible) return;
+        Visible = false;
+        if (Closed != null) Closed();
+    }
+    // bottom centre of what's under it (the page, in from its right edge for the scroll bar)
+    public void Place()
+    {
+        if (Parent == null || Under == null) return;
+        var r = Parent.RectangleToClient(Under.RectangleToScreen(Under.ClientRectangle));
+        Location = new Point(r.Left + (r.Width - Width) / 2, r.Bottom - Height - Theme.Px(16));
+    }
+    public Control Under;
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        Theme.Smooth(g);
+        g.Clear(Theme.Card);
+        var edge = new Rectangle(0, 0, Width - 1, Height - 1);
+        using (var p = Theme.Round(edge, Theme.Px(8)))
+        using (var pen = new Pen(Warn ? Theme.Warn : Theme.Stroke, Theme.Px(1))) g.DrawPath(pen, p);
+        // a mark: ! in a circle for a problem, a tick for a note
+        int d = Theme.Px(16), x = Theme.Px(16), y = (Height - d) / 2;
+        using (var pen = new Pen(Warn ? Theme.Warn : Theme.Accent, Theme.Px(1.6f)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+        {
+            g.DrawEllipse(pen, x, y, d, d);
+            if (Warn) { g.DrawLine(pen, x + d / 2f, y + d * 0.28f, x + d / 2f, y + d * 0.56f); g.DrawLine(pen, x + d / 2f, y + d * 0.74f, x + d / 2f, y + d * 0.75f); }
+            else g.DrawLines(pen, new[] { new PointF(x + d * 0.3f, y + d * 0.52f), new PointF(x + d * 0.45f, y + d * 0.67f), new PointF(x + d * 0.72f, y + d * 0.36f) });
+        }
+        var tr = new Rectangle(x + d + Theme.Px(12), 0, CloseBox.Left - (x + d + Theme.Px(12)) - Theme.Px(4), Height);
+        TextRenderer.DrawText(g, Text, Font, tr, Theme.Text, TextFormatFlags.VerticalCenter | TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
+        var c = CloseBox;
+        if (overClose) using (var p = Theme.Round(c, Theme.Px(4))) using (var b = new SolidBrush(Theme.Hover)) g.FillPath(b, p);
+        int k = Theme.Px(4);
+        using (var pen = new Pen(overClose ? Theme.Text : Theme.Sub, Theme.Px(1.4f)))
+        {
+            int cx = c.X + c.Width / 2, cy = c.Y + c.Height / 2;
+            g.DrawLine(pen, cx - k, cy - k, cx + k, cy + k);
+            g.DrawLine(pen, cx + k, cy - k, cx - k, cy + k);
+        }
+    }
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        bool o = CloseBox.Contains(e.Location);
+        if (o != overClose) { overClose = o; Cursor = o ? Theme.Hand : Cursors.Default; Invalidate(); }
+        base.OnMouseMove(e);
+    }
+    protected override void OnMouseLeave(EventArgs e) { if (overClose) { overClose = false; Invalidate(); } base.OnMouseLeave(e); }
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        if (e.Button == MouseButtons.Left && CloseBox.Contains(e.Location)) Dismiss();
+        base.OnMouseUp(e);
+    }
+    protected override void Dispose(bool disposing) { if (disposing) life.Dispose(); base.Dispose(disposing); }
+}
+
+// Plain words in a sentence (Sentence), drawn without the padding a Label adds, so they meet the choices evenly
+class Words : Control
+{
+    public string Mark;
+    public Words(string text, Font font, Color color)
+    {
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.SupportsTransparentBackColor, true);
+        BackColor = Color.Transparent; Text = text; Font = font; ForeColor = color; TabStop = false;
+        AccessibleRole = AccessibleRole.StaticText; AccessibleName = text;
+        Size = Theme.Measure(text, font, Flags);
+    }
+    public const TextFormatFlags Flags = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        TextRenderer.DrawText(e.Graphics, Text, Font, Point.Empty, ForeColor, Flags);
+        Marks.Draw(e.Graphics, Text, Mark, Font, ClientRectangle, Flags);
+    }
+}
+
+// A link in the accent color (underlined under the mouse) that does something on this page
+class TextLink : Drawn
+{
+    public TextLink(string text, Font font)
+    {
+        Text = text; Font = font; TabStop = true; AccessibleRole = AccessibleRole.Link; AccessibleName = text;
+        var s = Theme.Measure(text, font, Words.Flags);
+        Size = new Size(s.Width + Theme.Px(Space.S), s.Height + Theme.Px(Space.XS));
+    }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        Color c = hot ? ControlPaint.Light(Theme.Accent, 0.4f) : Theme.Accent;
+        int x = Theme.Px(Space.XS) / 2, top = Theme.Px(Space.XS) / 2;
+        TextRenderer.DrawText(g, Text, Font, new Point(x, top), c, Words.Flags);
+        if (hot)
+            using (var pen = new Pen(c, Theme.Px(1)))
+                g.DrawLine(pen, x, Height - Theme.Px(3), Width - x, Height - Theme.Px(3));
+        if (Focused && ShowFocusCues)
+        {
+            Theme.Smooth(g);
+            using (var p = Theme.Round(new Rectangle(Theme.Px(1), Theme.Px(1), Width - 1 - Theme.Px(2), Height - 1 - Theme.Px(2)), Theme.Px(Radius.Control)))   // (inset: a pen on the edge is half cut off)
+            using (var pen = new Pen(Theme.Accent, Theme.Px(1.5f))) g.DrawPath(pen, p);
+        }
+    }
+    protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+    protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
+    protected override bool IsInputKey(Keys k) { return k == Keys.Enter || k == Keys.Space || base.IsInputKey(k); }
+    // (on key-up, and only after this control's own key-down: the Enter that picked a menu item, or that opened a
+    // strip whose Close takes the focus, ends here without one)
+    bool keyDown;
+    protected override void OnKeyDown(KeyEventArgs e) { if (e.KeyCode == Keys.Enter || e.KeyCode == Keys.Space) keyDown = true; base.OnKeyDown(e); }
+    protected override void OnKeyUp(KeyEventArgs e) { if ((e.KeyCode == Keys.Enter || e.KeyCode == Keys.Space) && keyDown) OnClick(EventArgs.Empty); keyDown = false; base.OnKeyUp(e); }
+}
+
+// A choice inside a sentence (Sentence): the value in the accent color with a small ▾; a click, Enter, Space or
+// Alt+Down opens the choices (the page shows the menu: Click). Read by screen readers as "<setting>: <value>".
+class LinkPick : Drawn
+{
+    public string Setting;
+    public string[] Labels = new string[0];
+    public int Index = -1;
+    protected internal override string AccessValue() { return Index >= 0 && Index < Labels.Length ? Labels[Index] : null; }
+    protected internal override string AccessAction() { return "Open"; }
+    public string Mark;   // a search: marked in its words (Marks)
+    public LinkPick(string setting, string[] labels, int index, Font font)
+    {
+        Setting = setting; Labels = labels; Index = index; Font = font;
+        TabStop = true;
+        AccessibleRole = AccessibleRole.ComboBox;
+        Fit();
+    }
+    public string Value { get { return Index >= 0 && Index < Labels.Length ? Labels[Index] : ""; } }
+    static int Arrow { get { return Theme.Px(Space.S + 6); } }   // the ▾ and the gap before it
+    public void Fit()
+    {
+        Text = Value;
+        AccessibleName = Setting + ": " + Value;
+        var s = Theme.Measure(Value, Font, Words.Flags);
+        Size = new Size(s.Width + Arrow + Theme.Px(Space.XS), s.Height + Theme.Px(Space.XS));
+    }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        var f = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
+        Color c = !Enabled ? Theme.Faint : hot ? ControlPaint.Light(Theme.Accent, 0.4f) : Theme.Accent;
+        int x = Theme.Px(Space.XS) / 2, top = Theme.Px(Space.XS) / 2;
+        TextRenderer.DrawText(g, Value, Font, new Point(x, top), c, f);
+        Marks.Draw(g, Value, Mark, Font, new Rectangle(x, top, Width, Height), f);
+        int w = Theme.Measure(Value, Font, f).Width;
+        Theme.Smooth(g);
+        float ax = x + w + Theme.Px(Space.S), ay = top + Font.Height * 0.55f, aw = Theme.Px(6);
+        using (var b = new SolidBrush(c)) g.FillPolygon(b, new[] { new PointF(ax - aw / 2, ay - aw / 4), new PointF(ax + aw / 2, ay - aw / 4), new PointF(ax, ay + aw / 3) });
+        g.SmoothingMode = SmoothingMode.None;
+        // a dotted line under the value: it reads as something to click, not as a link away
+        using (var pen = new Pen(Color.FromArgb(hot ? 220 : 120, c), Theme.Px(1)) { DashStyle = DashStyle.Dot })
+            g.DrawLine(pen, x, Height - Theme.Px(3), x + w, Height - Theme.Px(3));
+        if (Focused && ShowFocusCues)
+        {
+            Theme.Smooth(g);
+            using (var p = Theme.Round(new Rectangle(Theme.Px(1), Theme.Px(1), Width - 1 - Theme.Px(2), Height - 1 - Theme.Px(2)), Theme.Px(Radius.Control)))   // (inset: a pen on the edge is half cut off)
+            using (var pen = new Pen(Theme.Accent, Theme.Px(1.5f))) g.DrawPath(pen, p);
+        }
+    }
+    protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+    protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
+    protected override bool IsInputKey(Keys k) { return k == Keys.Enter || k == Keys.Space || k == (Keys.Alt | Keys.Down) || k == Keys.F4 || base.IsInputKey(k); }
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        if (e.KeyCode == Keys.F4 || (e.Alt && e.KeyCode == Keys.Down)) { e.Handled = true; OnClick(EventArgs.Empty); }
+        if (e.KeyCode == Keys.Enter || e.KeyCode == Keys.Space) keyDown = true;
+        base.OnKeyDown(e);
+    }
+    bool keyDown;   // (as TextLink: the Enter that picked from the menu ends here without its key-down)
+    protected override void OnKeyUp(KeyEventArgs e) { if ((e.KeyCode == Keys.Enter || e.KeyCode == Keys.Space) && keyDown) OnClick(EventArgs.Empty); keyDown = false; base.OnKeyUp(e); }
+}
+
+// A timer that ticks once per screen refresh (a Windows timer ticks about 64 times a second whatever the monitor
+// does: at 144 Hz, some frames showed the same step and others skipped one, and scrolling looked uneven). A thread
+// waits for each refresh (DwmFlush) and asks the window for one step; a step still waiting to run when the next
+// refresh comes isn't asked twice. Where the wait can't be had, about 120 a second by the clock.
+class FrameTimer : IDisposable
+{
+    [System.Runtime.InteropServices.DllImport("dwmapi.dll")] static extern int DwmFlush();
+    readonly Control ui;
+    readonly AutoResetEvent wake = new AutoResetEvent(false);
+    volatile bool on, posted, dead, noDwm;
+    // a step asked for is waited for (Windows' short sleeps last a whole 16 ms tick); not run within a quarter second,
+    // it was lost as the window went, and is asked again
+    readonly AutoResetEvent ran = new AutoResetEvent(false);
+    Thread thread;
+    public event EventHandler Tick;
+    public bool Enabled { get { return on; } }
+    public FrameTimer(Control ui) { this.ui = ui; ui.Disposed += delegate { Dispose(); }; }
+    public void Start()
+    {
+        if (dead) return;
+        on = true;
+        if (thread == null) { thread = new Thread(Run) { IsBackground = true, Name = "frames" }; thread.Start(); }
+        wake.Set();
+    }
+    public void Stop() { on = false; }
+    public void Dispose()
+    {
+        if (dead) return;
+        dead = true; on = false;
+        if (thread == null) { wake.Dispose(); ran.Dispose(); }
+        else { wake.Set(); ran.Set(); }   // (the thread frees them as it ends)
+    }
+    void Run()
+    {
+        var sw = Stopwatch.StartNew();
+        double last = 0;
+        while (!dead)
+        {
+            if (!on) { wake.WaitOne(); continue; }
+            // the last step not run yet: waited for (briefly), not asked again
+            bool waited = false;
+            if (!noDwm) try { waited = DwmFlush() == 0; } catch { noDwm = true; }
+            // (the wait came back at once, or there is none: a pause, so it doesn't spin)
+            double now = sw.Elapsed.TotalMilliseconds;
+            if (!waited || now - last < 2) Thread.Sleep(waited ? 2 : 8);
+            last = sw.Elapsed.TotalMilliseconds;
+            if (dead) break;
+            // the last step still running: the next is asked for the moment it's done (a step late rather than skipped)
+            if (posted) { ran.WaitOne(250); posted = false; if (dead) break; }
+            if (!on) continue;
+            ran.Reset();   // (one left from a step already counted)
+            posted = true;
+            try
+            {
+                if (ui.IsHandleCreated && !ui.IsDisposed)
+                    ui.BeginInvoke((MethodInvoker)delegate
+                    {
+                        try { if (on && !dead && Tick != null) Tick(this, EventArgs.Empty); }
+                        finally { posted = false; if (!dead) try { ran.Set(); } catch (ObjectDisposedException) { } }
+                    });
+                else posted = false;
+            }
+            catch (InvalidOperationException) { posted = false; }   // (the window went meanwhile)
+        }
+        wake.Dispose(); ran.Dispose();
+    }
+}

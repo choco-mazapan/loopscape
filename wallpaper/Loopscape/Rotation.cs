@@ -276,13 +276,13 @@ static partial class Loopscape
         MpvPlayer[] all;
         lock (Players) all = Players.ToArray();
         foreach (var p in all) if (p.Playing != null && StyleName(p.Playing) == name) return "it's playing";
-        if (StyleList("rotate").Count == 0 && StyleName(Get("video", "")) == name) return "it's the style you picked";
+        if (StyleList("rotate").Count == 0 && StyleName(Get("video", "")) == name) return "it's the wallpaper you picked";
         for (int m = 2; m <= 9; m++)
             if (Get("monitor" + m, "").Trim().ToLowerInvariant() == name) return "Monitor " + m + " shows it";
         foreach (string key in new[] { "rotate", "rotateDark" })
         {
             var list = StyleList(key, false);
-            if (list.Count == 1 && StyleName(list[0]) == name) return key == "rotate" ? "it's your last day style" : "it's your last night style";
+            if (list.Count == 1 && StyleName(list[0]) == name) return key == "rotate" ? "it's your last day wallpaper" : "it's your last night wallpaper";
         }
         try { File.Delete(file); }
         catch (Exception e) { Log("remove " + name + ": " + e.Message); return "it's in use"; }
@@ -328,7 +328,7 @@ static partial class Loopscape
         // (a playlist whose day styles aren't on this PC yet: its night styles meanwhile, day and night)
         if (vids.Count == 0 && StyleList("rotateDark").Count > 0) vids = StyleList("rotateDark");
         activeStyles = null; activeStep = 0;
-        if (vids.Count == 0) { Reason = "One style"; NextChange = ""; NextAt = null; return Available(single); }
+        if (vids.Count == 0) { Reason = "One wallpaper"; NextChange = ""; NextAt = null; return Available(single); }
         bool dark = IsDarkTime();
         bool sun; TimeSpan f, t; DarkWindow(out f, out t, out sun);
         Reason = dark ? "Night rotation" : "Day rotation";
@@ -402,7 +402,8 @@ static partial class Loopscape
         if (i < 0 && dir < 0) i = 0;   // not in the list (e.g. the gradient): "previous" lands on the last one
         string nextVid = group[((i + dir) % group.Count + group.Count) % group.Count];
         SetLine(Path.Combine(Dir, "Loopscape.ini"), "video", nextVid, true);
-        SetLine(Path.Combine(Res, "Settings.inc"), "WallpaperMode", StyleName(nextVid), false);
+        string err = SetWallKey("WallpaperMode", StyleName(nextVid));
+        if (err != null) Log("skip: couldn't save the wallpaper: " + err);
         Log("skip: " + StyleName(nextVid));
     }
 
@@ -413,33 +414,51 @@ static partial class Loopscape
         if (err != null) Log("could not update " + path + ": " + err);
     }
 
+    // A key=value line for this key, read as the readers read it (spaces around the key, a BOM before it)
+    static bool IsKeyLine(string line, string key)
+    {
+        string l = line.TrimStart('\uFEFF').Trim();
+        int eq = l.IndexOf('=');
+        return eq > 0 && !l.StartsWith(";") && !l.StartsWith("#") && !l.StartsWith("[") &&
+               string.Equals(l.Substring(0, eq).Trim(), key, StringComparison.OrdinalIgnoreCase);
+    }
+
     // Every change to Loopscape.ini and Settings.inc goes through here, one at a time (the main loop, the tray menu
     // and the settings pipe all write them), so two changes can't undo each other. The file is written whole to a
     // temporary file first and then swapped in, so a reader (or a crash) never sees half of it. Null when done, else why not.
     static readonly object SettingsFileGate = new object();
     static string SetLineChecked(string path, string key, string value, bool bom)
     {
-        lock (SettingsFileGate)
+        return SetLinesChecked(path, new[] { new KeyValuePair<string, string>(key, value) }, bom);
+    }
+    // Several keys in one file, in one write (none of them, if it fails)
+    static string SetLinesChecked(string path, IList<KeyValuePair<string, string>> values, bool bom)
+    {
+        // (the lock every program takes first, then this program's own: WithSettingsFiles)
+        return WithSettingsFiles(delegate
         {
             try
             {
                 if (!File.Exists(path)) return "the file isn't there";
                 var lines = new List<string>(File.ReadAllLines(path));
-                bool done = false;
-                for (int i = 0; i < lines.Count; i++)
-                    if (lines[i].TrimStart('\uFEFF').StartsWith(key + "=", StringComparison.OrdinalIgnoreCase)) { lines[i] = key + "=" + value; done = true; }
-                if (!done) lines.Add(key + "=" + value);
+                foreach (var kv in values)
+                {
+                    bool done = false;
+                    for (int i = 0; i < lines.Count; i++)
+                        if (IsKeyLine(lines[i], kv.Key)) { lines[i] = kv.Key + "=" + kv.Value; done = true; }
+                    if (!done) lines.Add(kv.Key + "=" + kv.Value);
+                }
                 WriteWhole(path, string.Join("\r\n", lines.ToArray()) + "\r\n", new UTF8Encoding(bom));
                 return null;
             }
             catch (Exception e) { return e.Message; }
-        }
+        });
     }
 
     // Writes a settings file in one step: a temporary file beside it, then swapped in
     static void WriteWhole(string path, string text, Encoding enc)
     {
-        string tmp = path + ".new";
+        string tmp = path + "." + Process.GetCurrentProcess().Id + ".new";   // (its own: another program may be saving too)
         File.WriteAllText(tmp, text, enc);
         if (File.Exists(path)) File.Replace(tmp, path, null, true);
         else File.Move(tmp, path);
@@ -452,7 +471,6 @@ static partial class Loopscape
     {
         try
         {
-            if (!Directory.Exists(Res)) return;
             CurrentVideo();
             string state = battery ? (onBattery == "pause" ? "paused (on battery)" : onBattery == "static" ? "still image (on battery)" : "")
                                    : (covered ? "paused (window covers the desktop)" : "");

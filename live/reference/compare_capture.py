@@ -3,7 +3,7 @@
     loopscape-live.exe --style KEY --capture CAPTURED --frames 0,1,...,960
     python live/reference/compare_capture.py KEY CAPTURED [--save-diff DIR]
 
-For each reference frame in KEY (frame-NNN.png) it reads CAPTURED/frame-NNN.rgb and reports how many colour values
+For each reference frame in KEY (frame-NNN.png) it reads CAPTURED/frame-NNN.rgb and reports how many color values
 are within 2/255 of the answer key and the largest difference. Passes when at least 99.9% are within 2/255 in every
 frame. If CAPTURED also holds frame-960.rgb, checks the loop point: frame 960 must equal frame 0 exactly.
 """

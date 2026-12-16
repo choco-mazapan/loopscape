@@ -1,9 +1,9 @@
 # Draws the dot-matrix weather icons (to match the Geist Pixel Circle clock digits).
 # Each icon is a 16x16 grid; a cell is "on" when it falls inside the icon's shapes, and each cell belongs to a part
-# (sun, moon, cloud, drop, ...) that sets its colour.
-#   Weather\*.png, Weather\small\*.png               white, tinted with the text colour by the skin
-#   Weather\light\..., Weather\deep\... (+ small\)   colour-coded: light for dark backgrounds, deep for light ones
-# Warm colours for sun (by temperature: clear-day-hot / clear-day / clear-day-cool), cold ones for cloud, rain, snow.
+# (sun, moon, cloud, drop, ...) that sets its color.
+#   Weather\*.png, Weather\small\*.png               white, tinted with the text color by the skin
+#   Weather\light\..., Weather\deep\... (+ small\)   color-coded: light for dark backgrounds, deep for light ones
+# Warm colors for sun (by temperature: clear-day-hot / clear-day / clear-day-cool), cold ones for cloud, rain, snow.
 #   Weather\light\anim\*.png, Weather\deep\anim\*.png   animated versions of the large icons (Settings > Animate weather
 #                                                       icons): $Frames frames side by side, which the clock steps
 #                                                       through with ImageCrop. Each frame moves whole cells, so the
@@ -89,10 +89,10 @@ $icons = [ordered]@{
   # the bolt flashes twice a loop
   'thunder'       = { param($x, $y, $f) if (Cloud $x $y 0.5 -0.5) { 'cloudstorm' } elseif (($f -lt 0 -or @(1, 1, 0, 1, 0, 0)[$f]) -and (Pts $x $y @(@(9, 10), @(8, 11), @(7, 12), @(8, 12), @(9, 12), @(8, 13), @(7, 14), @(6, 15)))) { 'bolt' } }
 }
-# clear-day variants: the same sun in hotter / cooler colours
+# clear-day variants: the same sun in hotter / cooler colors
 $variants = [ordered]@{ 'clear-day-hot' = @('clear-day', 'sunhot'); 'clear-day-cool' = @('clear-day', 'suncool') }
 
-# part colours: light (on dark backgrounds) and deep (on light backgrounds)
+# part colors: light (on dark backgrounds) and deep (on light backgrounds)
 $palette = @{
   light = @{ sun = 'FFC23D'; sunhot = 'FF7A3D'; suncool = 'FFE58F'; moon = 'D9DEFF'; cloudlight = 'DDE7F3'; cloud = 'AFC2DB'
              fog = 'B9C6D3'; cloudrain = '93AACB'; drop = '5DB6FF'; cloudsnow = 'C6D8EE'; flake = 'E8F6FF'; cloudstorm = '8E96BE'; bolt = 'FFD54A' }
@@ -104,7 +104,7 @@ function Brush([string]$hex, [int]$a = 255) {
 }
 
 # Draws the still icon ($frames 0), or $frames animation frames side by side
-function Draw([scriptblock]$icon, [string]$path, [int]$pitch, [double]$dot, $colours, [string]$swap, [int]$shadowA, [int]$frames = 0) {
+function Draw([scriptblock]$icon, [string]$path, [int]$pitch, [double]$dot, $colors, [string]$swap, [int]$shadowA, [int]$frames = 0) {
   $size = 16 * $pitch; $off = ($pitch - $dot) / 2
   $bmp = New-Object System.Drawing.Bitmap ($size * [math]::Max(1, $frames)), $size
   $g = [System.Drawing.Graphics]::FromImage($bmp); $g.SmoothingMode = 'AntiAlias'
@@ -116,7 +116,7 @@ function Draw([scriptblock]$icon, [string]$path, [int]$pitch, [double]$dot, $col
       if ($part) {
         $a = 1; if ($part -is [array]) { $a = $part[1]; $part = $part[0] }
         if ($swap -and $part -eq 'sun') { $part = $swap }
-        $b = if ($colours) { Brush $colours[$part] ([int](255 * $a)) } else { Brush 'FFFFFF' ([int](250 * $a)) }
+        $b = if ($colors) { Brush $colors[$part] ([int](255 * $a)) } else { Brush 'FFFFFF' ([int](250 * $a)) }
         $shadow = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb([int]($shadowA * $a), 0, 0, 0))
         $g.FillEllipse($shadow, $ox + $x * $pitch + $off + 1, $y * $pitch + $off + 1, $dot, $dot)
         $g.FillEllipse($b, $ox + $x * $pitch + $off, $y * $pitch + $off, $dot, $dot); $b.Dispose(); $shadow.Dispose()
@@ -125,20 +125,20 @@ function Draw([scriptblock]$icon, [string]$path, [int]$pitch, [double]$dot, $col
   $bmp.Save($path, [System.Drawing.Imaging.ImageFormat]::Png); $g.Dispose(); $bmp.Dispose()
 }
 
-# (set, colours, shadow alpha): white = tinted by the skin
-$sets = @(@{ dir = ''; colours = $null; shadow = 130 }, @{ dir = 'light'; colours = $palette.light; shadow = 130 }, @{ dir = 'deep'; colours = $palette.deep; shadow = 60 })
+# (set, colors, shadow alpha): white = tinted by the skin
+$sets = @(@{ dir = ''; colors = $null; shadow = 130 }, @{ dir = 'light'; colors = $palette.light; shadow = 130 }, @{ dir = 'deep'; colors = $palette.deep; shadow = 60 })
 $sizes = @(@{ sub = ''; pitch = 3; dot = 2.4 }, @{ sub = 'small'; pitch = 2; dot = 1.7 })
 foreach ($set in $sets) {
   foreach ($sz in $sizes) {
     $dir = $OutDir; foreach ($p in $set.dir, $sz.sub) { if ($p) { $dir = Join-Path $dir $p } }
     New-Item -ItemType Directory -Force $dir | Out-Null
-    foreach ($name in $icons.Keys) { Draw $icons[$name] "$dir\$name.png" $sz.pitch $sz.dot $set.colours $null $set.shadow }
-    if ($set.colours) { foreach ($v in $variants.Keys) { Draw $icons[$variants[$v][0]] "$dir\$v.png" $sz.pitch $sz.dot $set.colours $variants[$v][1] $set.shadow } }
-    # animation strips: only the clock's large, colour-coded icon animates
-    if ($set.colours -and -not $sz.sub) {
+    foreach ($name in $icons.Keys) { Draw $icons[$name] "$dir\$name.png" $sz.pitch $sz.dot $set.colors $null $set.shadow }
+    if ($set.colors) { foreach ($v in $variants.Keys) { Draw $icons[$variants[$v][0]] "$dir\$v.png" $sz.pitch $sz.dot $set.colors $variants[$v][1] $set.shadow } }
+    # animation strips: only the clock's large, color-coded icon animates
+    if ($set.colors -and -not $sz.sub) {
       $anim = Join-Path $dir 'anim'; New-Item -ItemType Directory -Force $anim | Out-Null
-      foreach ($name in $icons.Keys) { Draw $icons[$name] "$anim\$name.png" $sz.pitch $sz.dot $set.colours $null $set.shadow $Frames }
-      foreach ($v in $variants.Keys) { Draw $icons[$variants[$v][0]] "$anim\$v.png" $sz.pitch $sz.dot $set.colours $variants[$v][1] $set.shadow $Frames }
+      foreach ($name in $icons.Keys) { Draw $icons[$name] "$anim\$name.png" $sz.pitch $sz.dot $set.colors $null $set.shadow $Frames }
+      foreach ($v in $variants.Keys) { Draw $icons[$variants[$v][0]] "$anim\$v.png" $sz.pitch $sz.dot $set.colors $variants[$v][1] $set.shadow $Frames }
     }
   }
 }

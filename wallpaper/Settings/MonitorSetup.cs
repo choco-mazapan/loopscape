@@ -32,9 +32,19 @@ partial class SettingsForm
 
     // The picture of a style's panorama for monitors this size together, or null: the smallest that fills them, else
     // the largest (as Loopscape picks: Mpv.cs PickHeight); none for a surface not wide enough (2.5:1)
+    // (looked up once a build: a page's tiles, its map and hovering over them all ask, each a look through the folders)
+    static readonly Dictionary<string, string> panoramaSeen = new Dictionary<string, string>();
+    static int panoramaSeenAt;
     static string PanoramaStill(string style, int sw, int sh)
     {
         if (sh <= 0 || sw < 2.5 * sh || WholeEach.Contains(style)) return null;
+        if (unchecked(Environment.TickCount - panoramaSeenAt) > 2000) { panoramaSeen.Clear(); panoramaSeenAt = Environment.TickCount; }
+        string key = style + "|" + sw + "x" + sh, seen;
+        if (panoramaSeen.TryGetValue(key, out seen)) return seen;
+        return panoramaSeen[key] = FindPanoramaStill(style, sw, sh);
+    }
+    static string FindPanoramaStill(string style, int sw, int sh)
+    {
         var found = new SortedDictionary<int, string>();
         try
         {
@@ -55,6 +65,71 @@ partial class SettingsForm
     // The map: monitors where Windows puts them, scaled to fit
     class MonitorMap : Drawn
     {
+        // text centred by the shape of its letters (a font's line box has room above and below them, so text
+        // centred by it sits low or high in a circle)
+        // Where a shape's ink balances across (the mean of its covered pixels, drawn 8 times larger), kept per text and font
+        static readonly Dictionary<string, float> weights = new Dictionary<string, float>();
+        static float WeightX(System.Drawing.Drawing2D.GraphicsPath path, RectangleF ink, string key)
+        {
+            float off;
+            if (!weights.TryGetValue(key, out off))
+            {
+                off = ink.Width / 2f;
+                const int k = 8;
+                int w = Math.Max(1, (int)Math.Ceiling(ink.Width * k) + 2), h = Math.Max(1, (int)Math.Ceiling(ink.Height * k) + 2);
+                try
+                {
+                    using (var bmp = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
+                    using (var g = Graphics.FromImage(bmp))
+                    using (var p = (System.Drawing.Drawing2D.GraphicsPath)path.Clone())
+                    using (var m = new System.Drawing.Drawing2D.Matrix())
+                    {
+                        m.Scale(k, k); m.Translate(-ink.X + 1f / k, -ink.Y + 1f / k);
+                        p.Transform(m);
+                        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                        g.FillPath(Brushes.White, p);
+                        var data = bmp.LockBits(new Rectangle(0, 0, w, h), System.Drawing.Imaging.ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+                        byte[] px;
+                        try { px = new byte[data.Stride * h]; System.Runtime.InteropServices.Marshal.Copy(data.Scan0, px, 0, px.Length); }
+                        finally { bmp.UnlockBits(data); }
+                        double sum = 0, sx = 0;
+                        for (int y = 0; y < h; y++)
+                            for (int x = 0; x < w; x++) { int a = px[y * data.Stride + x * 4 + 3]; sum += a; sx += a * (x + 0.5); }
+                        if (sum > 0) off = (float)(sx / sum) / k - 1f / k;
+                    }
+                }
+                catch { }
+                weights[key] = off;
+            }
+            return ink.X + off;
+        }
+
+        static void DrawCentred(Graphics g, string text, Font font, Rectangle box, Color color)
+        {
+            try
+            {
+                using (var path = new System.Drawing.Drawing2D.GraphicsPath())
+                {
+                    float em = font.SizeInPoints * g.DpiY / 72f;
+                    path.AddString(text, font.FontFamily, (int)font.Style, em, PointF.Empty, StringFormat.GenericTypographic);
+                    var ink = path.GetBounds();
+                    // across: by its weight (a 1's flag makes its outline wider than where it looks to sit); down: by
+                    // its outline (a digit's weight is low, which would lift it)
+                    float cx = WeightX(path, ink, text + "|" + font.Name + "|" + em + "|" + font.Style);
+                    using (var m = new System.Drawing.Drawing2D.Matrix())
+                    {
+                        m.Translate(box.X + box.Width / 2f - cx, box.Y + box.Height / 2f - (ink.Y + ink.Height / 2f));
+                        path.Transform(m);
+                    }
+                    var was = g.SmoothingMode;
+                    g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                    using (var b = new SolidBrush(color)) g.FillPath(b, path);
+                    g.SmoothingMode = was;
+                }
+            }
+            catch { TextRenderer.DrawText(g, text, font, box, color, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix); }
+        }
+
         public List<int[]> Monitors;          // { x, y, width, height, primary } in Loopscape's order
         public string[] Pictures;             // each monitor's picture (not spanning)
         public string SpanPicture;            // the one picture over all of them (spanning), or null
@@ -62,6 +137,11 @@ partial class SettingsForm
         public int Picked = -1;               // the monitor picked (-1: none, while spanning)
         public bool All;                      // all of them picked as one (extended)
         public Action<int> Pick;
+        public bool Stage;                    // the Wallpaper page's big preview: large pictures, less margin, small numbers in a corner
+        // (large: the small one meanwhile, so it isn't blank while the big one loads)
+        // (and only with few pictures: the large ones kept are few)
+        Image Pic(string p) { return Stage && LargeOk() ? (Thumbs.Get(p, true) ?? Thumbs.Get(p)) : Thumbs.Get(p); }
+        bool LargeOk() { return SpanPicture != null || Pictures == null || Pictures.Where(x => x != null).Distinct().Count() <= 3; }
         Rectangle[] boxes;
         // a fade from what the monitors showed before (as the wallpaper fades: Loopscape's wallscreens.txt)
         string[] fromPictures; string fromSpan; bool fromSpanWhole;
@@ -69,6 +149,19 @@ partial class SettingsForm
         Timer fadeTimer;
 
         public MonitorMap() { TabStop = true; }
+        // each monitor a part a screen reader can find, pick (Pick) and read
+        protected internal override int PartCount() { return Monitors == null ? 0 : Monitors.Count; }
+        protected internal override Rectangle PartBounds(int i)
+        {
+            if (Monitors == null || Monitors.Count == 0) return Rectangle.Empty;
+            Rectangle u; Layout(out u);
+            return i < boxes.Length ? boxes[i] : Rectangle.Empty;
+        }
+        protected internal override string PartName(int i) { return "Monitor " + (i + 1) + (i < Monitors.Count && Monitors[i][4] == 1 ? ", main" : ""); }
+        protected internal override AccessibleRole PartRole { get { return Pick != null ? AccessibleRole.RadioButton : AccessibleRole.Graphic; } }
+        protected internal override AccessibleStates PartStates(int i) { return i == Picked || All ? AccessibleStates.Selected | AccessibleStates.Checked : AccessibleStates.None; }
+        protected internal override void PartPress(int i) { if (Pick != null) Pick(i); }
+        protected internal override string AccessAction() { return null; }   // (its monitors are picked, not the map)
 
         public void FadeFrom(string[] pictures, string span, bool spanWhole, DateTime start, int ms)
         {
@@ -82,17 +175,22 @@ partial class SettingsForm
             fadeTimer.Start();
         }
         double FadeLeft() { return fadeMs <= 0 ? 0 : Math.Max(0, 1 - (DateTime.Now - fadeStart).TotalMilliseconds / fadeMs); }
-        protected override void Dispose(bool disposing) { if (disposing && fadeTimer != null) fadeTimer.Dispose(); base.Dispose(disposing); }
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && fadeTimer != null) fadeTimer.Dispose();
+            if (disposing && cache != null) { cache.Dispose(); cache = null; }
+            base.Dispose(disposing);
+        }
 
         // monitor i's picture: its part of one picture over all of them (spanning, cropped to the monitors' shape as
         // Loopscape plays it), else its own
         void DrawPicture(Graphics g, int i, Rectangle union, string[] pictures, string spanPicture, bool spanWhole, int alpha)
         {
             var r = boxes[i];
-            Image span = spanPicture != null && !spanWhole ? Thumbs.Get(spanPicture) : null;
+            Image span = spanPicture != null && !spanWhole ? Pic(spanPicture) : null;
             if (span == null)
             {
-                Thumbs.DrawCover(g, Thumbs.Get(spanPicture ?? (pictures != null && i < pictures.Length ? pictures[i] : null)), r, Theme.Px(4), alpha);
+                Thumbs.DrawCover(g, Pic(spanPicture ?? (pictures != null && i < pictures.Length ? pictures[i] : null)), r, Theme.Px(4), alpha);
                 return;
             }
             using (var clip = Theme.Round(r, Theme.Px(4)))
@@ -113,7 +211,7 @@ partial class SettingsForm
         {
             int l = Monitors.Min(m => m[0]), t = Monitors.Min(m => m[1]);
             int r = Monitors.Max(m => m[0] + m[2]), b = Monitors.Max(m => m[1] + m[3]);
-            int pad = Theme.Px(28);
+            int pad = Theme.Px(Stage ? 12 : 28);
             float f = Math.Min((Width - 2f * pad) / (r - l), (Height - 2f * pad) / (b - t));
             int ox = (int)((Width - (r - l) * f) / 2), oy = (int)((Height - (b - t) * f) / 2);
             int gap = Theme.Px(3);   // (a hair between monitors that touch, as in Windows' own)
@@ -148,9 +246,38 @@ partial class SettingsForm
             base.OnKeyDown(e);
         }
 
+        // At rest it's drawn once into a picture and that is shown again: scrolling redraws the page at every step, and
+        // scaling its big pictures each time took longer than a frame. Fading, or with no solid color behind it to
+        // draw on, it's drawn as it is.
+        Bitmap cache; string cacheKey; Image[] cacheImgs;
+        protected override void OnPaintBackground(PaintEventArgs e) { if (!CanCache()) base.OnPaintBackground(e); }
+        bool CanCache() { return fromPictures == null && fromSpan == null && Parent != null && Parent.BackColor.A == 255 && Width > 0 && Height > 0; }
         protected override void OnPaint(PaintEventArgs e)
         {
-            var g = e.Graphics;
+            if (!CanCache()) { PaintMap(e.Graphics); return; }
+            string key = string.Join("|", new[] { Width + "x" + Height, SpanPicture ?? "", SpanWhole + "", Picked + "", All + "", hot + "",
+                                                  Pictures == null ? "" : string.Join(",", Pictures), Monitors == null ? "" : MonitorsKey(),
+                                                  (Focused && ShowFocusCues) + "", Enabled + "", Stage + "", Parent.BackColor.ToArgb() + "",
+                                                  Theme.Accent.ToArgb() + "", Font.Name + Font.Size, e.Graphics.DpiY + "" });
+            // (a picture that has arrived since, or its large one: drawn again)
+            var imgs = new List<Image>();
+            if (SpanPicture != null) imgs.Add(Pic(SpanPicture));
+            if (Pictures != null) foreach (var p in Pictures) imgs.Add(p == null ? null : Pic(p));
+            bool same = cache != null && key == cacheKey && cacheImgs != null && cacheImgs.Length == imgs.Count;
+            for (int i = 0; same && i < imgs.Count; i++) same = ReferenceEquals(imgs[i], cacheImgs[i]);
+            if (!same)
+            {
+                if (cache != null) cache.Dispose();
+                cache = new Bitmap(Width, Height, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+                cache.SetResolution(e.Graphics.DpiX, e.Graphics.DpiY);   // (its numbers the size they'd be drawn straight on)
+                using (var g = Graphics.FromImage(cache)) { g.Clear(Parent.BackColor); PaintMap(g); }
+                cacheKey = key; cacheImgs = imgs.ToArray();
+            }
+            e.Graphics.DrawImageUnscaled(cache, 0, 0);
+        }
+        string MonitorsKey() { return string.Join(";", Monitors.Select(m => string.Join(",", m.Select(v => v.ToString()).ToArray())).ToArray()); }
+        void PaintMap(Graphics g)
+        {
             Theme.Smooth(g);
             using (var p = Theme.Round(new Rectangle(0, 0, Width - 1, Height - 1), Theme.Px(8)))
             using (var b = new SolidBrush(Theme.Card)) g.FillPath(b, p);
@@ -172,10 +299,11 @@ partial class SettingsForm
                 using (var pen = new Pen(i == Picked ? Theme.Accent : Color.FromArgb(70, 255, 255, 255), Theme.Px(i == Picked ? 3 : 1))) g.DrawPath(pen, p);   // (all of them: one outline, below)
                 // its number, as in Windows' own
                 string n = (i + 1).ToString();
-                int d = Theme.Px(34);
-                var c = new Rectangle(r.X + (r.Width - d) / 2, r.Y + (r.Height - d) / 2, d, d);
+                int d = Theme.Px(Stage ? 22 : 34);
+                // (the big preview: a small one in the corner, so the picture shows)
+                var c = Stage ? new Rectangle(r.X + Theme.Px(8), r.Y + Theme.Px(8), d, d) : new Rectangle(r.X + (r.Width - d) / 2, r.Y + (r.Height - d) / 2, d, d);
                 using (var b = new SolidBrush(Color.FromArgb(picked ? 230 : 170, picked ? Theme.Accent : Color.FromArgb(14, 15, 19)))) g.FillEllipse(b, c);
-                TextRenderer.DrawText(g, n, Theme.Head, c, picked ? Theme.OnAccent : Theme.Text, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+                DrawCentred(g, n, Stage ? Theme.Small : Theme.Head, c, picked ? Theme.OnAccent : Theme.Text);
             }
             if (All)
                 using (var p = Theme.Round(Rectangle.Inflate(union, Theme.Px(2), Theme.Px(2)), Theme.Px(6)))
@@ -203,7 +331,7 @@ partial class SettingsForm
             parts = new Rectangle[items.Length];
             for (int i = 0; i < items.Length; i++)
             {
-                int w = TextRenderer.MeasureText(items[i], Theme.Body).Width + 2 * pad;
+                int w = Theme.Measure(items[i], Theme.Body, TextFormatFlags.NoPrefix).Width + 2 * pad;   // (measured as drawn: without a surface, bundled fonts measure wide)
                 parts[i] = new Rectangle(x, Theme.Px(3), w, Theme.Px(28));
                 x += w + gap;
             }
@@ -211,6 +339,16 @@ partial class SettingsForm
             Text = AccessibleName = items[selected];
         }
         int At(Point p) { for (int i = 0; i < parts.Length; i++) if (parts[i].Contains(p)) return i; return -1; }
+        protected internal override AccessibleRole DefaultRole { get { return AccessibleRole.Grouping; } }
+        protected internal override int PartCount() { return parts == null ? 0 : parts.Length; }
+        protected internal override Rectangle PartBounds(int i) { return parts[i]; }
+        protected internal override string PartName(int i) { return Items[i]; }
+        protected internal override AccessibleStates PartStates(int i)
+        {
+            return (i == Selected ? AccessibleStates.Selected | AccessibleStates.Checked : AccessibleStates.None) | (Focused && i == Focus ? AccessibleStates.Focused : AccessibleStates.None);
+        }
+        protected internal override void PartPress(int i) { Fire(i); }
+        protected internal override string AccessAction() { return null; }   // (its choices are pressed, not the bar)
         void Fire(int i) { if (Choose != null && i >= 0) Choose(i, RectangleToScreen(parts[i])); }
         protected override void OnMouseMove(MouseEventArgs e) { int h = At(e.Location); if (h != hotPart) { hotPart = h; Invalidate(); } base.OnMouseMove(e); }
         protected override void OnMouseLeave(EventArgs e) { hotPart = -1; base.OnMouseLeave(e); }
@@ -392,7 +530,7 @@ partial class SettingsForm
             AddText(monitors[at][2] + " × " + monitors[at][3], Theme.Sub);
             // Match monitor 1 | Any other style | Pick a style (a menu of the styles on this PC; pointing at one
             // shows it on the map)
-            var seg = new Segments(new[] { "Match monitor 1", "Any other style", "Pick a style ▾" },
+            var seg = new Segments(new[] { "Match monitor 1", "Any other wallpaper", "Pick a wallpaper ▾" },
                                    cur == "same" ? 0 : cur == "different" ? 1 : 2) { Name = "monitors:shows" };
             seg.Choose = (i, where) =>
             {
@@ -425,7 +563,7 @@ partial class SettingsForm
                     Selected = cur == s, Faded = !here,
                 };
                 string id = s;
-                t.Click += delegate { if (cur != id && Set("ini", key, id)) { if (!here) Say("Downloading " + StyleInfo.Pretty(id) + "...", false); RebuildSoon(); } };
+                t.Click += delegate { if (cur != id && Set("ini", key, id)) RebuildSoon(); };
             }
             if (spanning && PanoramaStill(s, monitors.Max(m => m[0] + m[2]) - monitors.Min(m => m[0]), monitors.Max(m => m[1] + m[3]) - monitors.Min(m => m[1])) != null)
                 t.Badge = t.Badge ?? "Wide";

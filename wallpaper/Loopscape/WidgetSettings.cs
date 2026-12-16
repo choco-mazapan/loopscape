@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Linq;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -48,43 +49,62 @@ static partial class Loopscape
     // Saves one setting from the window; null when done, else why not
     static string SaveWindowSetting(string where, string key, string value)
     {
-        value = value.Trim();
-        if (!SettingValueOk(value)) return "that value can't be saved";
+        return SaveWindowSettings(where, new[] { new KeyValuePair<string, string>(key, value) });
+    }
+
+    // Saves settings from the window that belong together, in one write of one file (the pipe's setmany: a color
+    // and its custom colors, a playlist and the wallpaper mode, a city and where the weather is for). Settings that
+    // live in different files are refused, not split. Null when done, else why not.
+    static string SaveWindowSettings(string where, IList<KeyValuePair<string, string>> pairs)
+    {
+        if (pairs.Count == 0) return "nothing to save";
+        var values = new List<KeyValuePair<string, string>>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var kv in pairs)
+        {
+            string v = kv.Value.Trim();
+            if (!SettingValueOk(v)) return "that value can't be saved";
+            if (!seen.Add(kv.Key)) return kv.Key + " given twice";
+            if (where == "panel" ? !PanelSettingKeys.Contains(kv.Key) : where == "ini" ? !IniSettingKeys.Contains(kv.Key) : true)
+                return where == "panel" || where == "ini" ? "unknown setting " + kv.Key : "unknown file " + where;
+            values.Add(new KeyValuePair<string, string>(kv.Key, v));
+        }
+        string said = string.Join(", ", values.Select(kv => kv.Key + "=" + kv.Value).ToArray());
         if (where == "panel")
         {
-            if (!PanelSettingKeys.Contains(key)) return "unknown setting " + key;
+            int wall = values.Count(kv => IsWallKey(kv.Key));
+            if (wall > 0 && wall < values.Count) return "those settings are kept in different files";
             string inc = Path.Combine(Res, "Settings.inc");
-            if (!File.Exists(inc))
+            if (wall > 0)
             {
-                var pair = Array.Find(PanelKeys, p => p[0].Equals(key, StringComparison.OrdinalIgnoreCase));
-                string err;
-                if (key.Equals("WallpaperMode", StringComparison.OrdinalIgnoreCase)) err = SaveWallpaperModeInIni(value);
-                else if (pair != null) err = SetLineChecked(Path.Combine(Dir, "Loopscape.ini"), pair[1], value, true);
-                else return key + " needs the widgets' Settings.inc, which is missing";
+                var d = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var kv in values) d[kv.Key] = kv.Value;
+                string err = SetWallKeys(d);   // (the wallpaper's own file: WallSettings.cs)
                 if (err != null) return err;
-                Log("settings window: " + key + "=" + value + " (Loopscape.ini)");
+                Log("settings window: " + said);
             }
+            else if (!File.Exists(inc)) return values[0].Key + " needs the widgets, which aren't installed";
             else
             {
-                lock (SettingsFileGate)
+                // (one change told to the widgets at a time, in the order saved; the files' lock is let go first)
+                lock (WidgetApplyGate)
                 {
-                    string err = SetLineChecked(inc, key, value, false);
+                    string err = SetLinesChecked(inc, values, false);
                     if (err != null) return err;
-                    Log("settings window: " + key + "=" + value);
-                    try { ApplyWidgetSetting(key, value); } catch (Exception e) { Log("settings window: couldn't tell the widgets: " + e.Message); }
+                    Log("settings window: " + said);
+                    foreach (var kv in values)
+                        try { ApplyWidgetSetting(kv.Key, kv.Value); } catch (Exception e) { Log("settings window: couldn't tell the widgets: " + e.Message); }
                 }
             }
         }
-        else if (where == "ini")
+        else
         {
-            if (!IniSettingKeys.Contains(key)) return "unknown setting " + key;
             string ini = Path.Combine(Dir, "Loopscape.ini");
             if (!File.Exists(ini)) return "no Loopscape.ini";
-            string err = SetLineChecked(ini, key, value, true);
+            string err = SetLinesChecked(ini, values, true);
             if (err != null) return err;
-            Log("settings window: " + key + "=" + value + " (Loopscape.ini)");
+            Log("settings window: " + said + " (Loopscape.ini)");
         }
-        else return "unknown file " + where;
         Wake.Set();
         return null;
     }
@@ -239,7 +259,17 @@ static partial class Loopscape
         if (b.Length > 0) RainmeterBang(b.ToString());
     }
     // ---- profiles: the widget settings saved under a name (@Resources\Profile<1-3>.ini), as the old panel kept them ----
-    // [Profile] Name, Saved; [Settings] every Settings.inc value; [Views] each widget's view (from its layout file).
+    // [Profile] Name, Saved; [Settings] every Settings.inc value; [Views] each widget's view (from its layout file);
+    // [Layout] each widget's place, size and what it's stacked on (Clock.SnapPlace=...; snap.lua's saveLayout keys,
+    // empty ones too: not stacked on anything is kept as such). A profile without [Layout] (saved before) leaves
+    // the widgets where they are.
+
+    // what a layout value may hold (snap.lua: savePlace, the size saved, attach peer|rel)
+    static readonly Dictionary<string, Regex> LayoutValueRx = new Dictionary<string, Regex>(StringComparer.OrdinalIgnoreCase) {
+        { "SnapPlace", new Regex(@"^(spot:[A-Za-z]{2}|free:[LCR],-?[0-9]{1,6},[TMB],-?[0-9]{1,6})?$") },
+        { "SnapSize", new Regex(@"^([0-9]{1,5},[0-9]{1,5})?$") },
+        { "SnapAttach", new Regex(@"^(Loopscape\\[A-Za-z]{1,20}\|(above|below|leftT|leftB|rightT|rightB))?$") },
+    };
 
     static string ProfilePath(int i) { return Path.Combine(Res, "Profile" + i + ".ini"); }
     static string LayoutPath(string widget) { return Path.Combine(Res, "Layout", widget + ".inc"); }
@@ -287,16 +317,17 @@ static partial class Loopscape
         return null;
     }
 
+    static readonly object WidgetApplyGate = new object();
+
     static string SaveProfile(int i, string name)
     {
         name = CleanProfileName(name);
         if (name.Length == 0) return "the name is empty";
-        lock (SettingsFileGate)
+        return WithSettingsFiles(delegate
         {
             try
             {
-                var inc = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                ReadIni(Path.Combine(Res, "Settings.inc"), inc);
+                var inc = ReadPanel();   // (widget and wallpaper settings both: WallSettings.cs)
                 foreach (var d in ProfileDefaults) if (!inc.ContainsKey(d[0])) inc[d[0]] = d[1];
                 if (!inc.ContainsKey("WallAlwaysAnimate")) inc["WallAlwaysAnimate"] = GetBool("alwaysAnimate", false) ? "1" : "0";
                 var keys = new List<string>(inc.Keys);
@@ -307,12 +338,26 @@ static partial class Loopscape
                 foreach (string k in keys) sb.Append(k + "=" + inc[k] + "\n");
                 sb.Append("\n[Views]\n");
                 foreach (string w in WidgetNames) { string v = WidgetView(w); if (v != null) sb.Append(w + "=" + v + "\n"); }
+                sb.Append("\n[Layout]\n");
+                foreach (string w in WidgetNames)
+                {
+                    Dictionary<string, string> lv;
+                    try { if (!File.Exists(LayoutPath(w)) || !ReadSections(LayoutPath(w)).TryGetValue("Variables", out lv)) continue; }
+                    catch { continue; }
+                    // (a key not there is saved empty: not stacked on anything is kept as such)
+                    foreach (var rx in LayoutValueRx)
+                    {
+                        string v;
+                        if (!lv.TryGetValue(rx.Key, out v)) v = "";
+                        if (rx.Value.IsMatch(v.Trim())) sb.Append(w + "." + rx.Key + "=" + v.Trim() + "\n");
+                    }
+                }
                 WriteWhole(ProfilePath(i), sb.ToString(), new UTF8Encoding(false));
                 Log("settings window: saved profile " + i + " (" + name + ")");
                 return null;
             }
             catch (Exception e) { return e.Message; }
-        }
+        });
     }
 
     static string CleanProfileName(string name)
@@ -322,17 +367,33 @@ static partial class Loopscape
         return name.Length > 32 ? name.Substring(0, 32).Trim() : name;
     }
 
+    // (the whole load one change to the widgets: no other widget setting is saved or told to them in between)
     static string LoadProfile(int i)
+    {
+        lock (WidgetApplyGate) return LoadProfileGated(i);
+    }
+    static string LoadProfileGated(int i)
     {
         string path = ProfilePath(i), incPath = Path.Combine(Res, "Settings.inc");
         if (!File.Exists(path)) return "that profile is empty";
         Dictionary<string, Dictionary<string, string>> p;
         try { p = ReadSections(path); } catch (Exception e) { return e.Message; }
-        Dictionary<string, string> settings, views;
+        Dictionary<string, string> settings, views, layout;
         if (!p.TryGetValue("Settings", out settings)) return "that profile has no settings";
         if (!p.TryGetValue("Views", out views)) views = new Dictionary<string, string>();
+        if (!p.TryGetValue("Layout", out layout)) layout = null;
         var before = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        lock (SettingsFileGate)
+        // its wallpaper settings into Wallpaper.ini (WallSettings.cs; only those it has: an older profile without
+        // playlists keeps the ones there are), the rest into Settings.inc
+        var wallPart = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var kv in settings) if (IsWallKey(kv.Key) && SettingValueOk(kv.Value)) wallPart[kv.Key] = kv.Value;
+        if (wallPart.Count > 0)
+        {
+            string werr = SetWallKeys(wallPart);
+            if (werr != null) return "the wallpaper settings weren't loaded: " + werr;
+        }
+        foreach (string k in wallPart.Keys) settings.Remove(k);
+        string incErr = WithSettingsFiles(delegate
         {
             try
             {
@@ -353,25 +414,51 @@ static partial class Loopscape
                 WriteWhole(incPath, string.Join("\r\n", lines.ToArray()) + "\r\n", new UTF8Encoding(false));
             }
             catch (Exception e) { return e.Message; }
-        }
-        // each widget's view, in its layout file (where snap.lua keeps it), for the widgets this profile names
-        foreach (var kv in views)
+            return null;
+        });
+        if (incErr != null) return incErr;
+        // each widget's view, place, size and what it's stacked on, in its layout file (where snap.lua keeps them),
+        // for the widgets this profile names. ProfileStyle: the wallpaper playing now, which the widgets don't arrange
+        // themselves for (Arrange widgets per wallpaper): the profile's places stay until the wallpaper changes.
+        string playingNow = "";
+        try { playingNow = (File.ReadAllLines(Path.Combine(State, "wallstyle.txt")).FirstOrDefault() ?? "").Trim(); } catch { }
+        if (!Regex.IsMatch(playingNow, "^[a-z0-9][a-z0-9-]{0,40}$")) playingNow = "";
+        var failed = new List<string>();
+        string layoutErr = WithSettingsFiles(delegate
         {
-            string w = Array.Find(WidgetNames, n => string.Equals(n, kv.Key, StringComparison.OrdinalIgnoreCase));
-            if (w == null || !Regex.IsMatch(kv.Value.Trim(), "^[0-9]{1,2}$")) continue;
-            try
+            foreach (string w in WidgetNames)
             {
-                Directory.CreateDirectory(Path.Combine(Res, "Layout"));
-                WritePrivateProfileString("Variables", "View", kv.Value.Trim(), LayoutPath(w));
+                var vals = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                string v;
+                foreach (var kv in views)
+                    if (string.Equals(kv.Key, w, StringComparison.OrdinalIgnoreCase) && Regex.IsMatch(kv.Value.Trim(), "^[0-9]{1,2}$")) vals["View"] = kv.Value.Trim();
+                if (layout != null)
+                {
+                    foreach (var rx in LayoutValueRx)
+                        if (layout.TryGetValue(w + "." + rx.Key, out v) && rx.Value.IsMatch(v.Trim())) vals[rx.Key] = v.Trim();
+                    // (never stacked on itself)
+                    if (vals.TryGetValue("SnapAttach", out v) && v.StartsWith("Loopscape\\" + w + "|", StringComparison.OrdinalIgnoreCase)) vals["SnapAttach"] = "";
+                    if (vals.ContainsKey("SnapPlace") || vals.ContainsKey("SnapAttach")) vals["ProfileStyle"] = playingNow;
+                }
+                if (vals.Count == 0) continue;
+                try
+                {
+                    Directory.CreateDirectory(Path.Combine(Res, "Layout"));
+                    foreach (var kv in vals)
+                        if (!WritePrivateProfileString("Variables", kv.Key, kv.Value, LayoutPath(w))) { failed.Add(w); break; }
+                }
+                catch { failed.Add(w); }
             }
-            catch { }
-        }
+            return null;
+        });
+        if (layoutErr != null) failed.Add("the widgets (" + layoutErr + ")");
+        if (failed.Count > 0) Log("settings window: profile " + i + ": couldn't place " + string.Join(", ", failed.ToArray()));
         Log("settings window: loaded profile " + i);
         var after = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         try { ReadIni(incPath, after); } catch { }
         ApplyWidgetProfile(before, after);
         Wake.Set();
-        return null;
+        return failed.Count == 0 ? null : "loaded, but couldn't place " + string.Join(", ", failed.ToArray());
     }
 
     static string RenameProfile(int i, string name)
@@ -379,7 +466,7 @@ static partial class Loopscape
         name = CleanProfileName(name);
         if (name.Length == 0) return "the name is empty";
         string path = ProfilePath(i);
-        lock (SettingsFileGate)
+        return WithSettingsFiles(delegate
         {
             try
             {
@@ -390,13 +477,16 @@ static partial class Loopscape
                 return null;
             }
             catch (Exception e) { return e.Message; }
-        }
+        });
     }
 
     static string DeleteProfile(int i)
     {
-        try { File.Delete(ProfilePath(i)); Log("settings window: deleted profile " + i); return null; }
-        catch (Exception e) { return e.Message; }
+        return WithSettingsFiles(delegate
+        {
+            try { File.Delete(ProfilePath(i)); Log("settings window: deleted profile " + i); return null; }
+            catch (Exception e) { return e.Message; }
+        });
     }
 
     [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]

@@ -51,7 +51,7 @@ local function classify(code, day)
   return 'cloudy', 'Cloudy'
 end
 
--- Sunny icons are colour-coded by temperature too: hot (from 29 C / 84 F) red-orange, mild amber, cool (below 13 C / 55 F) pale
+-- Sunny icons are color-coded by temperature too: hot (from 29 C / 84 F) red-orange, mild amber, cool (below 13 C / 55 F) pale
 local function sunVariant(icon, temp)
   if icon ~= 'clear-day' or not temp then return icon end
   local c = (SKIN:GetVariable('WeatherUnit', 'fahrenheit') == 'celsius') and temp or (temp - 32) * 5 / 9

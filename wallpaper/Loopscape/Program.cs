@@ -99,14 +99,14 @@ static partial class Loopscape
             quitWatch.IsBackground = true;
             quitWatch.Start();
             StyleDownloads.Changed += delegate { Wake.Set(); };   // switch to a finished style, show progress
-            // a downloaded style may need colour previews. Only once it is in: Changed also comes about once a second
-            // while a style downloads, and each preparation pass checks every style's colour tables on disk.
+            // a downloaded style may need color previews. Only once it is in: Changed also comes about once a second
+            // while a style downloads, and each preparation pass checks every style's color tables on disk.
             StyleDownloads.Downloaded += delegate { ColorVariants.PrepareSoon(); MakeWideStillsSoon(); downloadedAny = true; Wake.Set(); };
             MakeWideStillsSoon();             // (pictures of the panoramas for the monitor setup, if any are missing)
 
             MergeDefaultSettings();           // settings a new version added (cheap when there are none)
             LoadConfig();
-            ColorVariants.PrepareSoon();      // colour tables and previews for the Colors tab (only what is missing)
+            ColorVariants.PrepareSoon();      // color tables and previews for the Colors tab (only what is missing)
             StyleDownloads.CleanUp();
             StyleDownloads.QueueFromFile();   // styles picked in the installer
             StyleDownloads.CheckFormats();    // styles on disk in another format than the wanted one
@@ -121,7 +121,7 @@ static partial class Loopscape
             int failures = 0;
             long tick = 0;
             bool hadMpv = false;
-            // Adaptive widget text colours run on their own thread (interval depends on the chosen mode)
+            // Adaptive widget text colors run on their own thread (interval depends on the chosen mode)
             WidgetThemes.Start();
             StartHotkey();
             StartTray();
@@ -154,7 +154,7 @@ static partial class Loopscape
                         Log("settings reloaded");
                         // spanMonitors changed: lay the surfaces out again (FitSurfaces)
                         if (Players.Count > 0 && SurfaceLayout(Displays()).Count != Players.Count) NoteDisplayChange();
-                        ColorVariants.PrepareSoon();   // stills for newly picked colours
+                        ColorVariants.PrepareSoon();   // stills for newly picked colors
                         StyleDownloads.CheckFormats();
                     }
                     // Skip to the next style (hotkey, or State\wallnext.txt touched by a widget / the panel)
@@ -260,7 +260,7 @@ static partial class Loopscape
                             {
                                 if (behind.Contains(p)) continue;
                                 if (tick % Math.Max(1, 30000 / interval) == 0) p.RemoveStrayFilter();
-                                p.SyncColors();   // other colours picked in the settings window: show them right away
+                                p.SyncColors();   // other colors picked in the settings window: show them right away
                                 p.SyncSpeed();    // a live speed moved in the settings window
                             }
                         }

@@ -26,9 +26,9 @@ static partial class Loopscape
         long slot; int count;
         string video = CurrentVideo(out slot, out count);
         string name = Path.GetFileNameWithoutExtension(video);
-        // A style shown in other colours (ColorVariants): its first frame in those colours. The rendered stills are
-        // in the original colours. Never made here: that can wait behind ColorVariants.Prepare, and unplugging must not
-        // wait. If it isn't ready, the original colours show this time and PrepareSoon makes it in the background.
+        // A style shown in other colors (ColorVariants): its first frame in those colors. The rendered stills are
+        // in the original colors. Never made here: that can wait behind ColorVariants.Prepare, and unplugging must not
+        // wait. If it isn't ready, the original colors show this time and PrepareSoon makes it in the background.
         string color = ColorOption(video);
         if (color != null)
         {

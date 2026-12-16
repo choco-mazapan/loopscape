@@ -165,14 +165,14 @@ static partial class Loopscape
 
     // Video filter that blends a picture over the video: the static wallpaper, or (picture, relative to our folder) a
     // still of a live style faded from. opacity 1 = only the picture, 0 = only the video.
-    // videoLut: colour table of the video (ColorVariants), applied in the blend; "" = its own colours.
+    // videoLut: color table of the video (ColorVariants), applied in the blend; "" = its own colors.
     static string BlendFilter(int[] size, double opacity, string videoLut, string picture = "static.jpg")
     {
         return BlendGraph("movie=" + picture, ",scale=out_color_matrix=bt709:out_range=tv", size, opacity, "", videoLut);
     }
 
-    // Colour options (ColorVariants) and the blend: mpv applies a colour table to everything it draws, so while a blend
-    // filter runs it would recolour both layers alike. So during a fade mpv's table is off and the blend recolours each
+    // Color options (ColorVariants) and the blend: mpv applies a color table to everything it draws, so while a blend
+    // filter runs it would recolor both layers alike. So during a fade mpv's table is off and the blend recolors each
     // layer itself on the CPU (ffmpeg's lut3d, with the same table: the two match to about 1/255). The fade's end hands
     // over to mpv's table (HandOff). An empty string = no table.
     static string LutChain(string cube)
@@ -547,7 +547,7 @@ static partial class Loopscape
         }
 
         // The file mpv actually plays: Playing in the size that suits this surface (VideoFor). Playing stays the style's
-        // own path, which the colour options, widgets and style comparisons go by.
+        // own path, which the color options, widgets and style comparisons go by.
         public string PlayingFile { get; private set; }
         public string VideoFor(string video) { return Loopscape.VideoFor(video, Surface.Width, Surface.Height); }
         // The span shader this mpv started with (SpanCanvas), null if none
@@ -577,7 +577,7 @@ static partial class Loopscape
         // loadfile options for a video (mpv drops them again when the next file loads)
         string FileOptions(string video, string file) { return SharpScaling(video, file) ? "scale=nearest" : ""; }
 
-        // The colour table mpv applies now (its image-lut, "" = none), and the one to hand over to when the fade-in ends
+        // The color table mpv applies now (its image-lut, "" = none), and the one to hand over to when the fade-in ends
         string lutHere = "", lutAfterFade = "";
 
         public void Start(string video, bool startOnWallpaper) { Start(video, startOnWallpaper, null); }
@@ -612,7 +612,7 @@ static partial class Loopscape
                           // third more GPU time on an AMD laptop iGPU and looks the same on these styles. The
                           // brightness detail keeps mpv's normal scaler for screens larger than the video.
                           " --cscale=bilinear" +
-                          // Colour options (ColorVariants): the .cube tables map the video's RGB colours to new ones
+                          // Color options (ColorVariants): the .cube tables map the video's RGB colors to new ones
                           // ("normalized"); mpv applies them on the GPU. Screenshots (Cover) are uncompressed PNGs: quick
                           // to write and read back.
                           " --image-lut-type=normalized --screenshot-png-compression=0" +
@@ -888,8 +888,8 @@ static partial class Loopscape
                         pos = GetNum("time-pos");
                         if (double.IsNaN(pos)) pos = 0;
                     }
-                    // The old video has mpv's colour table on: the blend recolours it itself (LutChain), so mpv's is
-                    // turned off, behind a picture of the screen so the old video never shows its own colours
+                    // The old video has mpv's color table on: the blend recolors it itself (LutChain), so mpv's is
+                    // turned off, behind a picture of the screen so the old video never shows its own colors
                     bool covered = false;
                     if (lutOld != "")
                     {
@@ -917,7 +917,7 @@ static partial class Loopscape
                     {
                         if (IsMain)
                         {
-                            // widgets moving for this style get their colours from its first frame (the new video
+                            // widgets moving for this style get their colors from its first frame (the new video
                             // starts there), since the screen shows a blend of both until the fade ends
                             string still = IncomingFirstFrame(next);
                             IncomingStill = File.Exists(still) ? still : null;
@@ -939,7 +939,7 @@ static partial class Loopscape
                     }
                     else if (lutOld != "")
                     {
-                        // the old video plays on: give it its colours back
+                        // the old video plays on: give it its colors back
                         SetLut(lutOld);
                         if (covered) Uncover();
                     }
@@ -949,8 +949,8 @@ static partial class Loopscape
             if (!crossfaded && (!string.Equals(Playing, next, StringComparison.OrdinalIgnoreCase) ||
                                 !string.Equals(PlayingFile, nextFile, StringComparison.OrdinalIgnoreCase)))
             {
-                // A cut. If the colour table changes, the old frame (still on screen while the next file opens) would
-                // show in the new table's colours: cover it until the new video is there.
+                // A cut. If the color table changes, the old frame (still on screen while the next file opens) would
+                // show in the new table's colors: cover it until the new video is there.
                 bool covered = false;
                 if (lutNew != lutHere || spanNext != SpanShader)
                 {
@@ -975,7 +975,7 @@ static partial class Loopscape
             if (IsMain) WidgetThemes.Kick();   // re-sample the widget backgrounds now instead of on the next 1-3 s poll
         }
 
-        // First frame of a style for the widgets' colours during a crossfade: in its colour option's colours if it has one
+        // First frame of a style for the widgets' colors during a crossfade: in its color option's colors if it has one
         static string IncomingFirstFrame(string video)
         {
             string id = ColorOption(video);
@@ -1017,7 +1017,7 @@ static partial class Loopscape
             catch (Exception e) { Log("mpv: " + e.Message); }
         }
 
-        // ---- colour options (ColorVariants) ----
+        // ---- color options (ColorVariants) ----
         bool SetLut(string lut)
         {
             if (!Ok(Cmd("{\"command\":[\"set_property\",\"image-lut\"," + Q(lut) + "]}"))) { Log("colors: mpv refused " + lut); return false; }
@@ -1025,7 +1025,7 @@ static partial class Loopscape
             return true;
         }
 
-        // Other colours picked while this style plays: switch mpv's table right away (no fade; the change is wanted)
+        // Other colors picked while this style plays: switch mpv's table right away (no fade; the change is wanted)
         public void SyncColors()
         {
             if (live != null)
@@ -1035,7 +1035,7 @@ static partial class Loopscape
                 if (live.Exited) return;
             }
             else if (!Running || lutAfterFade != "") return;
-            // a live style mpv plays although it could be drawn live now (its colour option removed, liveStyles turned
+            // a live style mpv plays although it could be drawn live now (its color option removed, liveStyles turned
             // on, a graphics device usable again): the renderer takes over (in a renewed window if need be). Not after
             // renewing the window here failed: Start would only stop the video and play it again.
             if (live == null && !renewFailed && LiveDataFor(Playing) != null)
@@ -1045,8 +1045,8 @@ static partial class Loopscape
                 return;
             }
             if (coverFile != null) Uncover();   // an earlier Uncover got no answer
-            // new colours whose table is still being made (custom colours take a second or two): keep the colours on
-            // screen until it is there, rather than showing the video's own colours in between. The table is looked
+            // new colors whose table is still being made (custom colors take a second or two): keep the colors on
+            // screen until it is there, rather than showing the video's own colors in between. The table is looked
             // up once (this runs on every pass of the main loop, and each lookup reads the table's header from disk),
             // so whether it is ready and which file to use always agree.
             string id = ColorOption(Playing);
@@ -1059,14 +1059,14 @@ static partial class Loopscape
             if (live != null)
             {
                 // the renderer takes the same table. No answer (busy, or ending): try again on the next pass. Refused
-                // (an unreadable table): it shows the style's own colours, and isn't asked again for this table.
+                // (an unreadable table): it shows the style's own colors, and isn't asked again for this table.
                 string reply = live.Ask("\"cmd\":\"set\",\"name\":\"lut\",\"value\":" + LiveLaunch.PathJson(want), 3000);
                 if (reply == null) return;
                 lutHere = want;
                 if (!reply.Contains("\"ok\":true")) { Log("colors: the live renderer couldn't read " + want + ": " + reply); return; }
             }
             else if (!SetLut(want)) return;
-            Log("colors: " + StyleName(Playing) + " now " + (want == "" ? "in its own colours" : Path.GetFileNameWithoutExtension(want)));
+            Log("colors: " + StyleName(Playing) + " now " + (want == "" ? "in its own colors" : Path.GetFileNameWithoutExtension(want)));
         }
 
         // How fast the renderer moves: the speed tried or saved in the settings window (LiveSpeedFor). No answer (busy,
@@ -1088,7 +1088,7 @@ static partial class Loopscape
         void SetPausedNow(bool paused) { Cmd("{\"command\":[\"set_property\",\"pause\"," + (paused ? "true" : "false") + "]}"); }
 
         // Puts a picture of what the window shows now over it: an OSD overlay, which mpv draws after the video and its
-        // colour table, so changes underneath don't show until Uncover. Takes a fraction of a second (more on large
+        // color table, so changes underneath don't show until Uncover. Takes a fraction of a second (more on large
         // screens). False if that failed: the change then shows for a moment, nothing worse.
         const int CoverId = 63;
         string coverFile;
@@ -1134,17 +1134,17 @@ static partial class Loopscape
             if (coverFile != null) { try { File.Delete(coverFile); } catch { } coverFile = null; }
         }
 
-        // End of a fade into a recoloured video: the blend shows it recoloured on the CPU, and mpv's table takes over.
+        // End of a fade into a recolored video: the blend shows it recolored on the CPU, and mpv's table takes over.
         // mpv applies a new table at once, also to the frame already on screen, while the unfiltered frame takes a
-        // moment: done in one go, two or three frames would show the colours applied twice (measured). So pause, cover
+        // moment: done in one go, two or three frames would show the colors applied twice (measured). So pause, cover
         // the window with a picture of itself, swap underneath, wait until mpv has drawn the paused frame again
-        // (both ways of colouring match to ~1/255), uncover and play on. The video stands still for about half a second.
+        // (both ways of coloring match to ~1/255), uncover and play on. The video stands still for about half a second.
         void HandOff(string lut)
         {
             bool wasPaused = PausedNow();
             if (!wasPaused) SetPausedNow(true);
             bool covered = Cover();
-            // mpv refused the table: keep the blend, which recolours on the CPU (RemoveStrayFilter tries again later)
+            // mpv refused the table: keep the blend, which recolors on the CPU (RemoveStrayFilter tries again later)
             if (SetLut(lut)) CmdAndWaitForFrame("{\"command\":[\"vf\",\"remove\"," + Q(BlendLabels) + "]}", 1500);
             if (covered) { Thread.Sleep(50); Uncover(); }
             if (!wasPaused) SetPausedNow(false);
@@ -1171,7 +1171,7 @@ static partial class Loopscape
             if (r != null && r.Contains("\"label\":\"xf"))
             {
                 Log("removing leftover blend filter");
-                // it may be recolouring the video (LutChain): hand that over to mpv's table
+                // it may be recoloring the video (LutChain): hand that over to mpv's table
                 string lut = LutFor(Playing);
                 if (lut != "") HandOff(lut); else RemoveFilter();
             }

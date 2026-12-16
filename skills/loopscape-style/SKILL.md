@@ -49,13 +49,13 @@ The user is usually not technical: explain in plain words, run the commands your
 | `led` (default) | Round dots on black, like an LED screen |
 | `soft-led` | Blurred first, soft glowing gradients through LED dots |
 | `dither` | Small round dots, ordered dithering, grainy |
-| `fine-dither` | Tiny square pixels, bright, full colour |
-| `duotone` | Two colours only (blue and white unless `--duo`), print-like |
+| `fine-dither` | Tiny square pixels, bright, full color |
+| `duotone` | Two colors only (blue and white unless `--duo`), print-like |
 | `pixel` | Square pixels with lit gaps instead of black |
-| `screenprint` | Screen-print halftone: the photo at half strength with round dots on top that grow and merge in bright areas, all recoloured through a gradient (dark brown, orange, cream unless `--grad`). Keeps fine detail (fur, leaves, ripples) that the other presets average away; smooth skies become pure halftone. Best for photos with one detailed subject against a large smooth area |
+| `screenprint` | Screen-print halftone: the photo at half strength with round dots on top that grow and merge in bright areas, all recolored through a gradient (dark brown, orange, cream unless `--grad`). Keeps fine detail (fur, leaves, ripples) that the other presets average away; smooth skies become pure halftone. Best for photos with one detailed subject against a large smooth area |
 | `ascii-terminal` | ASCII art in real characters: pale green letters on near-black, denser letters where the picture is brighter |
 | `ascii-paper` | ASCII art as dark ink on cream paper: bright areas (sky) go blank, dark areas fill with dense letters |
-| `ascii-print` | ASCII art in the screenprint colours (or your `--grad`), with a quarter of the photo showing through behind the letters |
+| `ascii-print` | ASCII art in the screenprint colors (or your `--grad`), with a quarter of the photo showing through behind the letters |
 
 ## Options
 
@@ -109,18 +109,18 @@ The user is usually not technical: explain in plain words, run the commands your
 - dotfx tweaks, same as for dotfx itself: `--cell N` (dot size in px: 6 fine, 14 LED, 20+ chunky),
   `--shape circle|square|line`, `--dot 0.2–1.0`, `--bg black|white|soft|#hex`, `--blur PX`, `--levels N`,
   `--bayer 2|4|8`, `--bright`, `--contrast`, `--sat` (1.0 = unchanged), `--glow 0–1`, `--duo DARK LIGHT`
-  (two hex colours).
-- `screenprint` only: `--grad HEX HEX [HEX …]` (two or more colours, darkest first, e.g.
+  (two hex colors).
+- `screenprint` only: `--grad HEX HEX [HEX …]` (two or more colors, darkest first, e.g.
   `--grad "#0B0B2A" "#3B2FA0" "#F2E9FF"` for purple) and `--mix 0–1` (how strong the dots are; 0.5 default, lower
   keeps more of the photo). It ignores `--shape`, `--dot`, `--bg`, `--levels`, `--glow` and `--duo`. Giving `--grad`
-  with another preset switches it to this look (except the ASCII ones, where it recolours the letters).
+  with another preset switches it to this look (except the ASCII ones, where it recolors the letters).
 - ASCII (`--shape ascii`, or an `ascii-*` preset): each cell shows a real character from a bundled font, picked by
   how much ink it puts down, so the picture reads as ASCII art. Cells are `--cell` wide (14 default, 10–24 sensible)
   and taller than wide (`--glyph-aspect`, width / height, 0.55–1, default 0.64). `--font jetbrains` (JetBrains
   Mono, default), `grotesk` (Space Grotesk), `pixel` (Geist Pixel) or a .ttf/.otf path; `--ramp calm` (about 10 characters, default) or `detailed`
   (about 16); `--ink light` (letters lighter than the ground, default) or `dark` (ink on paper);
-  `--glyph-scale 0.7–1` (how much of the cell's height letters fill, default 0.85). Colours come from `--duo DARK
-  LIGHT`, `--grad … --mix`, or otherwise each letter takes its cell's colour on `--bg`. Letters follow a slightly
+  `--glyph-scale 0.7–1` (how much of the cell's height letters fill, default 0.85). Colors come from `--duo DARK
+  LIGHT`, `--grad … --mix`, or otherwise each letter takes its cell's color on `--bg`. Letters follow a slightly
   smoothed brightness so slow motion doesn't make them flick back and forth; no slanted characters are used, since
   they flash as edges move.
 - `--sizes`: which sizes to make. `auto` (default) makes 1080p plus one for each larger monitor on this PC; or list

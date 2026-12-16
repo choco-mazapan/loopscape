@@ -133,6 +133,17 @@ static partial class Loopscape
     static readonly Regex MonitorKeyRx = new Regex("^monitor[2-9]$", RegexOptions.IgnoreCase), MonitorValueRx = new Regex("^([a-z0-9][a-z0-9-]{0,40})?$");
     static readonly Regex TrueFalseRx = new Regex("^(true|false)$");
 
+    // Null when the window may save this value for this key, else why not
+    static string CheckWindowValue(string where, string key, string value)
+    {
+        Regex rx;
+        if (where == "panel" && PlaylistKeyRx.IsMatch(key)) { if (value.Length > 0 && !PlaylistValueRx.IsMatch(value)) return "that playlist can't be saved"; }
+        else if (where == "panel" && !(PanelValueRx.TryGetValue(key, out rx) ? rx : PlainValueRx).IsMatch(value)) return "that value isn't allowed for " + key;
+        if (where == "ini" && !(MonitorKeyRx.IsMatch(key) ? MonitorValueRx : key.Equals("spanMonitors", StringComparison.OrdinalIgnoreCase) ? TrueFalseRx : PlainValueRx).IsMatch(value))
+            return "that value isn't allowed for " + key;
+        return null;
+    }
+
     static string SettingsCommand(string line)
     {
         line = line.Trim();
@@ -171,12 +182,25 @@ static partial class Loopscape
             string key = a[2];
             int at = a[0].Length + 1 + a[1].Length + 1 + key.Length;
             string value = line.Length > at ? line.Substring(at + 1).Trim() : "";
-            Regex rx;
-            if (a[1] == "panel" && PlaylistKeyRx.IsMatch(key)) { if (value.Length > 0 && !PlaylistValueRx.IsMatch(value)) return "error that playlist can't be saved"; }
-            else if (a[1] == "panel" && !(PanelValueRx.TryGetValue(key, out rx) ? rx : PlainValueRx).IsMatch(value)) return "error that value isn't allowed for " + key;
-            if (a[1] == "ini" && !(MonitorKeyRx.IsMatch(key) ? MonitorValueRx : key.Equals("spanMonitors", StringComparison.OrdinalIgnoreCase) ? TrueFalseRx : PlainValueRx).IsMatch(value))
-                return "error that value isn't allowed for " + key;
+            string bad = CheckWindowValue(a[1], key, value);
+            if (bad != null) return "error " + bad;
             string err = SaveWindowSetting(a[1], key, value);
+            return err == null ? "ok" : "error " + err;
+        }
+        // several settings in one write: setmany panel|ini key=value<tab>key=value...
+        if (a.Length >= 3 && a[0] == "setmany" && (a[1] == "panel" || a[1] == "ini"))
+        {
+            var pairs = new List<KeyValuePair<string, string>>();
+            foreach (string part in line.Substring(a[0].Length + 1 + a[1].Length + 1).Split('\t'))
+            {
+                int eq = part.IndexOf('=');
+                if (eq <= 0) return "error that can't be saved";
+                string key = part.Substring(0, eq).Trim(), value = part.Substring(eq + 1).Trim();
+                string bad = CheckWindowValue(a[1], key, value);
+                if (bad != null) return "error " + bad;
+                pairs.Add(new KeyValuePair<string, string>(key, value));
+            }
+            string err = SaveWindowSettings(a[1], pairs);
             return err == null ? "ok" : "error " + err;
         }
         if (line == "next") { nextRequested = true; Wake.Set(); Log("settings window: next wallpaper"); return "ok"; }

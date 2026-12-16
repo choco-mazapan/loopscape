@@ -72,9 +72,7 @@ partial class SettingsForm
 
     bool PlayPlaylist(int n)
     {
-        // (a PC without the widgets has no Settings.inc: only Day & night, saved in Loopscape.ini by WallpaperMode)
-        if (File.Exists(Files.Inc) && !Set("panel", "WallPlaylist", n == 0 ? "" : n.ToString())) return false;
-        return Set("panel", "WallpaperMode", "rotate");
+        return SetMany("panel", "WallPlaylist", n == 0 ? "" : n.ToString(), "WallpaperMode", "rotate");
     }
 
     // Leaves the editor's questions (a rename being typed, "Delete ...?") behind when another playlist or page opens
@@ -95,7 +93,7 @@ partial class SettingsForm
     string Summary(Playlist p)
     {
         var parts = new List<string>();
-        if (p.Count == 0) parts.Add("No styles yet");
+        if (p.Count == 0) parts.Add("No wallpapers yet");
         if (p.Day.Count > 0) parts.Add(p.Day.Count + " day");
         if (p.Night.Count > 0) parts.Add(p.Night.Count + " night");
         if (p.Any.Count > 0) parts.Add(p.Any.Count + " any time");
@@ -127,7 +125,7 @@ partial class SettingsForm
         PageTitle("Playlists");
         int playing = PlayingPlaylist();
         string first = StyleInfo.Day.FirstOrDefault(StyleInfo.OnDisk) ?? StyleInfo.Night.FirstOrDefault(StyleInfo.OnDisk);
-        PlaylistCard(0, "Day & night", "Every style · Every " + EveryLabel(Inc("WallRotateMinutes", "60")).Replace("1 hour", "hour"),
+        PlaylistCard(0, "Day & night", "Every wallpaper · Every " + EveryLabel(Inc("WallRotateMinutes", "60")).Replace("1 hour", "hour"),
                      first, playing == 0, true);
         var lists = Playlists();
         foreach (var p in lists) PlaylistCard(p.N, p.Name, Summary(p), p.First, playing == p.N, p.Count > 0);
@@ -175,7 +173,7 @@ partial class SettingsForm
             buttons.Add(new Label { Text = "✓ Playing", ForeColor = Theme.Accent, AutoSize = true, BackColor = Color.Transparent, Padding = new Padding(0, Theme.Px(6), 0, 0) });
         else if (playable)
         {
-            var play = Button("Play", delegate { if (PlayPlaylist(n)) { Say("Playing " + name, false); RebuildSoon(); } });
+            var play = Button("Play", delegate { if (PlayPlaylist(n)) RebuildSoon(); });
             play.Name = "playlist:play:" + n;
             play.AccessibleName = "Play " + name;
             buttons.Add(play);
@@ -208,7 +206,7 @@ partial class SettingsForm
         var acts = new List<FlatButton>();
         if (!playing && p.Count > 0)
         {
-            var play = Button("Play", delegate { if (PlayPlaylist(p.N)) { Say("Playing " + p.Name, false); RebuildSoon(); } });
+            var play = Button("Play", delegate { if (PlayPlaylist(p.N)) RebuildSoon(); });
             play.Primary = true;
             acts.Add(play);
         }
@@ -218,7 +216,7 @@ partial class SettingsForm
         int ax = 0;
         foreach (var b in acts) { b.Location = new Point(ax, 0); box.Controls.Add(b); ax += b.Width + Theme.Px(8); }
         box.Width = ax - Theme.Px(8);
-        Row(playing ? "Playing now" : p.Count == 0 ? "Add styles below" : "Not playing", null, box, null);
+        Row(playing ? "Playing now" : p.Count == 0 ? "Add wallpapers below" : "Not playing", null, box, null);
 
         if (entryFor == "playlist:name" && !indexing)
             EntryRow("New name", p.Name, 30, 220, "Rename", typed =>
@@ -239,7 +237,7 @@ partial class SettingsForm
                 bool wasPlaying = PlayingPlaylist() == p.N;
                 // the pick first: a new playlist in this place later mustn't start playing by itself
                 bool picked = Inc("WallPlaylist", "") == p.N.ToString();
-                if ((!picked || Set("panel", "WallPlaylist", "")) && Set("panel", "WallPlaylist" + p.N, ""))
+                if (picked ? SetMany("panel", "WallPlaylist", "", "WallPlaylist" + p.N, "") : Set("panel", "WallPlaylist" + p.N, ""))
                 {
                     Say("Deleted " + p.Name + (wasPlaying ? ". Day & night plays now" : ""), false);
                     playlistEdit = 0;
@@ -254,12 +252,8 @@ partial class SettingsForm
             yes.Location = new Point(0, 0); no.Location = new Point(yes.Right + Theme.Px(8), 0);
             ask.Controls.Add(yes); ask.Controls.Add(no);
             ask.Width = no.Right;
-            int first = content.Controls.Count;
-            var band = AskBand(false);
-            Row("Delete " + p.Name + "?", null, ask, null);
-            for (int i = first; i < content.Controls.Count; i++)
-                if (content.Controls[i] is Label || content.Controls[i] == ask) content.Controls[i].BackColor = Theme.Hover;
-            band.SendToBack();
+            AskBand(false);
+            var band = Row("Delete " + p.Name + "?", null, ask, null);
             y += Theme.Px(8);
         }
 
@@ -270,8 +264,8 @@ partial class SettingsForm
         Setting("PlaylistOrder", "Order", null, new[] { "order", "In order", "shuffle", "Shuffle" }, () => p.Order,
                 v => { p.Order = v; return SavePlaylist(p); }, null);
 
-        Heading("Styles");
-        AddText(p.Count == 0 ? "Click a style to add it" : Summary(p).Split(new[] { " · Every" }, StringSplitOptions.None)[0], Theme.Sub);
+        Heading("Wallpapers");
+        AddText(p.Count == 0 ? "Click a wallpaper to add it" : Summary(p).Split(new[] { " · Every" }, StringSplitOptions.None)[0], Theme.Sub);
         StyleGrid(AllStyles(), (s, tags, ts) => PlaylistTile(p, s, tags, ts));
     }
 
@@ -338,7 +332,6 @@ partial class SettingsForm
             else PlayPlaylist(int.Parse(v));
             RebuildSoon();
         };
-        if (!File.Exists(Files.Inc)) { Row("Playlist", null, c, null); return; }   // (no widgets, no Settings.inc: nowhere to keep playlists)
         // the dropdown, and Edit beside it (the Playlists page)
         var open = Button("Edit", delegate { playlistEdit = 0; ForgetPlaylistAsks(); ShowPage("Playlists"); });
         open.Name = "btn:Wallpaper:Playlists";

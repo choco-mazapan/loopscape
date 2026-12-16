@@ -1,4 +1,4 @@
-; Loopscape installer (Inno Setup 6). Per-user: no administrator prompt (except Rainmeter's own installer,
+﻿; Loopscape installer (Inno Setup 6). Per-user: no administrator prompt (except Rainmeter's own installer,
 ; if the user ticks it). Build: .\build\stage.ps1, then  iscc /DAppVersion=1.1.0 installer\Loopscape.iss
 ; With /DUpdateOnly it builds Loopscape-Update-<version>.exe instead: the same program and widgets without the
 ; videos, stills and Rainmeter's installer, which an upgrade never replaces anyway. It only installs over an
@@ -7,8 +7,10 @@
 ; What it changes (README "What it changes on your PC"):
 ;   %LOCALAPPDATA%\Programs\Loopscape     the program (Loopscape.exe, mpv, styles.json, the live renderer)
 ;   %USERPROFILE%\Loopscape                 videos, stills, Loopscape.ini (kept on upgrade)
-;   Documents\Rainmeter\Skins\Loopscape        the widgets (Settings.inc and the widget layouts in
-;                                              @Resources\Layout kept on upgrade)
+;   Documents\Rainmeter\Skins\Loopscape        the widgets, only with Rainmeter (Settings.inc and the widget
+;                                              layouts in @Resources\Layout kept on upgrade). A copy of them, and
+;                                              Rainmeter's installer, stay in the program folder (widgets, redist)
+;                                              for the settings window's Get widgets
 ;   HKCU\...\CurrentVersion\Run "Loopscape" only with "Start with Windows" (also a tray menu toggle)
 ;   Start menu: "Loopscape" and "Loopscape settings" (removed by the uninstaller)
 ;   Settings > Apps entry with an uninstaller
@@ -121,14 +123,16 @@ Source: "{#Stage}\app\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs 
 #ifndef UpdateOnly
 Source: "{#Stage}\data\*"; DestDir: "{%USERPROFILE}\Loopscape"; Flags: onlyifdoesntexist recursesubdirs createallsubdirs uninsneveruninstall
 #endif
-; widgets: Settings.inc and the layout files only if missing (they hold the user's choices and where each widget
-; is); fonts only if missing (Rainmeter locks them)
-Source: "{#Stage}\skin\@Resources\Settings.inc"; DestDir: "{userdocs}\Rainmeter\Skins\Loopscape\@Resources"; Flags: onlyifdoesntexist uninsneveruninstall
-Source: "{#Stage}\skin\@Resources\Layout\*"; DestDir: "{userdocs}\Rainmeter\Skins\Loopscape\@Resources\Layout"; Flags: onlyifdoesntexist uninsneveruninstall
-Source: "{#Stage}\skin\@Resources\Fonts\*"; DestDir: "{userdocs}\Rainmeter\Skins\Loopscape\@Resources\Fonts"; Flags: onlyifdoesntexist
-Source: "{#Stage}\skin\*"; Excludes: "\@Resources\Settings.inc,\@Resources\Layout\*,\@Resources\Fonts\*"; DestDir: "{userdocs}\Rainmeter\Skins\Loopscape"; Flags: ignoreversion recursesubdirs createallsubdirs
+; widgets, only where Rainmeter is (or is being installed: WidgetsWanted): Settings.inc and the layout files only
+; if missing (they hold the user's choices and where each widget is); fonts only if missing (Rainmeter locks them)
+Source: "{#Stage}\skin\@Resources\Settings.inc"; DestDir: "{userdocs}\Rainmeter\Skins\Loopscape\@Resources"; Flags: onlyifdoesntexist uninsneveruninstall; Check: WidgetsWanted
+Source: "{#Stage}\skin\@Resources\Layout\*"; DestDir: "{userdocs}\Rainmeter\Skins\Loopscape\@Resources\Layout"; Flags: onlyifdoesntexist uninsneveruninstall; Check: WidgetsWanted
+Source: "{#Stage}\skin\@Resources\Fonts\*"; DestDir: "{userdocs}\Rainmeter\Skins\Loopscape\@Resources\Fonts"; Flags: onlyifdoesntexist; Check: WidgetsWanted
+Source: "{#Stage}\skin\*"; Excludes: "\@Resources\Settings.inc,\@Resources\Layout\*,\@Resources\Fonts\*"; DestDir: "{userdocs}\Rainmeter\Skins\Loopscape"; Flags: ignoreversion recursesubdirs createallsubdirs; Check: WidgetsWanted
+; the same files in the program folder, for the settings window's Get widgets (LoopscapeSettings: GetWidgets.cs)
+Source: "{#Stage}\skin\*"; DestDir: "{app}\widgets"; Flags: ignoreversion recursesubdirs createallsubdirs
 #ifdef BundleRainmeter
-Source: "{#Stage}\redist\Rainmeter-setup.exe"; Flags: dontcopy
+Source: "{#Stage}\redist\Rainmeter-setup.exe"; DestDir: "{app}\redist"; Flags: ignoreversion
 #endif
 
 ; Start menu (this user's, as setup is per-user). "Loopscape" starts the wallpaper after it was quit from the tray; it
@@ -136,7 +140,7 @@ Source: "{#Stage}\redist\Rainmeter-setup.exe"; Flags: dontcopy
 ; item. The update installer adds them too, for installs from before 1.3.0.
 [Icons]
 Name: "{autoprograms}\Loopscape"; Filename: "{app}\Loopscape.exe"; Comment: "Start the Loopscape wallpaper"
-Name: "{autoprograms}\Loopscape settings"; Filename: "{app}\LoopscapeSettings.exe"; Comment: "Change Loopscape's wallpaper, colours and widgets"
+Name: "{autoprograms}\Loopscape settings"; Filename: "{app}\LoopscapeSettings.exe"; Comment: "Change Loopscape's wallpaper, colors and widgets"
 
 [UninstallDelete]
 ; files the program writes next to itself
@@ -157,6 +161,24 @@ end;
 function SettingsInc: String;
 begin
   Result := ExpandConstant('{userdocs}\Rainmeter\Skins\Loopscape\@Resources\Settings.inc');
+end;
+
+function RainmeterInstalled: Boolean; forward;
+
+// The widgets go into Rainmeter's folder only where Rainmeter is, or is being installed. Without it the settings
+// window offers Get widgets instead, from the copy in the program folder.
+function WidgetsWanted: Boolean;
+begin
+  Result := RainmeterInstalled;
+#ifdef BundleRainmeter
+  if WizardIsTaskSelected('rainmeter') then Result := True;
+#endif
+end;
+
+// The widgets are in place (installed now or before)
+function WidgetsHere: Boolean;
+begin
+  Result := FileExists(SettingsInc) and FileExists(SkinDir + '\Clock\Clock.ini');
 end;
 
 function RainmeterExe: String;
@@ -293,6 +315,12 @@ begin
   end;
 end;
 
+// The weather question is for the widgets
+function ShouldSkipPage(PageID: Integer): Boolean;
+begin
+  Result := (PageID = CityPage.ID) and not WidgetsWanted;
+end;
+
 procedure BackupUserFiles;
 var
   backup, skins: String;
@@ -305,6 +333,8 @@ begin
   DelTree(backup, True, True, True);
   ForceDirectories(backup);
   CopyIfExists(ExpandConstant('{%USERPROFILE}\Loopscape\Loopscape.ini'), backup + '\Loopscape.ini');
+  CopyIfExists(ExpandConstant('{%USERPROFILE}\Loopscape\Wallpaper.ini'), backup + '\Wallpaper.ini');
+  CopyIfExists(ExpandConstant('{%USERPROFILE}\Loopscape\ColorSets.txt'), backup + '\ColorSets.txt');
   CopyIfExists(RainmeterIni, backup + '\Rainmeter.ini');
   CopyIfExists(SkinDir + '\@Resources\Settings.inc', backup + '\Skins\Loopscape\@Resources\Settings.inc');
   CopyIfExists(skins + '\LaptopInfo\@Resources\Settings.inc', backup + '\Skins\LaptopInfo\@Resources\Settings.inc');
@@ -543,10 +573,14 @@ begin
   Exec(ExpandConstant('{app}\Loopscape.exe'), '--merge-settings', '', SW_HIDE, ewWaitUntilTerminated, rc);
 
   // weather city (letters, digits, spaces and , . ' - are all WeatherFetch uses)
-  city := Trim(CityPage.Values[0]);
-  if city <> '' then SetIniString('Variables', 'WeatherCity', city, SettingsInc);
-  if UseWindowsLocation.Checked then SetIniString('Variables', 'WeatherLocation', 'windows', SettingsInc)
-  else SetIniString('Variables', 'WeatherLocation', 'city', SettingsInc);
+  // (only with the widgets: a page skipped for them would write its empty answer)
+  if WidgetsHere and WidgetsWanted then
+  begin
+    city := Trim(CityPage.Values[0]);
+    if city <> '' then SetIniString('Variables', 'WeatherCity', city, SettingsInc);
+    if UseWindowsLocation.Checked then SetIniString('Variables', 'WeatherLocation', 'windows', SettingsInc)
+    else SetIniString('Variables', 'WeatherLocation', 'city', SettingsInc);
+  end;
 
   // start with Windows. A silent run is Update Loopscape installing a new version (wallpaper\Loopscape\InstallerUpdate.cs): the tray
   // menu's Start with Windows may have changed since the first setup, so leave it as it is
@@ -559,21 +593,20 @@ begin
   end;
 
   // widgets
-  if not RainmeterRunning then ActivateWidgetsInIni;
+  if WidgetsHere and not RainmeterRunning then ActivateWidgetsInIni;
 #ifdef BundleRainmeter
   if WizardIsTaskSelected('rainmeter') then
   begin
     WizardForm.StatusLabel.Caption := 'Installing Rainmeter...';
-    ExtractTemporaryFile('Rainmeter-setup.exe');
     // Rainmeter's official installer, silent, starting with Windows; it asks for administrator permission itself
-    if not ShellExec('', ExpandConstant('{tmp}\Rainmeter-setup.exe'), '/S /AUTOSTARTUP=1', '', SW_SHOW, ewWaitUntilTerminated, rc) then
+    if not ShellExec('', ExpandConstant('{app}\redist\Rainmeter-setup.exe'), '/S /AUTOSTARTUP=1', '', SW_SHOW, ewWaitUntilTerminated, rc) then
       MsgBox('Rainmeter could not be installed (' + SysErrorMessage(rc) + '). The wallpaper works without it; ' +
              'get Rainmeter from rainmeter.net for the widgets.', mbInformation, MB_OK);
   end;
 #endif
   RemoveOldSettingsPanel;
   rm := RainmeterExe;
-  if rm <> '' then
+  if (rm <> '') and WidgetsHere then
   begin
     if RainmeterRunning then
     begin

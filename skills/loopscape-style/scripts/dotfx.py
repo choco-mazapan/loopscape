@@ -12,9 +12,9 @@ PRESETS = {
     "fine-dither": dict(cell=3,  shape="square", dot=1.00, levels=3, bayer=8, sat=1.3, bright=1.15, contrast=1.1),
     "duotone":     dict(cell=3,  shape="square", dot=1.00, levels=2, bayer=8, duo=("#2B45D6", "#FFFFFF"), stretch=True, contrast=1.1),
     "pixel":       dict(cell=9,  shape="square", dot=0.78, bg="soft", levels=6, bayer=4, sat=0.75, bright=1.05, contrast=1.1),
-    # the photo at half strength with a halftone of itself on top, recoloured by a gradient map (see screen_print)
+    # the photo at half strength with a halftone of itself on top, recolored by a gradient map (see screen_print)
     "screenprint": dict(cell=7,  grad=("#2A0B03", "#C0601F", "#FFF4E2"), mix=0.5, contrast=1.1),
-    # real characters (see ascii_art): green on black, ink on paper, and the screenprint colours
+    # real characters (see ascii_art): green on black, ink on paper, and the screenprint colors
     "ascii-terminal": dict(cell=14, shape="ascii", duo=("#09120E", "#A6D8AE"), ink="light", contrast=1.1),
     "ascii-paper":    dict(cell=16, shape="ascii", duo=("#39342E", "#EEE6D7"), ink="dark", contrast=1.1),
     "ascii-print":    dict(cell=14, shape="ascii", grad=("#2A0B03", "#C0601F", "#FFF4E2"), mix=0.75, contrast=1.1),
@@ -60,7 +60,7 @@ def screen_print(img, cell, grad, mix, stretch=False):
     """Screen-print look: the photo at (1 - mix) strength plus, at mix strength, a halftone of itself (round white
     dots on a fixed square grid; a dot covers as much of its cell as the photo is bright there, so dots merge in the
     highlights). Fine detail survives between the dots; smooth areas read as pure halftone. The grey result is then
-    recoloured by a gradient map through the `grad` colours, dark to light."""
+    recolored by a gradient map through the `grad` colors, dark to light."""
     w, h = img.width // cell * cell, img.height // cell * cell
     if w == 0 or h == 0:
         raise ValueError(f"the picture ({img.width}x{img.height}) is smaller than one {cell}px dot cell")
@@ -176,7 +176,7 @@ def ascii_art(img, p):
     masks, cover, _ = glyph_atlas(cw, ch, p["font"], p["glyph_scale"], p["ramp"])
     g = np.asarray(img.resize((gw, gh), Image.BOX), np.float32) / 255
     lum = g @ np.array([.299, .587, .114], np.float32)
-    # the character follows a slightly smoothed brightness (the colour doesn't), so small moving details don't make
+    # the character follows a slightly smoothed brightness (the color doesn't), so small moving details don't make
     # characters flick back and forth
     pad = np.pad(lum, 1, mode="edge")
     near = (pad[:-2, 1:-1] + 2 * lum + pad[2:, 1:-1]) / 4
@@ -191,7 +191,7 @@ def ascii_art(img, p):
     alpha = masks[idx].transpose(0, 2, 1, 3).reshape(gh * ch, gw * cw)        # (rows, cols, ch, cw) -> picture
     if p["grad"]:
         if len(p["grad"]) < 2:
-            raise ValueError("grad needs at least two colours")
+            raise ValueError("grad needs at least two colors")
         full = np.asarray(img.convert("L"), np.float32) / 255
         mix = float(np.clip(p["mix"], 0, 1))
         grey = (1 - mix) * full + mix * (1 - alpha if dark_ink else alpha)
@@ -204,7 +204,7 @@ def ascii_art(img, p):
         ground, ink = (l, d) if dark_ink else (d, l)
         rgb = ground + (ink - ground) * alpha[..., None]
     else:
-        # each character in its cell's colour, lifted a little so dark areas still show their letters
+        # each character in its cell's color, lifted a little so dark areas still show their letters
         inkc = 0.75 * g + 0.25 * np.array([1.0, 0.96, 0.88], np.float32)
         inkc = np.repeat(np.repeat(inkc, ch, 0), cw, 1)
         bg = p["bg"]
@@ -226,11 +226,11 @@ def apply(img, **o):
     img = ImageEnhance.Brightness(img).enhance(p["bright"])
     img = ImageEnhance.Contrast(img).enhance(p["contrast"])
     cell = max(1, int(p["cell"]))
-    if p["shape"] == "ascii":       # before the gradient: --grad recolours the characters, not round dots
+    if p["shape"] == "ascii":       # before the gradient: --grad recolors the characters, not round dots
         return ascii_art(img, p)
     if p["grad"]:
         if len(p["grad"]) < 2:
-            raise ValueError("grad needs at least two colours")
+            raise ValueError("grad needs at least two colors")
         return screen_print(img, cell, p["grad"], float(np.clip(p["mix"], 0, 1)), p["stretch"])
     gw, gh = img.width // cell, img.height // cell
     g = np.asarray(img.resize((gw, gh), Image.BOX), np.float32) / 255
@@ -347,10 +347,10 @@ def main():
     a.add_argument("--glyph-scale", type=float, help="ascii: how much of the height a character fills, 0.7-1 (default 0.85)")
     a.add_argument("--bg", help="black, white, soft or #hex")
     a.add_argument("--duo", nargs=2, metavar=("DARK", "LIGHT"), help="two hex colors")
-    a.add_argument("--grad", nargs="+", metavar="HEX", help="screenprint: gradient map colours, dark to light")
+    a.add_argument("--grad", nargs="+", metavar="HEX", help="screenprint: gradient map colors, dark to light")
     args = vars(a.parse_args())
     if args["grad"] is not None and len(args["grad"]) < 2:
-        a.error("--grad needs at least two colours")
+        a.error("--grad needs at least two colors")
     path, out, preset = args.pop("image"), args.pop("out"), args.pop("preset")
     os.makedirs(out, exist_ok=True)
     base = os.path.splitext(os.path.basename(path))[0]

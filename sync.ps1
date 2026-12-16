@@ -107,6 +107,14 @@ foreach ($f in $files) {
   $changed.Add($f.Rel)
   if (-not $DryRun) { New-Item -ItemType Directory -Force (Split-Path $dst) | Out-Null; Copy-Item $f.Src $dst -Force }
 }
+# The same files in the program folder, as the installer leaves them for the settings window's Get widgets
+$widgetsCopy = Join-Path (Split-Path $lwExe) 'widgets'
+$copyFiles = @($files) + @(@{ Src = Join-Path $built 'WeatherFetch.exe'; Rel = '@Resources\WeatherFetch.exe' }, @{ Src = Join-Path $built 'WifiInfo.exe'; Rel = '@Resources\WifiInfo.exe' })
+foreach ($f in $copyFiles) {
+  $dst = Join-Path $widgetsCopy $f.Rel
+  if (-not (Test-Path $f.Src) -or ((Test-Path $dst) -and (Get-FileHash $f.Src).Hash -eq (Get-FileHash $dst).Hash)) { continue }
+  if (-not $DryRun) { New-Item -ItemType Directory -Force (Split-Path $dst) | Out-Null; Copy-Item $f.Src $dst -Force }
+}
 
 # ---- 3. Loopscape ----
 # The live renderer (built separately: live\renderer\build.ps1) and the live styles' data (tracked files only), as

@@ -455,7 +455,7 @@ static partial class Loopscape
             releasesLink.Location = new System.Drawing.Point(S(22), S(h - 38));
         }
 
-        // Puts the buttons and colours back after End, for the first check and for Try again
+        // Puts the buttons and colors back after End, for the first check and for Try again
         void Reset(string heading)
         {
             retry = null;
@@ -503,7 +503,7 @@ static partial class Loopscape
             if (cancelled || IsDisposed) return;
             try { BeginInvoke(a); } catch { }
         }
-        // The last step: a heading and a sentence. A failure colours only the heading, and offers Try again (when
+        // The last step: a heading and a sentence. A failure colors only the heading, and offers Try again (when
         // again) and the releases page, where the installer can be downloaded by hand.
         void End(string heading, string text, bool failed, Action again = null)
         {

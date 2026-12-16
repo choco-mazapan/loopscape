@@ -6,7 +6,7 @@
 --   next=HH:mm[ (sunset)]  nextat=<Unix time of the next change, 0 = none>  rotating=0|1  paused=0|1
 --   state=<paused / on battery / downloading ..., or empty>
 
--- Files shared with Loopscape.exe while it runs (what it plays, commands, colours) live in %LOCALAPPDATA%\Loopscape,
+-- Files shared with Loopscape.exe while it runs (what it plays, commands, colors) live in %LOCALAPPDATA%\Loopscape,
 -- outside Documents, which OneDrive may sync. Loopscape.exe creates the folder.
 local STATE = (os.getenv('LOCALAPPDATA') or ((os.getenv('USERPROFILE') or '') .. '\\AppData\\Local')) .. '\\Loopscape\\'
 

@@ -11,12 +11,12 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Collections.Generic;
 
-// Adaptive text colour for the Loopscape Rainmeter widgets (Settings > Adaptive text colour).
+// Adaptive text color for the Loopscape Rainmeter widgets (Settings > Adaptive text color).
 // Samples the wallpaper just outside each widget and writes %LOCALAPPDATA%\Loopscape\bgtheme.txt:
 //   mode=<mode>
-//   W|<config>|text=R,G,B|pill=R,G,B,A|shadow=R,G,B,A                 colours for the whole widget
-//   L|<config>|<meter>|text=...|pill=...|shadow=...                  per-line colours (mode "perline")
-// Modes: off, contrast (white/dark, every 3 s), smooth (same, every 1 s; widgets fade), tinted (colours taken from the
+//   W|<config>|text=R,G,B|pill=R,G,B,A|shadow=R,G,B,A                 colors for the whole widget
+//   L|<config>|<meter>|text=...|pill=...|shadow=...                  per-line colors (mode "perline")
+// Modes: off, contrast (white/dark, every 3 s), smooth (same, every 1 s; widgets fade), tinted (colors taken from the
 // wallpaper's hue, 3 s), smoothtinted (tinted, 1 s, fades), perline (each line estimated from the wallpaper beside
 // it, 1 s, fades). Only active when the panel tint is off.
 // Cost: per widget, four 1-pixel strips are copied from the screen per check and a few dozen pixels read; points covered
@@ -85,7 +85,7 @@ static class WidgetThemes
     static string lastInputs;          // what the last screen sample was taken for (Inputs)
     static long lastSampleMs = long.MinValue / 2;
 
-    // Everything apart from the screen itself that the colours depend on: the settings, each widget's place and size,
+    // Everything apart from the screen itself that the colors depend on: the settings, each widget's place and size,
     // its published line layout and pending moves
     static string Inputs(Dictionary<string, RECT> widgets)
     {
@@ -232,7 +232,7 @@ static class WidgetThemes
             using (var g = System.Drawing.Graphics.FromImage(bmp)) g.CopyFromScreen(x, y, 0, 0, bmp.Size);
             return bmp;
         }
-        // Colour at a ring point, or null if off-screen / covered by another window
+        // Color at a ring point, or null if off-screen / covered by another window
         public double[] At(int x, int y)
         {
             if (x < vx || y < vy || x >= vx + vw || y >= vy + vh) return null;
@@ -286,7 +286,7 @@ static class WidgetThemes
         return wsum > 0 ? new[] { r / wsum, g / wsum, b / wsum } : null;
     }
 
-    // ----- colour maths -----
+    // ----- color maths -----
     static void ToHsl(double[] c, out double h, out double s, out double l)
     {
         double r = c[0] / 255, g = c[1] / 255, b = c[2] / 255;
@@ -322,14 +322,14 @@ static class WidgetThemes
     static double Lum(double[] c) { return (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]) / 255.0; }
     static double SmoothStep(double a, double b, double x) { double t = Math.Max(0, Math.Min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); }
 
-    // Per-line colours on a continuous ramp: the text shade follows the background brightness gradually instead of
-    // snapping between two fixed colours; only the pill/shadow (and the light/dark side of the text) flip, with
+    // Per-line colors on a continuous ramp: the text shade follows the background brightness gradually instead of
+    // snapping between two fixed colors; only the pill/shadow (and the light/dark side of the text) flip, with
     // hysteresis, and pills get a little stronger on mid tones where contrast is weakest.
     // bgA/bgB are the backgrounds at the two ends of the line (along `angle`, degrees, 0 = left to right, 90 = top to
     // bottom); the text becomes a gradient between their shades ("text" -> "tend"). Light/dark is decided once per line
     // (from its centre) so the gradient never crosses to the other side of its pill.
     // polLum is the brightness over a wider area, used for the light/dark choice so neighbouring lines flip together.
-    static string RampColours(string key, double[] bg, double[] bgA, double[] bgB, int angle, double polLum)
+    static string RampColors(string key, double[] bg, double[] bgA, double[] bgB, int angle, double polLum)
     {
         double lum = Lum(bg);
         double t = SmoothStep(0.30, 0.75, lum);                 // 0 = dark wallpaper, 1 = light wallpaper
@@ -349,8 +349,8 @@ static class WidgetThemes
         return dark ? g + "," + (g + 2) + "," + (g + 8) : g + "," + g + "," + g;
     }
 
-    // Text / pill / shadow colours for a background colour
-    static string Colours(string key, double[] bg, bool tinted)
+    // Text / pill / shadow colors for a background color
+    static string Colors(string key, double[] bg, bool tinted)
     {
         double lum = Lum(bg);
         bool dark; DarkText.TryGetValue(key, out dark);
@@ -450,7 +450,7 @@ static class WidgetThemes
             {
                 widgetCfgs.Add(pair.Key);
                 // a widget about to move for a new wallpaper (snap.lua beginMove) is sampled where it is going, so its
-                // colours are right before it gets there; "at" tells it which spot an entry was sampled for
+                // colors are right before it gets there; "at" tells it which spot an entry was sampled for
                 var kv = pair;
                 string at = "";
                 int[] m;
@@ -465,13 +465,13 @@ static class WidgetThemes
                 using (var ring = new Ring(kv.Value, at.Length > 0 ? incoming : null))
                 {
                     double[] avg = Average(ring);
-                    if (avg != null) sb.Append("W|" + kv.Key + "|" + Colours(kv.Key, avg, tinted) + at + "\n");
+                    if (avg != null) sb.Append("W|" + kv.Key + "|" + Colors(kv.Key, avg, tinted) + at + "\n");
                     if (mode != "perline") continue;
                     double sw, sh; var lines = ReadLines(kv.Key, out sw, out sh);
                     if (sw <= 0 || sh <= 0) continue;
                     double kx = (kv.Value.R - kv.Value.L) / sw, ky = (kv.Value.B - kv.Value.T) / sh;   // skin px -> screen px
                     // Raw estimate per line, then blend each with its neighbours (Gaussian by distance) so lines
-                    // close together agree and the colour shifts gradually across the widget instead of line by line
+                    // close together agree and the color shifts gradually across the widget instead of line by line
                     var pos = new List<double[]>(); var raw = new List<double[]>();
                     foreach (var ln in lines)
                     {
@@ -508,7 +508,7 @@ static class WidgetThemes
                             pl += Lum(raw[j]) * w; pw += w;
                         }
                         double polLum = pw > 0 ? pl / pw : Lum(bg);
-                        sb.Append("L|" + kv.Key + "|" + lines[i].Key + "|" + RampColours(kv.Key + "|" + lines[i].Key, bg, bgA, bgB, angle, polLum) + "\n");
+                        sb.Append("L|" + kv.Key + "|" + lines[i].Key + "|" + RampColors(kv.Key + "|" + lines[i].Key, bg, bgA, bgB, angle, polLum) + "\n");
                     }
                 }
             }
@@ -553,7 +553,7 @@ static class WidgetThemes
     }
 
     // Run a snap.lua function in each visible widget right away, e.g. ThemeNow() (read bgtheme.txt, apply without the
-    // colour fade) or PlaceNow() (read wallstyle.txt and move to the style's spot)
+    // color fade) or PlaceNow() (read wallstyle.txt and move to the style's spot)
     // From the playback thread (PlaceNow before a crossfade): sent from a pool thread, so a busy Rainmeter can't hold
     // the fade up
     public static void Push(string call)

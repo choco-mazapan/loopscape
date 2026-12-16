@@ -23,7 +23,7 @@
 -- a drag starting), and 16 ms while it is being dragged or glides into its spot after a drop.
 -- The faster rates only run while something is moving, so idle CPU use stays the same.
 
--- Files shared with Loopscape.exe while it runs (what it plays, commands, colours) live in %LOCALAPPDATA%\Loopscape,
+-- Files shared with Loopscape.exe while it runs (what it plays, commands, colors) live in %LOCALAPPDATA%\Loopscape,
 -- outside Documents, which OneDrive may sync. Loopscape.exe creates the folder.
 local STATE = (os.getenv('LOCALAPPDATA') or ((os.getenv('USERPROFILE') or '') .. '\\AppData\\Local')) .. '\\Loopscape\\'
 
@@ -173,7 +173,7 @@ end
 
 -- The widgets' meters only update when asked (DefaultUpdateDivider=-1), so there is no later tick to catch up.
 -- A change that can move or resize text needs two passes: the panel and the text pills come before the text they
--- wrap, so the first pass gives them the old widths. A change of colour alone needs one.
+-- wrap, so the first pass gives them the old widths. A change of color alone needs one.
 local function redrawAll(onePass)
   SKIN:Bang('!UpdateMeter', '*')
   if not onePass then
@@ -1226,7 +1226,7 @@ local function spotFor(spots, rank)
 end
 local placedStyle, lastPlaceCheck = nil, -10
 
--- Instant wallpaper switch: get the text colours for the new spot first, then move. We write where we (and any
+-- Instant wallpaper switch: get the text colors for the new spot first, then move. We write where we (and any
 -- widget stacked on us) are going to %LOCALAPPDATA%\Loopscape\moveto.txt; Loopscape samples the new wallpaper there and pushes
 -- ThemeNow() with entries tagged at=<x>,<y>. checkTheme applies such an entry, then calls finishMove.
 -- If no answer comes (adaptive text off, Loopscape busy) we move anyway after MOVE_WAIT seconds.
@@ -1272,7 +1272,7 @@ local function movingTo(set)
 end
 
 function checkPendingMove()   -- global: Update calls it (the fallback)
-  if pendingMove and os.clock() >= pendingMove.deadline then dbg('move: no colours for the new spot in time'); finishMove() end
+  if pendingMove and os.clock() >= pendingMove.deadline then dbg('move: no colors for the new spot in time'); finishMove() end
 end
 
 function checkPlacement()   -- global: Update (above) calls it
@@ -1288,6 +1288,14 @@ function checkPlacement()   -- global: Update (above) calls it
   f:close()
   if style == '' or style == placedStyle then return end
   if placedStyle == nil then fadeMs = 0 end   -- first read (skin load/refresh): the fade line is old news
+  -- a profile was loaded on this wallpaper: its places stay until the wallpaper changes (ProfileStyle, written
+  -- with them by Loopscape's LoadProfile); after that, arranged as usual, and the mark is cleared
+  local profileStyle = SKIN:GetVariable('ProfileStyle', '')
+  if profileStyle ~= '' then
+    if placedStyle == nil and profileStyle == style then placedStyle = style; return end
+    SKIN:Bang('!SetVariable', 'ProfileStyle', '')
+    saveLayout('ProfileStyle', '')
+  end
   placedStyle = style
   local spots = STYLE_SPOTS[style]
   if not spots or attach then return end   -- unknown style, or we follow another widget
@@ -1332,9 +1340,9 @@ end
 local function setAlpha(a) SKIN:Bang('!SetTransparency', math.max(0, math.min(255, math.floor(a + 0.5)))) end
 local function ease(t) return t * t * (3 - 2 * t) end
 
--- Colours: Loopscape reads our destination from the incoming style (moveto.txt) and sends entries tagged at=;
--- checkTheme keeps them in wallFade.colours while we're still visible at the old spot, and they're applied while
--- we're invisible, just before the move, so we fade in already in the right colours.
+-- Colors: Loopscape reads our destination from the incoming style (moveto.txt) and sends entries tagged at=;
+-- checkTheme keeps them in wallFade.colors while we're still visible at the old spot, and they're applied while
+-- we're invisible, just before the move, so we fade in already in the right colors.
 function startWallFade(start, dur, tx, ty, spot)
   wallFade = { start = start, dur = dur, tx = tx, ty = ty, spot = spot, moved = false }
   if tx then wallFade.notify = writeMoveFile(tx, ty) end
@@ -1361,8 +1369,8 @@ function stepWallFade()   -- global: Update (above) calls it
   if dragging then p = 1; f.moved = true end   -- the user grabbed it: just show it again where it is
   if p >= 0.5 and not f.moved then
     f.moved = true
-    if f.colours then applyStashed(f.colours); dbg('wallfade: colours for the new spot applied, moving')
-    elseif f.notify then dbg('wallfade: no colours for the new spot yet') end
+    if f.colors then applyStashed(f.colors); dbg('wallfade: colors for the new spot applied, moving')
+    elseif f.notify then dbg('wallfade: no colors for the new spot yet') end
     if f.tx then moveForWallpaper(f.tx, f.ty, f.spot) end
   end
   if p >= 1 then
@@ -1379,13 +1387,13 @@ function stepWallFade()   -- global: Update (above) calls it
   dbg(string.format('wallfade %.2f alpha %d', p, math.floor(255 * a + 0.5)))
 end
 
--- ---------- adaptive text colour ----------
+-- ---------- adaptive text color ----------
 -- Loopscape samples the wallpaper around each widget and writes %LOCALAPPDATA%\Loopscape\bgtheme.txt (see wallpaper\Loopscape\WidgetThemes.cs):
 --   mode=<off|contrast|smooth|tinted|smoothtinted|perline>
 --   W|<config>|text=R,G,B|pill=R,G,B,A|shadow=R,G,B,A          whole widget
 --   L|<config>|<meter>|text=...|pill=...|shadow=...             per line (perline mode)
--- Each text meter gets the text colour with its role's opacity; icons are tinted; pills use PillFill_<meter>.
--- In the smooth modes and per-line mode, colour changes fade over FADE seconds.
+-- Each text meter gets the text color with its role's opacity; icons are tinted; pills use PillFill_<meter>.
+-- In the smooth modes and per-line mode, color changes fade over FADE seconds.
 local ROLES = {
   ['Loopscape\\Clock'] = {
     MeterTime = 'main', MeterAmPm = 'main', MeterWeatherTemp = 'main', MeterWeatherDesc = 'sub', MeterWeatherCity = 'city',
@@ -1410,7 +1418,7 @@ local ROLES = {
 -- the calendar's weekday letters and 42 day cells
 for i = 1, 7 do ROLES['Loopscape\\Calendar']['MeterH' .. i] = 'label' end
 for i = 1, 42 do ROLES['Loopscape\\Calendar']['MeterD' .. i] = 'sub' end
--- weather icons are colour-coded (see weather.lua / make-weather-icons.ps1) instead of tinted with the text
+-- weather icons are color-coded (see weather.lua / make-weather-icons.ps1) instead of tinted with the text
 WX_ICONS = { MeterWeatherIcon = true, MeterFcIcon1 = true, MeterFcIcon2 = true, MeterFcIcon3 = true }
 local ALPHA = { main = 255, sub = 225, label = 155, city = 205, battery = 225, icon = 255 }
 local DEFAULT = { text = { 255, 255, 255 }, pill = { 0, 0, 0, 160 }, shadow = { 0, 0, 0, 170 } }
@@ -1431,7 +1439,7 @@ local function lerp(a, b, t) local o = {}; for i = 1, #b do o[i] = math.floor((a
 local function col(t, alpha) return t[1] .. ',' .. t[2] .. ',' .. t[3] .. (alpha and (',' .. alpha) or (t[4] and (',' .. t[4]) or '')) end
 
 -- Text boost (Settings.inc TextBoost, 0-6): readability without any backdrop, mild to extreme.
---   effect = StringEffect (nil: the TextEffect setting), halo = { x, y, blur, alpha } blurred shadow in the shadow colour,
+--   effect = StringEffect (nil: the TextEffect setting), halo = { x, y, blur, alpha } blurred shadow in the shadow color,
 --   bold = font weight added, solid = pure white/black text at full opacity (no tint, no dimmed secondary lines)
 local BOOST = {
   [0] = {},
@@ -1448,8 +1456,8 @@ local lastBoost = nil   -- text boost / effect last applied: a change alters fon
 local function boost() return BOOST[tonumber(SKIN:GetVariable('TextBoost', '0')) or 0] or BOOST[0] end
 local function solidOf(t) return ((t[1] * 0.299 + t[2] * 0.587 + t[3] * 0.114) >= 128) and { 255, 255, 255 } or { 0, 0, 0 } end
 
--- Colours to show: { W = entry, [meter] = entry }
-local function applyColours(set)
+-- Colors to show: { W = entry, [meter] = entry }
+local function applyColors(set)
   local roles = ROLES[me] or {}
   local W = set.W or DEFAULT
   local B = boost()
@@ -1463,7 +1471,7 @@ local function applyColours(set)
   end
   local function alphaOf(role) return B.solid and 255 or ALPHA[role] end
   -- Weather icons get the same readability help as the text: the Clock's Halo_<icon>_1..8 meters draw a 1 px
-  -- outline (for the Border effect, or a halo boost) and Halo_<icon>_9 a drop shadow, all in the shadow colour.
+  -- outline (for the Border effect, or a halo boost) and Halo_<icon>_9 a drop shadow, all in the shadow color.
   local function iconHalo(m, e)
     local effect = B.effect or SKIN:GetVariable('TextEffect', 'Shadow')
     local strength = B.halo and 255 or (e.shadow[4] or 170)
@@ -1510,7 +1518,7 @@ local function applyColours(set)
     end
     SKIN:Bang('!SetOption', m, 'FontWeight', math.min(900, baseWeight[m] + (B.bold or 0)))
   end
-  -- widget-wide variables (used by anything not listed in ROLES, e.g. the battery colour in battery.lua)
+  -- widget-wide variables (used by anything not listed in ROLES, e.g. the battery color in battery.lua)
   SKIN:Bang('!SetVariable', 'ColorMain', col(W.text, 255)); SKIN:Bang('!SetVariable', 'ColorSub', col(W.text, 225))
   SKIN:Bang('!SetVariable', 'ColorLabel', col(W.text, 155)); SKIN:Bang('!SetVariable', 'ColorCity', col(W.text, 175))
   SKIN:Bang('!SetVariable', 'ColorShadow', col(W.shadow)); SKIN:Bang('!SetVariable', 'IconTint', col(W.text, 255))
@@ -1518,14 +1526,14 @@ local function applyColours(set)
   for m, role in pairs(roles) do
     local e = set[m] or W
     if role == 'icon' and WX_ICONS[m] then
-      -- colour-coded weather icons keep their own colours: light set on dark backgrounds, deep set on light ones
+      -- color-coded weather icons keep their own colors: light set on dark backgrounds, deep set on light ones
       SKIN:Bang('!SetOption', m, 'ImageTint', '255,255,255,255')
       local lum = e.text[1] * 0.299 + e.text[2] * 0.587 + e.text[3] * 0.114
       SKIN:Bang('!SetVariable', 'WxShade_' .. m, lum >= 128 and 'light' or 'deep')
       iconHalo(m, e)
     elseif role == 'icon' then
       SKIN:Bang('!SetOption', m, 'ImageTint', col(e.text, 255))
-    elseif role == 'battery' then   -- battery.lua owns that meter's colour (low-battery warning)
+    elseif role == 'battery' then   -- battery.lua owns that meter's color (low-battery warning)
       SKIN:Bang('!SetVariable', 'ColorBattery', col(e.text, alphaOf(role)))
       SKIN:Bang('!SetOption', m, 'FontEffectColor', col(e.shadow, B.halo and 255 or nil))
       textEffects(m, e, role)
@@ -1537,7 +1545,7 @@ local function applyColours(set)
     SKIN:Bang('!SetVariable', 'PillFill_' .. m, col(e.pill))
   end
   if SKIN:GetMeasure('MeasureBatteryText') then SKIN:Bang('!UpdateMeasure', 'MeasureBatteryText') end
-  -- colour fades call this ten times a second; only a boost/effect change can resize text and needs two passes
+  -- color fades call this ten times a second; only a boost/effect change can resize text and needs two passes
   local fx = SKIN:GetVariable('TextBoost', '0') .. '|' .. SKIN:GetVariable('TextEffect', '')
   redrawAll(fx == lastBoost)
   lastBoost = fx
@@ -1609,8 +1617,8 @@ end
 
 writeLinesNow = writeLines
 
--- Called every Update: read Loopscape's colours (at most once a second) and fade/apply them
-function applyStashed(set) fadeStart = nil; shown = set; applyColours(set) end
+-- Called every Update: read Loopscape's colors (at most once a second) and fade/apply them
+function applyStashed(set) fadeStart = nil; shown = set; applyColors(set) end
 
 -- instant = the wallpaper was just swapped (Loopscape calls ThemeNow): read now and apply without a fade
 function checkTheme(instant)
@@ -1624,16 +1632,16 @@ function checkTheme(instant)
       cur[k] = { text = lerp(a.text, e.text, t), pill = lerp(a.pill, e.pill, t), shadow = lerp(a.shadow, e.shadow, t),
                  tend = e.tend and lerp(a.tend or a.text, e.tend, t), ang = e.ang }
     end
-    applyColours(cur)
+    applyColors(cur)
     if t >= 1 then fadeStart = nil; shown = target end
     return
   end
-  -- the settings window changed Text boost / Text effect: re-apply the current colours with the new effects
+  -- the settings window changed Text boost / Text effect: re-apply the current colors with the new effects
   local fx = SKIN:GetVariable('TextBoost', '0') .. '|' .. SKIN:GetVariable('TextEffect', '')
   if fx ~= lastFx then
     local first = lastFx == nil
     lastFx = fx
-    if not first and shown then applyColours(shown) end
+    if not first and shown then applyColors(shown) end
   end
   if now - lastThemeRead < 1 then return end
   lastThemeRead = now
@@ -1641,13 +1649,13 @@ function checkTheme(instant)
   if mode ~= themeMode then themeMode = mode; lastLinesText = nil end
   writeLines()
   if mode == 'off' or not set.W then OFF_SET = OFF_SET or { W = DEFAULT }; set = OFF_SET end   -- (one table: sameSet's quick check)
-  -- fading out for a wallpaper crossfade: colours for where we're going wait until we're invisible (stepWallFade)
+  -- fading out for a wallpaper crossfade: colors for where we're going wait until we're invisible (stepWallFade)
   local at = set.W and set.W.at
   if wallFade and not wallFade.moved and at and not (at[1] == SKIN:GetX() and at[2] == SKIN:GetY()) then
-    wallFade.colours = set
+    wallFade.colors = set
     return
   end
-  local arriving = movingTo(set)   -- colours for the spot we're about to move to: no fade, then move
+  local arriving = movingTo(set)   -- colors for the spot we're about to move to: no fade, then move
   if sameSet(shown, set) then
     if arriving then finishMove() end
     return
@@ -1657,9 +1665,9 @@ function checkTheme(instant)
     SKIN:Bang('!CommandMeasure', 'MeasureFastTick', 'Execute 2')   -- 100 ms ticks for the fade
   else
     shown = set
-    applyColours(set)
+    applyColors(set)
   end
-  if arriving then dbg('move: colours for the new spot applied, moving'); finishMove() end
+  if arriving then dbg('move: colors for the new spot applied, moving'); finishMove() end
 end
 function ThemeNow() checkTheme(true) end
 -- Loopscape just wrote wallstyle.txt: read it now instead of within the next second
