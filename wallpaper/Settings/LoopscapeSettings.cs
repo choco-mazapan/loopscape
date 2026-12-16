@@ -257,7 +257,7 @@ partial class SettingsForm : Form
         MaximizeBox = true;
         StartPosition = FormStartPosition.CenterScreen;
         ClientSize = new Size(Theme.Px(980), Theme.Px(700));
-        MinimumSize = new Size(Theme.Px(760), Theme.Px(600));   // (every page in the sidebar)
+        MinimumSize = new Size(Theme.Px(760), Theme.Px(660));   // (every page in the sidebar)
         KeyPreview = true;
         try { Icon = Icon.ExtractAssociatedIcon(Path.Combine(Files.ExeDir, "Loopscape.exe")); } catch { }
         try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
@@ -317,9 +317,14 @@ partial class SettingsForm : Form
         KeyDown += (s, e) =>
         {
             // Ctrl+F: the search box
-            if (e.Control && e.KeyCode == Keys.F && (searchBox != null || sideNarrow))
+            if (e.Control && e.KeyCode == Keys.F && sideNarrow)
             {
-                if (searchBox == null) ToggleSide();   // (the narrow sidebar has no search box: widen it)
+                WidenToSearch();   // (the narrow sidebar has no search box)
+                e.Handled = e.SuppressKeyPress = true;
+                return;
+            }
+            if (e.Control && e.KeyCode == Keys.F && searchBox != null)
+            {
                 searchBox.Focus();
                 searchBox.SelectAll();
                 e.Handled = e.SuppressKeyPress = true;
@@ -612,7 +617,7 @@ partial class SettingsForm : Form
     // The sidebar is wide (logo, search box, each page's icon and name) or narrow (the icons alone, each name as a
     // tooltip); the button at its top switches, and the choice is kept (sidebar.txt)
     bool sideNarrow = Theme.Pref("sidebar.txt", "wide", "wide", "narrow") == "narrow";
-    int SideWidth { get { return Theme.Px(sideNarrow ? 60 : 216); } }
+    int SideWidth { get { return sideNarrow ? NarrowWidth : WideWidth; } }
     readonly ToolTip sideTips = new ToolTip();
     static readonly Dictionary<string, string> PageIcons = new Dictionary<string, string> {
         { "Wallpaper", "photo" }, { "Colors", "palette" }, { "Playback", "player-play" }, { "Profiles", "user-circle" },
@@ -621,32 +626,41 @@ partial class SettingsForm : Form
     // the pages that belong to the one above them (Wallpaper's, the widgets'): set in a little in the wide sidebar
     static readonly HashSet<string> SubPages = new HashSet<string> { "Colors", "Playback", "Profiles", "Look", "Clock and weather", "Placement" };
 
+    // The sidebar's controls, laid out by LayoutSide for any width between narrow and wide (so it can slide)
+    NavButton sideToggle, searchButton;
+    readonly List<Control> sideLines = new List<Control>();
+    int NarrowWidth { get { return Theme.Px(60); } }
+    int WideWidth { get { return Theme.Px(216); } }
+
+    // Built for the width it ends at: narrow (icons alone, the search box an icon too) or wide. Everything keeps its
+    // place in both, so the slide between them (ToggleSide) moves nothing but the right edge.
     void BuildSide()
     {
-        int w = side.Width;
         sideTips.RemoveAll();
-        var toggle = new NavButton(sideNarrow ? "Expand sidebar" : "Collapse sidebar")
+        sideLines.Clear();
+        sideToggle = new NavButton(sideNarrow ? "Expand" : "Collapse")
         {
-            Name = "nav:toggle", IconName = sideNarrow ? "layout-sidebar-left-expand" : "layout-sidebar-left-collapse", IconOnly = true,
-            Size = new Size(Theme.Px(36), Theme.Px(36)),
-            Location = sideNarrow ? new Point((w - Theme.Px(36)) / 2, Theme.Px(24)) : new Point(w - Theme.Px(46), Theme.Px(36))
+            Name = "nav:toggle", IconName = sideNarrow ? "layout-sidebar-left-expand" : "layout-sidebar-left-collapse", IconOnly = sideNarrow
         };
-        toggle.Click += delegate { ToggleSide(); };
-        sideTips.SetToolTip(toggle, toggle.Text);
-        side.Controls.Add(toggle);
-        int y;
+        sideToggle.AccessibleName = sideNarrow ? "Expand sidebar" : "Collapse sidebar";
+        sideToggle.Click += delegate { ToggleSide(); };
+        if (sideNarrow) sideTips.SetToolTip(sideToggle, "Expand");
+        side.Controls.Add(sideToggle);
         if (sideNarrow)
         {
             logo = null;
             searchBox = null;
-            y = toggle.Bottom + Theme.Px(18);
+            searchButton = new NavButton("Search settings") { Name = "nav:search", IconName = "search", IconOnly = true };
+            searchButton.Click += delegate { WidenToSearch(); };
+            sideTips.SetToolTip(searchButton, "Search  (Ctrl+F)");
+            side.Controls.Add(searchButton);
         }
         else
         {
+            searchButton = null;
             logo = new AnimatedLogo
             {
                 Font = Theme.Logo, BackColor = Theme.Side,
-                Location = new Point(Theme.Px(22), Theme.Px(28)), Size = new Size(w - Theme.Px(30) - Theme.Px(44), Theme.Px(52)),
                 StillPath = () => { string p = PlayingStyle(); return p.Length > 0 ? StillOf(p) : null; }
             };
             logo.Mode = Theme.Pref("windowlogo.txt", "ink", "still", "ink", "sky");
@@ -654,8 +668,7 @@ partial class SettingsForm : Form
             searchBox = new PadBox
             {
                 Text = searchTyped, MaxLength = 40, Font = Theme.Body,
-                BackColor = Theme.Card, ForeColor = Theme.Text, AccessibleName = "Search settings",
-                Location = new Point(Theme.Px(12), Theme.Px(88)), Width = w - Theme.Px(24)
+                BackColor = Theme.Card, ForeColor = Theme.Text, AccessibleName = "Search settings"
             };
             var box = searchBox;
             // the grey words in the empty box (EM_SETCUEBANNER)
@@ -667,44 +680,140 @@ partial class SettingsForm : Form
                 else if (e.KeyCode == Keys.Escape && box.Text.Length > 0) { e.SuppressKeyPress = true; box.Clear(); searchTimer.Stop(); RunSearch(); }
             };
             side.Controls.Add(box);
-            y = box.Bottom + Theme.Px(10);
         }
-        int pad = Theme.Px(sideNarrow ? 8 : 10);
         for (int g = 0; g < PageGroups.Length; g++)
         {
             if (g > 0)
             {
-                // a line between the groups
-                side.Controls.Add(new Panel { Location = new Point(Theme.Px(sideNarrow ? 14 : 20), y + Theme.Px(6)), Size = new Size(w - Theme.Px(sideNarrow ? 28 : 40), 1), BackColor = Theme.Line });
-                y += Theme.Px(14);
+                var line = new Panel { BackColor = Theme.Line };   // a line between the groups
+                side.Controls.Add(line);
+                sideLines.Add(line);
             }
             foreach (string p in PageGroups[g])
             {
                 string name = p, icon;
                 PageIcons.TryGetValue(p, out icon);
-                var b = new NavButton(name)
-                {
-                    Location = new Point(pad, y), Size = new Size(w - 2 * pad, Theme.Px(36)),
-                    IconName = icon, IconOnly = sideNarrow, Indent = !sideNarrow && SubPages.Contains(p) ? Theme.Px(14) : 0
-                };
+                var b = new NavButton(name) { IconName = icon, IconOnly = sideNarrow, Sub = SubPages.Contains(p) };
                 b.Click += delegate { ShowPage(name); };
                 if (sideNarrow) sideTips.SetToolTip(b, name);
                 side.Controls.Add(b);
                 navs[name] = b;
+            }
+        }
+        LayoutSide(side.Width);
+    }
+
+    // Places the sidebar's controls for width w. The icons keep their place; names and the search box are cut by
+    // the edge; the sub-pages' indent goes as the sidebar narrows.
+    void LayoutSide(int w)
+    {
+        int pad = Theme.Px(8), rowH = Theme.Px(36);
+        float open = Math.Max(0f, Math.Min(1f, (w - NarrowWidth) / (float)(WideWidth - NarrowWidth)));
+        if (logo != null) logo.Bounds = new Rectangle(Theme.Px(22), Theme.Px(28), WideWidth - Theme.Px(30), Theme.Px(52));
+        sideToggle.Bounds = new Rectangle(pad, Theme.Px(84), w - 2 * pad, rowH);
+        int y = sideToggle.Bottom + Theme.Px(6);
+        if (searchBox != null) searchBox.Bounds = new Rectangle(pad + Theme.Px(2), y, Math.Max(Theme.Px(36), w - 2 * pad - Theme.Px(4)), Theme.Px(32));
+        if (searchButton != null) searchButton.Bounds = new Rectangle(pad, y - Theme.Px(2), w - 2 * pad, rowH);
+        y += Theme.Px(42);
+        int line = 0;
+        for (int g = 0; g < PageGroups.Length; g++)
+        {
+            if (g > 0)
+            {
+                if (line < sideLines.Count) sideLines[line++].Bounds = new Rectangle(Theme.Px(14), y + Theme.Px(6), w - Theme.Px(28), 1);
+                y += Theme.Px(14);
+            }
+            foreach (string p in PageGroups[g])
+            {
+                Control c;
+                if (!navs.TryGetValue(p, out c)) continue;
+                var b = (NavButton)c;
+                b.Bounds = new Rectangle(pad, y, w - 2 * pad, rowH);
+                int indent = b.Sub ? (int)(Theme.Px(14) * open) : 0;
+                if (b.Indent != indent) { b.Indent = indent; b.Invalidate(); }
                 y += Theme.Px(38);
             }
         }
     }
 
-    void ToggleSide()
+    // The narrow sidebar's search icon, and Ctrl+F there: widen it, then the search box
+    void WidenToSearch()
     {
-        sideNarrow = !sideNarrow;
-        Theme.SavePref("sidebar.txt", sideNarrow ? "narrow" : "wide");
-        side.Width = SideWidth;
-        RedoSide();
-        Control t = side.Controls["nav:toggle"];
-        if (t != null) t.Focus();
-        RebuildSoon();   // (the page is wider or narrower now)
+        if (!sideNarrow) { if (searchBox != null) { searchBox.Focus(); searchBox.SelectAll(); } return; }
+        ToggleSide(delegate { if (searchBox != null) { searchBox.Focus(); searchBox.SelectAll(); } });
+    }
+
+    // Narrow <-> wide: the sidebar slides (a fifth of a second, easing in and out), the page's right-hand controls
+    // riding along with its edge; the page is laid out again once it's there. then: run after.
+    readonly System.Windows.Forms.Timer sideSlide = new System.Windows.Forms.Timer { Interval = 10 };
+    bool sliding;
+    void ToggleSide() { ToggleSide(null); }
+    void ToggleSide(Action then)
+    {
+        if (sliding) return;
+        bool toNarrow = !sideNarrow;
+        Theme.SavePref("sidebar.txt", toNarrow ? "narrow" : "wide");
+        // (the slide shows the wide sidebar's controls, cut by the edge; the narrow ones are put in at the end)
+        if (sideNarrow)
+        {
+            sideNarrow = false;
+            bool f = Freeze(side);
+            try { RedoSide(); }
+            finally { if (f) SendMessage(side.Handle, 0x000B, (IntPtr)1, IntPtr.Zero); }
+        }
+        foreach (var kv in navs) ((NavButton)kv.Value).IconOnly = false;
+        sideToggle.IconOnly = false;
+        sideToggle.Focus();
+        side.Refresh();
+        int from = side.Width, to = toNarrow ? NarrowWidth : WideWidth;
+        AnchorPage();
+        var clock = Stopwatch.StartNew();
+        const double ms = 200;
+        sliding = true;
+        EventHandler tick = null;
+        tick = delegate
+        {
+            double t = Math.Min(1, clock.ElapsedMilliseconds / ms);
+            double e = t < 0.5 ? 4 * t * t * t : 1 - Math.Pow(-2 * t + 2, 3) / 2;   // ease in and out
+            int w = (int)Math.Round(from + (to - from) * e);
+            side.SuspendLayout();
+            LayoutSide(w);
+            side.ResumeLayout(false);
+            side.Width = w;
+            side.Update();
+            content.Update();
+            if (t < 1) return;
+            sideSlide.Stop();
+            sideSlide.Tick -= tick;
+            sliding = false;
+            sideNarrow = toNarrow;
+            bool frozen = Freeze(side);
+            try { RedoSide(); }
+            finally { if (frozen) { SendMessage(side.Handle, 0x000B, (IntPtr)1, IntPtr.Zero); Redraw(side); } }
+            if (sideToggle != null) sideToggle.Focus();
+            Rebuild();   // (the page at its new width, in one go)
+            if (then != null) then();
+        };
+        sideSlide.Tick += tick;
+        sideSlide.Start();
+    }
+
+    // While the sidebar slides: a row's control at the right end (a dropdown, switch or button) moves with the
+    // page's edge and the things across the page stretch, as they will be when it's laid out again; rows of tiles
+    // or chips stay together (they're laid out again at the end)
+    void AnchorPage()
+    {
+        int cw = content.ClientSize.Width, near = Theme.Px(90);
+        var cs = new List<Control>();
+        foreach (Control c in content.Controls) cs.Add(c);
+        foreach (Control c in cs)
+        {
+            if (c.Width > cw * 0.6) { c.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right; continue; }
+            if (c.Right < cw - near - SystemInformation.VerticalScrollBarWidth) continue;
+            int inRow = 0;
+            foreach (Control o in cs) if (o != c && o.Width <= cw * 0.6 && o.Top < c.Bottom && c.Top < o.Bottom && o.Left > cw / 3) inRow++;
+            if (inRow == 0) c.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+        }
     }
 
     // ---- search: the box above the pages ----
@@ -909,7 +1018,8 @@ partial class SettingsForm : Form
         public int Found = -1;   // a search is on: how many things on the page match (0: the name is dimmed), else -1
         public string IconName;  // Icons.cs
         public bool IconOnly;    // the narrow sidebar: the icon alone, in the middle
-        public int Indent;       // a page that belongs to the one above it: set in this far
+        public int Indent;       // set in this far (LayoutSide)
+        public bool Sub;         // a page that belongs to the one above it: set in, in the wide sidebar
         public NavButton(string text) { Text = text; Font = Theme.Body; TabStop = true; AccessibleName = text; }
         protected override void OnPaint(PaintEventArgs e)
         {
@@ -927,7 +1037,7 @@ partial class SettingsForm : Form
             int ic = Theme.Px(20);
             if (IconOnly)
             {
-                Icons.Draw(g, IconName, new RectangleF((Width - ic) / 2f, (Height - ic) / 2f, ic, ic), ink);
+                Icons.Draw(g, IconName, new RectangleF(Theme.Px(12), (Height - ic) / 2f, ic, ic), ink);
                 if (Found > 0)   // a dot: this page has matches (the count is in the wide sidebar)
                     using (var b = new SolidBrush(Marks.Back)) g.FillEllipse(b, Width - Theme.Px(13), Theme.Px(5), Theme.Px(8), Theme.Px(8));
                 return;
@@ -939,7 +1049,7 @@ partial class SettingsForm : Form
                 tx = Theme.Px(42) + Indent;
             }
             TextRenderer.DrawText(g, Text, Current ? Theme.Bold : Font, new Rectangle(tx, 0, Width - tx, Height),
-                                  ink, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+                                  ink, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
             if (Found > 0)   // the count, in the highlighter's colours
             {
                 string n = Found > 99 ? "99+" : Found.ToString(CultureInfo.InvariantCulture);
