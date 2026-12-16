@@ -9,8 +9,28 @@ using System.IO;
 using System.Threading;
 using System.Windows.Forms;
 
+// ---- The window's design values: every size, gap and corner comes from these (at 100%, through Theme.Px) ----
+// Gaps and padding: one step of this scale, never a number of its own.
+static class Space
+{
+    public const int XS = 4, S = 8, M = 12, L = 16, XL = 24, XXL = 32, Huge = 48;
+}
+// Corners: small parts (buttons, fields, chips, tags) and cards (a group of rows, a tile, a toast).
+static class Radius
+{
+    public const int Control = 6, Card = 10;
+}
+// Heights: a row with one line, a row with a hint under it, and a control in a row.
+static class Size2
+{
+    public const int Row = 48, RowHint = 60, Control = 32, ControlWidth = 230;
+}
+
 // The settings window's look: its colours, and the few controls drawn by hand (tiles, switches, buttons, colour chips)
 // so the window is dark all through and reads as one piece with the widgets.
+// Colour roles: Back the page, Side the sidebar, Card a raised surface (a group of rows), Hover a control on one or
+// under the mouse, Line a hairline between rows, Text / Sub / Faint the three text levels, Accent the one colour, Warn
+// a problem. Text styles: Title (a page's name), Head (a section, a card's name), Body, Small (a hint).
 static class Theme
 {
     public static readonly Color Back = Color.FromArgb(27, 29, 34);
@@ -104,6 +124,19 @@ static class Theme
     {
         double x = Luminance(a), y = Luminance(b);
         return (Math.Max(x, y) + 0.05) / (Math.Min(x, y) + 0.05);
+    }
+
+    // A rectangle rounded at the top corners, the bottom ones, both or neither (rows that make up one card)
+    public static GraphicsPath RoundEnds(RectangleF r, float radius, bool top, bool bottom)
+    {
+        var p = new GraphicsPath();
+        float d = Math.Min(radius * 2, Math.Min(r.Width, r.Height));
+        if (top) { p.AddArc(r.X, r.Y, d, d, 180, 90); p.AddArc(r.Right - d, r.Y, d, d, 270, 90); }
+        else { p.AddLine(r.X, r.Y, r.Right, r.Y); }
+        if (bottom) { p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90); p.AddArc(r.X, r.Bottom - d, d, d, 90, 90); }
+        else { p.AddLine(r.Right, r.Bottom, r.X, r.Bottom); }
+        p.CloseFigure();
+        return p;
     }
 
     public static float Scale = 1;

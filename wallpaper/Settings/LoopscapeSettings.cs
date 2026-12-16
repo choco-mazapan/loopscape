@@ -1436,7 +1436,7 @@ partial class SettingsForm : Form
             var l = c as Label;
             if (l != null) l.UseMnemonic = false;
             var fb = c as FlatButton;
-            if (fb != null) fb.OnCard = parent is CardPanel;
+            if (fb != null) fb.OnCard = parent is CardPanel || parent is RowPanel || (parent != null && parent.Parent is RowPanel);
             // names for screen readers (and UI tests): a tile by its title, a chip by its colour's name
             var t = c as Tile;
             if (t != null && t.AccessibleName == null) { t.AccessibleName = t.Text = t.Title; t.AccessibleRole = AccessibleRole.PushButton; }
@@ -1456,58 +1456,78 @@ partial class SettingsForm : Form
     {
         var t = new Label { Text = title, Font = Theme.Title, ForeColor = Theme.Text, AutoSize = true, Location = new Point(x0 - Theme.Px(2), y) };
         content.Controls.Add(t);
-        y = t.Bottom + Theme.Px(18);
+        y = t.Bottom + Theme.Px(Space.XL);
     }
 
     // A group's heading, with a thin line above every group but the first
     void Heading(string text)
     {
-        if (groupStarted)
-        {
-            y += Theme.Px(12);
-            content.Controls.Add(new Panel { Location = new Point(x0, y), Size = new Size(width, 1), BackColor = Theme.Line });
-            y += Theme.Px(20);
-        }
+        // (its rows sit on a card under it: the cards keep the groups apart, no line between them)
+        if (groupStarted) y += Theme.Px(Space.XL);
         groupStarted = true;
-        var h = new Label { Text = text, Font = Theme.Head, ForeColor = Theme.Text, AutoSize = true, Location = new Point(x0, y) };
+        var h = new Label { Text = text, Font = Theme.Head, ForeColor = Theme.Sub, AutoSize = true, Location = new Point(x0 + Theme.Px(Space.XS), y) };
         content.Controls.Add(h);
-        y = h.Bottom + Theme.Px(6);
+        y = h.Bottom + Theme.Px(Space.S);
     }
 
     Label AddText(string text, Color color)
     {
         var l = new Label { Text = text, ForeColor = color, AutoSize = true, MaximumSize = new Size(width, 0), Location = new Point(x0, y) };
         content.Controls.Add(l);
-        y = l.Bottom + Theme.Px(8);
+        y = l.Bottom + Theme.Px(Space.S);
         return l;
     }
 
     // A row: label and hint on the left, the control on the right. hint may be null (the label says it all).
     // dimWhy: the row does nothing now, and why (shown in place of the hint).
-    void Row(string label, string hint, Control control, string dimWhy)
+    // Rows that follow each other make one card (a RowPanel each: the first rounds its top, the last its bottom, a
+    // hairline between). A question with its answers (AskBand first) is a card of its own in the hover colour.
+    RowPanel lastRow;
+    bool nextRowAsk;
+    RowPanel Row(string label, string hint, Control control, string dimWhy)
     {
+        bool ask = nextRowAsk;
+        nextRowAsk = false;
         bool dim = dimWhy != null;
         string under = dim ? dimWhy : hint;
-        int h = Theme.Px(under != null ? 58 : 44);
+        int h = Theme.Px(under != null ? Size2.RowHint : Size2.Row);
+        bool joins = !ask && lastRow != null && !lastRow.IsDisposed && !lastRow.Ask && lastRow.Parent == content && lastRow.Bottom == y;
+        var rp = new RowPanel { Location = new Point(x0, y), Size = new Size(width, h), First = !joins, Ask = ask };
+        if (ask) rp.Margin = Padding.Empty;
+        if (joins) { lastRow.Last = false; lastRow.Invalidate(); }
+        Color fill = rp.Fill;
+        int pad = Theme.Px(Space.L);
         // the words stop short of the control, and shorten with "..." rather than run into it
-        int room = width - (control != null ? control.Width + Theme.Px(16) : 0);
-        var l = new Label { Text = label, ForeColor = dim ? Theme.Faint : Theme.Text, AutoSize = false, AutoEllipsis = true, Width = room, Height = Theme.Px(22) };
-        l.Location = new Point(x0, under != null ? y + Theme.Px(8) : y + (h - l.Height) / 2);
-        content.Controls.Add(l);
+        int room = width - 2 * pad - (control != null ? control.Width + Theme.Px(Space.L) : 0);
+        var l = new Label { Text = label, ForeColor = dim ? Theme.Faint : Theme.Text, BackColor = fill, AutoSize = false, AutoEllipsis = true, Width = room, Height = Theme.Px(22) };
+        l.Location = new Point(pad, under != null ? Theme.Px(10) : (h - l.Height) / 2);
+        rp.Controls.Add(l);
         if (under != null)
         {
-            var s = new Label { Text = under, ForeColor = Theme.Sub, Font = Theme.Small, AutoSize = false, AutoEllipsis = true, Width = room, Height = Theme.Px(20), Location = new Point(x0, y + Theme.Px(30)) };
-            content.Controls.Add(s);
+            var s = new Label { Text = under, ForeColor = Theme.Sub, BackColor = fill, Font = Theme.Small, AutoSize = false, AutoEllipsis = true, Width = room, Height = Theme.Px(20), Location = new Point(pad, Theme.Px(32)) };
+            rp.Controls.Add(s);
         }
         if (control != null)
         {
             if (control.AccessibleName == null && !(control is FlatButton)) control.AccessibleName = label;
             if (control is Switch) control.Text = label;   // (UI Automation names a hand-drawn control by its text)
-            control.Location = new Point(x0 + width - control.Width, y + (h - control.Height) / 2);
+            control.Location = new Point(width - pad - control.Width, (h - control.Height) / 2);
             control.Enabled = !dim;
-            content.Controls.Add(control);
+            OnFill(control, fill);
+            rp.Controls.Add(control);
         }
+        content.Controls.Add(rp);
+        if (!ask) lastRow = rp;
         y += h;
+        if (ask) y += Theme.Px(Space.S);
+        return rp;
+    }
+    // A control put on a card: what had the page's colour (a strip holding buttons, a text box's surround) takes the
+    // card's, so no page-coloured patches show on it
+    static void OnFill(Control c, Color fill)
+    {
+        if (c.BackColor == Theme.Back) c.BackColor = fill;
+        foreach (Control k in c.Controls) OnFill(k, fill);
     }
 
     // A setting with a few choices: an on/off switch, or a list. opts: value, label, value, label, ...
@@ -2080,12 +2100,8 @@ partial class SettingsForm : Form
         box.Width = bx - Theme.Px(8);
         long size = StyleInfo.SizeOf(id);
         string hint = remove ? "You can download it again" : size > 0 ? "About " + StyleInfo.MB(size) : null;
-        int first = content.Controls.Count;
-        var band = AskBand(hint != null);
-        Row((remove ? "Remove " : "Download ") + name + "?", hint, box, null);
-        for (int i = first; i < content.Controls.Count; i++)
-            if (content.Controls[i] is Label || content.Controls[i] == box) content.Controls[i].BackColor = Theme.Hover;
-        band.SendToBack();
+        AskBand(hint != null);
+        var band = Row((remove ? "Remove " : "Download ") + name + "?", hint, box, null);
         y += Theme.Px(8);
         ShowBand(band);
     }
@@ -2554,12 +2570,8 @@ partial class SettingsForm : Form
         int bx = 0;
         foreach (Control c in new Control[] { tb, ok, no }) { c.Left = bx; if (c != tb) c.Top = 0; box.Controls.Add(c); bx += c.Width + Theme.Px(8); }
         box.Width = bx - Theme.Px(8);
-        int first = content.Controls.Count;
-        var band = AskBand(false);
-        Row(label, null, box, null);
-        for (int i = first; i < content.Controls.Count; i++)
-            if (content.Controls[i] is Label || content.Controls[i] == box) content.Controls[i].BackColor = Theme.Hover;
-        band.SendToBack();
+        AskBand(false);
+        var band = Row(label, null, box, null);
         y += Theme.Px(8);
         if (entryOpened) { entryOpened = false; ShowBand(band); }
     }
@@ -2682,12 +2694,8 @@ partial class SettingsForm : Form
         foreach (Control c in pasted ? new Control[] { ok, no } : new Control[] { tb, ok, no }) { c.Left = bx; if (c != tb) c.Top = 0; box.Controls.Add(c); bx += c.Width + Theme.Px(8); }
         if (pasted) tb.Dispose();
         box.Width = bx - Theme.Px(8);
-        int first = content.Controls.Count;
-        var band = AskBand(hint != null);
-        Row(label, hint, box, null);
-        for (int i = first; i < content.Controls.Count; i++)
-            if (content.Controls[i] is Label || content.Controls[i] == box) content.Controls[i].BackColor = Theme.Hover;
-        band.SendToBack();
+        AskBand(hint != null);
+        var band = Row(label, hint, box, null);
         y += Theme.Px(8);
         if (codeOpened) { codeOpened = false; ShowBand(band); }
     }
@@ -3370,17 +3378,8 @@ partial class SettingsForm : Form
             int bx = 0;
             foreach (var b in buttons) { b.Location = new Point(bx, b.Top); box.Controls.Add(b); bx += b.Width + Theme.Px(8); }
             box.Width = bx - Theme.Px(8);
-            int first = content.Controls.Count;
-            var band = asking ? AskBand(hint != null) : null;
+            if (asking) AskBand(hint != null);
             Row(label, hint, box, null);
-            if (asking)
-            {
-                // labels and the button strip in the band's colour, and the band behind them (a control added later
-                // goes in front of the ones before it only when sent there)
-                for (int k = first; k < content.Controls.Count; k++)
-                    if (content.Controls[k] is Label || content.Controls[k] == box) content.Controls[k].BackColor = Theme.Hover;
-                band.SendToBack();
-            }
         }
         y += Theme.Px(10);
         AddText("Keeps your wallpaper, widget settings and widget positions.", Theme.Sub);
@@ -3388,20 +3387,25 @@ partial class SettingsForm : Form
 
     // The row that's asking sits on a lighter band, so it reads as one question with its answers
     // (hint: the row has a line under its label, and is taller: Row)
-    Control AskBand(bool hint)
+    void AskBand(bool hint) { nextRowAsk = true; }
+
+    // One row of a card (Row): its part of the card's surface, rounded where the card begins and ends, a hairline
+    // above it when a row comes before. Its children draw on its colour (a see-through control shows its parent's).
+    public class RowPanel : Panel
     {
-        var band = new BandPanel { Location = new Point(x0 - Theme.Px(10), y + Theme.Px(2)), Size = new Size(width + Theme.Px(20), Theme.Px(hint ? 54 : 40)) };
-        content.Controls.Add(band);
-        return band;
-    }
-    class BandPanel : Panel
-    {
-        public BandPanel() { DoubleBuffered = true; BackColor = Theme.Back; }
-        protected override void OnPaint(PaintEventArgs e)
+        public bool First = true, Last = true, Ask;
+        public Color Fill { get { return Ask ? Theme.Hover : Theme.Card; } }
+        public RowPanel() { DoubleBuffered = true; BackColor = Theme.Card; TabStop = false; }
+        protected override void OnPaintBackground(PaintEventArgs e)
         {
-            Theme.Smooth(e.Graphics);
-            using (var p = Theme.Round(new Rectangle(0, 0, Width - 1, Height - 1), Theme.Px(8)))
-            using (var b = new SolidBrush(Theme.Hover)) e.Graphics.FillPath(b, p);
+            var g = e.Graphics;
+            g.Clear(Theme.Back);
+            Theme.Smooth(g);
+            bool last = Last || Ask, first = First || Ask;
+            using (var p = Theme.RoundEnds(new RectangleF(0, 0, Width, Height), Theme.Px(Radius.Card), first, last))
+            using (var b = new SolidBrush(Fill)) g.FillPath(b, p);
+            if (!first)
+                using (var pen = new Pen(Theme.Line)) g.DrawLine(pen, Theme.Px(Space.L), 0, Width - Theme.Px(Space.L), 0);
         }
     }
 

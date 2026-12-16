@@ -253,12 +253,8 @@ partial class SettingsForm
             yes.Location = new Point(0, 0); no.Location = new Point(yes.Right + Theme.Px(8), 0);
             ask.Controls.Add(yes); ask.Controls.Add(no);
             ask.Width = no.Right;
-            int first = content.Controls.Count;
-            var band = AskBand(false);
-            Row("Delete " + p.Name + "?", null, ask, null);
-            for (int i = first; i < content.Controls.Count; i++)
-                if (content.Controls[i] is Label || content.Controls[i] == ask) content.Controls[i].BackColor = Theme.Hover;
-            band.SendToBack();
+            AskBand(false);
+            var band = Row("Delete " + p.Name + "?", null, ask, null);
             y += Theme.Px(8);
         }
 
