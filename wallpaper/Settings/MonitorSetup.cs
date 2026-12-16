@@ -182,6 +182,31 @@ partial class SettingsForm
         }
     }
 
+    // The styles a monitor can show: those on this PC, each with a small picture; the one it shows ticked
+    DarkMenu MonitorMenu(string key, string cur, Action<string> preview)
+    {
+        var m = new DarkMenu();
+        m.ImageScalingSize = new Size(Theme.Px(48), Theme.Px(27));
+        var any = m.Add("Any other style", delegate { if (cur != "different" && Set("ini", key, "different")) RebuildSoon(); });
+        any.Checked = cur == "different";
+        m.Items.Add(new ToolStripSeparator());
+        var styles = new List<string>();
+        foreach (string s in StyleInfo.Day.Concat(StyleInfo.Night).Concat(StyleInfo.Yours()).Concat(new[] { "gradient" }))
+            if ((s == "gradient" || StyleInfo.OnDisk(s)) && !styles.Contains(s)) styles.Add(s);
+        foreach (string s in styles.OrderBy(x => StyleInfo.Pretty(x), StringComparer.CurrentCultureIgnoreCase))
+        {
+            string id = s;
+            var item = m.Add(StyleInfo.Pretty(s), delegate { if (cur != id && Set("ini", key, id)) RebuildSoon(); });
+            item.Checked = cur == s;
+            string still = StillOf(s);
+            var img = File.Exists(still) ? Thumbs.Get(still) : null;
+            if (img != null) item.Image = img;
+            item.MouseEnter += delegate { preview(id); };
+        }
+        m.Closed += delegate { preview(null); };
+        return m;
+    }
+
     // ---- on the Wallpaper page ----
     void MonitorsRow(List<int[]> monitors, bool spanning)
     {
@@ -297,18 +322,21 @@ partial class SettingsForm
             AddText(monitors[at][2] + " × " + monitors[at][3], Theme.Sub);
             var box = new Panel { BackColor = Theme.Back, Height = Theme.Px(32) };
             int bx = 0;
-            foreach (var o in new[] { new[] { "same", "Extend" }, new[] { "different", "Pick wallpaper" } })
-            {
-                string v = o[0];
-                var b = Button(o[1], delegate { if (cur != v && Set("ini", key, v)) RebuildSoon(); });
-                b.Primary = cur == v;
-                b.Name = "monitors:" + v;
-                b.Location = new Point(bx, 0);
-                box.Controls.Add(b);
-                bx += b.Width + Theme.Px(8);
-            }
-            box.Width = bx - Theme.Px(8);
-            Row("Shows", cur == "same" || cur == "different" ? null : "Or pick a style below", box, null);
+            var extend = Button("Extend", delegate { if (cur != "same" && Set("ini", key, "same")) RebuildSoon(); });
+            extend.Primary = cur == "same";
+            extend.Name = "monitors:same";
+            box.Controls.Add(extend);
+            bx = extend.Width + Theme.Px(8);
+            // Pick wallpaper: a menu of the styles on this PC (pointing at one shows it on the map), and any other
+            // style than the main monitor's
+            FlatButton pick = null;
+            pick = Button("Pick wallpaper", delegate { ShowMenu(MonitorMenu(key, cur, showStyle), pick); });
+            pick.Primary = cur != "same";
+            pick.Name = "monitors:pick";
+            pick.Location = new Point(bx, 0);
+            box.Controls.Add(pick);
+            box.Width = bx + pick.Width;
+            Row("Shows", cur == "same" ? null : cur == "different" ? "Any other style" : StyleInfo.Pretty(cur), box, null);
         }
 
         // the styles: pointing at one shows it on the map; clicking picks it (the main monitor's: the wallpaper)
