@@ -297,7 +297,7 @@ partial class SettingsForm
             AddText(monitors[at][2] + " × " + monitors[at][3], Theme.Sub);
             var box = new Panel { BackColor = Theme.Back, Height = Theme.Px(32) };
             int bx = 0;
-            foreach (var o in new[] { new[] { "same", "Same as main" }, new[] { "different", "Different from main" } })
+            foreach (var o in new[] { new[] { "same", "Extend" }, new[] { "different", "Pick wallpaper" } })
             {
                 string v = o[0];
                 var b = Button(o[1], delegate { if (cur != v && Set("ini", key, v)) RebuildSoon(); });
