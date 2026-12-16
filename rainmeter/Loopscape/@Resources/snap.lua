@@ -1288,6 +1288,14 @@ function checkPlacement()   -- global: Update (above) calls it
   f:close()
   if style == '' or style == placedStyle then return end
   if placedStyle == nil then fadeMs = 0 end   -- first read (skin load/refresh): the fade line is old news
+  -- a profile was loaded on this wallpaper: its places stay until the wallpaper changes (ProfileStyle, written
+  -- with them by Loopscape's LoadProfile); after that, arranged as usual, and the mark is cleared
+  local profileStyle = SKIN:GetVariable('ProfileStyle', '')
+  if profileStyle ~= '' then
+    if placedStyle == nil and profileStyle == style then placedStyle = style; return end
+    SKIN:Bang('!SetVariable', 'ProfileStyle', '')
+    saveLayout('ProfileStyle', '')
+  end
   placedStyle = style
   local spots = STYLE_SPOTS[style]
   if not spots or attach then return end   -- unknown style, or we follow another widget

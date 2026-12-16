@@ -148,6 +148,17 @@ static class Theme
     }
 
     public static float Scale = 1;
+    // The scale Windows draws this program's text at (its DPI when it started): fonts are in points, drawn at that
+    // DPI, so on a monitor at another scale (Scale) they're made bigger or smaller by the difference
+    public static float SystemScale = 1;
+    public static float Pt(float points) { return points * Scale / SystemScale; }
+    // Another scale (the window moved to a monitor at another one): the fonts made again; the dropdown's look fonts too
+    public static void Rescale(float scale)
+    {
+        Scale = scale;
+        lookFonts.Clear();
+        MakeFonts(WindowFont);
+    }
     public static int Px(float logical) { return (int)Math.Round(logical * Scale); }
 
     // Windows 11's ramp, in points at 96 dpi: body 10.5 (14 px), hints 9, group headings and the page title semibold
@@ -194,14 +205,14 @@ static class Theme
             brand = Bundled("SpaceGrotesk-Medium.ttf", "Space Grotesk Medium");
         }
         bool retro = WindowFont == "retro";
-        Body = read != null ? new Font(read, 10f) : new Font("Segoe UI", 10f);
-        Small = read != null ? new Font(read, 9f) : new Font("Segoe UI", 9f);
-        Bold = readBold != null ? new Font(readBold, 10f, readBold.IsStyleAvailable(FontStyle.Regular) ? FontStyle.Regular : FontStyle.Bold) : new Font("Segoe UI Semibold", 10f);
-        Head = brand != null ? new Font(brand, retro ? 16f : 11f) : new Font("Segoe UI Semibold", 10.5f);
-        Title = brand != null ? new Font(brand, retro ? 30f : 18f) : new Font("Segoe UI Semibold", 17f);
-        Logo = brand != null ? new Font(brand, retro ? 21f : 16f) : new Font("Segoe UI Semibold", 15f);
-        Name = brand != null ? new Font(brand, retro ? 21f : 15f) : new Font("Segoe UI Semibold", 14f);
-        Lead = read != null ? new Font(read, retro ? 12f : 13f) : new Font("Segoe UI", 13f);
+        Body = read != null ? new Font(read, Pt(10f)) : new Font("Segoe UI", Pt(10f));
+        Small = read != null ? new Font(read, Pt(9f)) : new Font("Segoe UI", Pt(9f));
+        Bold = readBold != null ? new Font(readBold, Pt(10f), readBold.IsStyleAvailable(FontStyle.Regular) ? FontStyle.Regular : FontStyle.Bold) : new Font("Segoe UI Semibold", Pt(10f));
+        Head = brand != null ? new Font(brand, Pt(retro ? 16f : 11f)) : new Font("Segoe UI Semibold", Pt(10.5f));
+        Title = brand != null ? new Font(brand, Pt(retro ? 30f : 18f)) : new Font("Segoe UI Semibold", Pt(17f));
+        Logo = brand != null ? new Font(brand, Pt(retro ? 21f : 16f)) : new Font("Segoe UI Semibold", Pt(15f));
+        Name = brand != null ? new Font(brand, Pt(retro ? 21f : 15f)) : new Font("Segoe UI Semibold", Pt(14f));
+        Lead = read != null ? new Font(read, Pt(retro ? 12f : 13f)) : new Font("Segoe UI", Pt(13f));
     }
 
     // A look's text font (heading: its heading font), whichever look the window has now: for the font dropdown
@@ -215,6 +226,7 @@ static class Theme
             ? (heading ? Bundled("Doto-Black.ttf", "Doto Black") : Bundled("DepartureMono-Regular.ttf", "Departure Mono"))
             : (heading ? Bundled("SpaceGrotesk-Medium.ttf", "Space Grotesk Medium") : Bundled("AtkinsonHyperlegibleNext-Regular.ttf", "Atkinson Hyperlegible Next"));
         float size = heading ? (look == "retro" ? 16f : 12f) : look == "retro" ? 9.5f : 10.5f;
+        size = Pt(size);
         f = fam != null ? new Font(fam, size) : new Font("Segoe UI", size);
         return lookFonts[k] = f;
     }
@@ -457,6 +469,85 @@ class Drawn : Control
     protected override void OnMouseEnter(EventArgs e) { hot = true; Invalidate(); base.OnMouseEnter(e); }
     protected override void OnMouseLeave(EventArgs e) { hot = false; Invalidate(); base.OnMouseLeave(e); }
     protected override void OnEnabledChanged(EventArgs e) { Cursor = Enabled ? Theme.Hand : Cursors.Default; Invalidate(); base.OnEnabledChanged(e); }
+
+    // ---- what a screen reader is told (DrawnAccess): each kind says what it is and what state it's in, and its
+    // default action is a click. A control drawn in parts (the monitor map, a choice bar) lists them as children.
+    protected override AccessibleObject CreateAccessibilityInstance() { return new DrawnAccess(this); }
+    protected internal virtual AccessibleRole DefaultRole { get { return AccessibleRole.PushButton; } }
+    protected internal virtual AccessibleStates AccessStates() { return AccessibleStates.None; }
+    protected internal virtual string AccessValue() { return null; }
+    protected internal virtual string AccessAction() { return "Press"; }
+    protected internal virtual void AccessPress() { OnClick(EventArgs.Empty); }
+    // (its state changed: said again)
+    public void AccessChanged() { if (IsHandleCreated) AccessibilityNotifyClients(AccessibleEvents.StateChange, -1); }
+    protected internal virtual int PartCount() { return 0; }
+    protected internal virtual Rectangle PartBounds(int i) { return Rectangle.Empty; }
+    protected internal virtual string PartName(int i) { return null; }
+    protected internal virtual AccessibleRole PartRole { get { return AccessibleRole.RadioButton; } }
+    protected internal virtual AccessibleStates PartStates(int i) { return AccessibleStates.None; }
+    protected internal virtual void PartPress(int i) { }
+}
+
+class DrawnAccess : Control.ControlAccessibleObject
+{
+    readonly Drawn d;
+    public DrawnAccess(Drawn d) : base(d) { this.d = d; }
+    public override string Name { get { return d.AccessibleName ?? (d.Text ?? "").Replace("&&", "&"); } }
+    public override AccessibleRole Role { get { return d.AccessibleRole != AccessibleRole.Default ? d.AccessibleRole : d.DefaultRole; } }
+    public override AccessibleStates State
+    {
+        get
+        {
+            var s = base.State | d.AccessStates();
+            if (!d.Enabled) s |= AccessibleStates.Unavailable;
+            return s;
+        }
+    }
+    public override string Value { get { return d.AccessValue() ?? base.Value; } set { } }
+    public override string DefaultAction { get { return d.Enabled ? d.AccessAction() : null; } }
+    // (later, on its own thread, and only if it's still there and can be used)
+    public override void DoDefaultAction()
+    {
+        if (d.IsDisposed || !d.IsHandleCreated) return;
+        try { d.BeginInvoke((MethodInvoker)delegate { if (!d.IsDisposed && d.Enabled && d.Visible) d.AccessPress(); }); }
+        catch (InvalidOperationException) { }   // (gone meanwhile)
+    }
+    public override int GetChildCount() { return d.PartCount() > 0 ? d.PartCount() : base.GetChildCount(); }
+    public override AccessibleObject GetChild(int index) { return d.PartCount() > 0 ? (index >= 0 && index < d.PartCount() ? new PartAccess(d, this, index) : null) : base.GetChild(index); }
+    public override AccessibleObject HitTest(int x, int y)
+    {
+        if (d.IsDisposed || !d.IsHandleCreated) return null;
+        var p = d.PointToClient(new Point(x, y));
+        for (int i = 0; i < d.PartCount(); i++) if (d.PartBounds(i).Contains(p)) return new PartAccess(d, this, i);
+        return base.HitTest(x, y);
+    }
+}
+
+// One part of a drawn control (a monitor on the map, one choice of a bar)
+class PartAccess : AccessibleObject
+{
+    readonly Drawn d; readonly AccessibleObject parent; readonly int i;
+    public PartAccess(Drawn d, AccessibleObject parent, int i) { this.d = d; this.parent = parent; this.i = i; }
+    public override string Name { get { return i < d.PartCount() ? d.PartName(i) : null; } }
+    public override AccessibleRole Role { get { return d.PartRole; } }
+    public override AccessibleObject Parent { get { return parent; } }
+    public override Rectangle Bounds { get { return d.IsDisposed || !d.IsHandleCreated || i >= d.PartCount() ? Rectangle.Empty : d.RectangleToScreen(d.PartBounds(i)); } }
+    // (a picture's parts, as in the big preview, can't be picked)
+    public override AccessibleStates State { get { return (d.PartRole == AccessibleRole.Graphic ? AccessibleStates.ReadOnly : AccessibleStates.Focusable | AccessibleStates.Selectable) | d.PartStates(i); } }
+    public override string DefaultAction { get { return d.PartRole == AccessibleRole.Graphic ? null : "Press"; } }
+    public override void DoDefaultAction()
+    {
+        if (d.IsDisposed || !d.IsHandleCreated) return;
+        try { d.BeginInvoke((MethodInvoker)delegate { if (!d.IsDisposed && d.Enabled && d.Visible && i < d.PartCount()) d.PartPress(i); }); }
+        catch (InvalidOperationException) { }   // (gone meanwhile)
+    }
+    public override AccessibleObject Navigate(AccessibleNavigation n)
+    {
+        int c = d.PartCount();
+        if ((n == AccessibleNavigation.Next || n == AccessibleNavigation.Right || n == AccessibleNavigation.Down) && i + 1 < c) return new PartAccess(d, parent, i + 1);
+        if ((n == AccessibleNavigation.Previous || n == AccessibleNavigation.Left || n == AccessibleNavigation.Up) && i > 0) return new PartAccess(d, parent, i - 1);
+        return null;
+    }
 }
 
 // ---- the window's own title bar: a strip along the top you can drag, with minimize, maximize and close ----
@@ -1047,7 +1138,13 @@ static class Thumbs
     public static Size Max = new Size(320, 180);
     static int redrawPending;   // pictures finishing together share one redraw
 
-    public static Size LargeMax = new Size(1600, 900);   // the big preview's pictures (Large: a few kept)
+    public static Size LargeMax = new Size(1600, 900);
+    // Pictures made at another size (the scale changed): all made again as they're asked for; ones on their way are dropped
+    static int generation;   // (in each picture's key: one made for the old size is dropped when it's ready)
+    public static void Forget()
+    {
+        lock (done) { generation++; done.Clear(); newest.Clear(); largeKeys.Clear(); failed.Clear(); }
+    }   // the big preview's pictures (Large: a few kept)
     static readonly List<string> largeKeys = new List<string>();   // the large ones kept, newest last
     public static Image Get(string path) { return Get(path, false); }
     // large: up to LargeMax rather than Max, for the Wallpaper page's big preview. Kept apart from the small ones.
@@ -1070,7 +1167,7 @@ static class Thumbs
                 dated[path] = new KeyValuePair<int, string>(t, key);
             }
         }
-        key += kind;
+        key += kind + "|g" + generation;
         lock (done)
         {
             Image img;
@@ -1180,6 +1277,8 @@ static class Thumbs
 // A picture tile with a name under it: a wallpaper style, a color option, a widget
 class Tile : Drawn
 {
+    protected internal override AccessibleStates AccessStates() { return Selected ? AccessibleStates.Selected | AccessibleStates.Checked : AccessibleStates.None; }
+    protected internal override string AccessValue() { return Playing ? "Playing" : Badge; }
     public string ImagePath;
     public string Title, Note;
     public bool Selected, Faded, Struck;   // Struck: a style left out of the rotation (its picture in grey)
@@ -1364,6 +1463,8 @@ class Chip : Drawn
 {
     public Color Color = Color.Gray;
     public string Caption;
+    public override string ToString() { return Caption; }
+    protected internal override string AccessValue() { return Caption; }
     public string Mark;   // a search: marked in the caption (Marks)
     public Chip() { Size = new Size(Theme.Px(56), Theme.Px(64)); TabStop = true; Font = Theme.Small; }
     protected override void OnPaint(PaintEventArgs e)
@@ -1388,7 +1489,9 @@ class Chip : Drawn
 // A tag to filter by (the Wallpaper page): a small rounded pill, in the accent color while On
 class TagPill : Drawn
 {
-    public bool On;
+    bool on;
+    public bool On { get { return on; } set { if (on == value) return; on = value; Invalidate(); AccessChanged(); } }
+    protected internal override AccessibleStates AccessStates() { return on ? AccessibleStates.Checked : AccessibleStates.None; }
     public TagPill(string text)
     {
         Text = text;
@@ -1997,6 +2100,8 @@ class LinkPick : Drawn
     public string Setting;
     public string[] Labels = new string[0];
     public int Index = -1;
+    protected internal override string AccessValue() { return Index >= 0 && Index < Labels.Length ? Labels[Index] : null; }
+    protected internal override string AccessAction() { return "Open"; }
     public string Mark;   // a search: marked in its words (Marks)
     public LinkPick(string setting, string[] labels, int index, Font font)
     {

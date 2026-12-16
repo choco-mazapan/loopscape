@@ -109,6 +109,19 @@ partial class SettingsForm
         Timer fadeTimer;
 
         public MonitorMap() { TabStop = true; }
+        // each monitor a part a screen reader can find, pick (Pick) and read
+        protected internal override int PartCount() { return Monitors == null ? 0 : Monitors.Count; }
+        protected internal override Rectangle PartBounds(int i)
+        {
+            if (Monitors == null || Monitors.Count == 0) return Rectangle.Empty;
+            Rectangle u; Layout(out u);
+            return i < boxes.Length ? boxes[i] : Rectangle.Empty;
+        }
+        protected internal override string PartName(int i) { return "Monitor " + (i + 1) + (i < Monitors.Count && Monitors[i][4] == 1 ? ", main" : ""); }
+        protected internal override AccessibleRole PartRole { get { return Pick != null ? AccessibleRole.RadioButton : AccessibleRole.Graphic; } }
+        protected internal override AccessibleStates PartStates(int i) { return i == Picked || All ? AccessibleStates.Selected | AccessibleStates.Checked : AccessibleStates.None; }
+        protected internal override void PartPress(int i) { if (Pick != null) Pick(i); }
+        protected internal override string AccessAction() { return null; }   // (its monitors are picked, not the map)
 
         public void FadeFrom(string[] pictures, string span, bool spanWhole, DateTime start, int ms)
         {
@@ -252,6 +265,16 @@ partial class SettingsForm
             Text = AccessibleName = items[selected];
         }
         int At(Point p) { for (int i = 0; i < parts.Length; i++) if (parts[i].Contains(p)) return i; return -1; }
+        protected internal override AccessibleRole DefaultRole { get { return AccessibleRole.Grouping; } }
+        protected internal override int PartCount() { return parts == null ? 0 : parts.Length; }
+        protected internal override Rectangle PartBounds(int i) { return parts[i]; }
+        protected internal override string PartName(int i) { return Items[i]; }
+        protected internal override AccessibleStates PartStates(int i)
+        {
+            return (i == Selected ? AccessibleStates.Selected | AccessibleStates.Checked : AccessibleStates.None) | (Focused && i == Focus ? AccessibleStates.Focused : AccessibleStates.None);
+        }
+        protected internal override void PartPress(int i) { Fire(i); }
+        protected internal override string AccessAction() { return null; }   // (its choices are pressed, not the bar)
         void Fire(int i) { if (Choose != null && i >= 0) Choose(i, RectangleToScreen(parts[i])); }
         protected override void OnMouseMove(MouseEventArgs e) { int h = At(e.Location); if (h != hotPart) { hotPart = h; Invalidate(); } base.OnMouseMove(e); }
         protected override void OnMouseLeave(EventArgs e) { hotPart = -1; base.OnMouseLeave(e); }

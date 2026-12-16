@@ -38,6 +38,11 @@ static partial class Loopscape
 
     static void MergeTemplate(string template, string path)
     {
+        string busy = WithSettingsFiles(delegate { MergeTemplateLocked(template, path); return null; });
+        if (busy != null) Log("settings: couldn't update " + path + ": " + busy);
+    }
+    static void MergeTemplateLocked(string template, string path)
+    {
         try
         {
             string tpl = TemplateText(template);

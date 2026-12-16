@@ -429,21 +429,30 @@ static partial class Loopscape
     static readonly object SettingsFileGate = new object();
     static string SetLineChecked(string path, string key, string value, bool bom)
     {
-        lock (SettingsFileGate)
+        return SetLinesChecked(path, new[] { new KeyValuePair<string, string>(key, value) }, bom);
+    }
+    // Several keys in one file, in one write (none of them, if it fails)
+    static string SetLinesChecked(string path, IList<KeyValuePair<string, string>> values, bool bom)
+    {
+        // (the lock every program takes first, then this program's own: WithSettingsFiles)
+        return WithSettingsFiles(delegate
         {
             try
             {
                 if (!File.Exists(path)) return "the file isn't there";
                 var lines = new List<string>(File.ReadAllLines(path));
-                bool done = false;
-                for (int i = 0; i < lines.Count; i++)
-                    if (IsKeyLine(lines[i], key)) { lines[i] = key + "=" + value; done = true; }
-                if (!done) lines.Add(key + "=" + value);
+                foreach (var kv in values)
+                {
+                    bool done = false;
+                    for (int i = 0; i < lines.Count; i++)
+                        if (IsKeyLine(lines[i], kv.Key)) { lines[i] = kv.Key + "=" + kv.Value; done = true; }
+                    if (!done) lines.Add(kv.Key + "=" + kv.Value);
+                }
                 WriteWhole(path, string.Join("\r\n", lines.ToArray()) + "\r\n", new UTF8Encoding(bom));
                 return null;
             }
             catch (Exception e) { return e.Message; }
-        }
+        });
     }
 
     // Writes a settings file in one step: a temporary file beside it, then swapped in

@@ -21,6 +21,7 @@ using System.Windows.Forms;
 static class LoopscapeSettings
 {
     [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+    [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr context);
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
@@ -32,10 +33,14 @@ static class LoopscapeSettings
         using (var one = new Mutex(true, "Local\\LoopscapeSettingsWindow", out first))
         {
             if (!first) { BringBackOther(); return; }
-            try { SetProcessDPIAware(); } catch { }
+            // each monitor's own scale (Windows 10 1703 on: moved to a monitor at another scale, the window is drawn
+            // again at it, WM_DPICHANGED); before that, the main monitor's for all of them
+            bool perMonitor = false;
+            try { perMonitor = SetProcessDpiAwarenessContext((IntPtr)(-4)); } catch { }   // PER_MONITOR_AWARE_V2
+            if (!perMonitor) try { SetProcessDPIAware(); } catch { }
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            using (var g = Graphics.FromHwnd(IntPtr.Zero)) Theme.Scale = g.DpiX / 96f;
+            using (var g = Graphics.FromHwnd(IntPtr.Zero)) Theme.Scale = Theme.SystemScale = g.DpiX / 96f;
             Theme.MakeFonts();
             // --page <name>: open on that page (e.g. --page Colors)
             string start = args.Length == 2 && args[0] == "--page" ? args[1] : null;
@@ -220,7 +225,7 @@ class ColorOption
 
 partial class SettingsForm : Form
 {
-    readonly LoopscapeLink link = new LoopscapeLink();
+    Sender link;   // (made with the window: Loopscape is reached on a thread of its own)
     Dictionary<string, string> inc, ini;
     readonly Panel side = new TopPanel();
     readonly Panel pageHost = new Panel();   // the page's frame (it hides Windows' scroll bar: ScrollBox)
@@ -351,6 +356,8 @@ partial class SettingsForm : Form
         readonly System.Windows.Forms.Timer watch = new System.Windows.Forms.Timer { Interval = 250 };
         string seen = "";
         int grab = -1;   // dragging: where on the thumb it was taken
+        protected internal override AccessibleRole DefaultRole { get { return AccessibleRole.ScrollBar; } }
+        protected internal override string AccessAction() { return null; }
         public SlimBar(ScrollBox box)
         {
             TabStop = false;
@@ -424,6 +431,13 @@ partial class SettingsForm : Form
             catch { }
             finally { Theme.Cloak(this, false); if (logo != null) logo.Replay(); AnimatedLogo.Opened = true; }
         };
+        // opened on a monitor at another scale than the main one: drawn again at its scale
+        HandleCreated += delegate
+        {
+            uint dpi = 0;
+            try { dpi = GetDpiForWindow(Handle); } catch { }
+            if (dpi > 0 && Math.Abs(dpi / 96f - Theme.Scale) > 0.01f) BeginInvoke((MethodInvoker)delegate { ApplyDpi((int)dpi, null); });
+        };
         Theme.DarkScrollBars(content);
         AutoScaleMode = AutoScaleMode.None;
         Font = Theme.Body;
@@ -487,12 +501,20 @@ partial class SettingsForm : Form
         RememberStamps();
 
         // Loopscape running? (it answers hello)
-        var hi = link.Send("hello", true);
-        if (hi.Outcome == Outcome.Absent) { loopscapeAway = true; toldAway = true; Say("Loopscape isn't running: changes apply when it starts", false); }
-        else if (hi.Outcome == Outcome.Error) Say(hi.Text, true);
+        link = new Sender(this);
+        link.Send("hello", true, null, null, hi =>
+        {
+            if (hi.Outcome == Outcome.Absent) { loopscapeAway = true; toldAway = true; Say("Loopscape isn't running: changes apply when it starts", false); }
+            else if (hi.Outcome == Outcome.Error) Say(hi.Text, true);
+        });
 
         UpdateAccent(ReadStamps(), true);
         ShowPage(page);
+        // monitors added, removed, moved or resized: the pages that show them, again (MonitorsChangedSoon)
+        monitorSig = MonitorSig(MonitorList());
+        EventHandler displays = (s, e) => { try { if (IsHandleCreated && !IsDisposed) BeginInvoke((MethodInvoker)MonitorsChangedSoon); } catch (InvalidOperationException) { } };
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged += displays;
+        FormClosed += delegate { Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= displays; };
         poll.Interval = 1000;
         poll.Tick += delegate { Poll(); };
         poll.Start();
@@ -501,7 +523,27 @@ partial class SettingsForm : Form
         settle.Tick += delegate { settle.Stop(); if (WindowState != FormWindowState.Minimized && content.Width != builtWidth) RebuildSoon(); };
         Resize += delegate { maxButton.Invalidate(); if (WindowState != FormWindowState.Minimized && content.Width != builtWidth) { settle.Stop(); settle.Start(); } };
         ResizeEnd += delegate { settle.Stop(); if (WindowState != FormWindowState.Minimized && content.Width != builtWidth) RebuildSoon(); };
-        FormClosing += delegate { SaveSpeeds(); if (saveCityNow != null) saveCityNow(); poll.Stop(); link.Dispose(); };
+        // (the last changes still go out: the window is hidden meanwhile)
+        // closing: the last changes go out first, the window out of sight meanwhile (for up to half a minute: with
+        // Loopscape not answering, each one waits for it a moment before the file is written here)
+        bool drained = false;
+        FormClosing += (s, e) =>
+        {
+            if (drained) return;
+            SaveSpeeds(); if (saveCityNow != null) saveCityNow();
+            poll.Stop();
+            Hide();
+            if (link.Idle) { drained = true; link.Close(1000); return; }
+            e.Cancel = true;
+            int since = Environment.TickCount;
+            var wait = new System.Windows.Forms.Timer { Interval = 100 };
+            wait.Tick += delegate
+            {
+                if (!link.Idle && unchecked(Environment.TickCount - since) < 30000) return;
+                wait.Stop(); drained = true; link.Close(1000); Close();
+            };
+            wait.Start();
+        };
         searchTimer.Tick += delegate
         {
             // not under an open dialog, menu or list, or mid-drag: the page would be laid out again beneath it
@@ -559,6 +601,8 @@ partial class SettingsForm : Form
 
     [DllImport("user32.dll", EntryPoint = "IsIconic")] static extern bool Minimized(IntPtr hwnd);
     [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hwnd, out RECT r);
+    [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int w, int h, uint flags);
 
     // Restoring from maximized, WinForms puts back the size it remembers as a page size, adding a caption this window
     // doesn't have, so the window would come back a caption taller each time; it keeps the size Windows restored instead
@@ -579,6 +623,16 @@ partial class SettingsForm : Form
     [DllImport("user32.dll")] static extern bool ValidateRect(IntPtr hwnd, IntPtr rect);
     protected override void WndProc(ref Message m)
     {
+        if (m.Msg == 0x007E) MonitorsChangedSoon();   // WM_DISPLAYCHANGE
+        if (m.Msg == 0x02E0)   // WM_DPICHANGED: moved to a monitor at another scale; the size Windows suggests for it
+        {
+            int dpi = (int)((long)m.WParam & 0xFFFF);
+            var r = (RECT)Marshal.PtrToStructure(m.LParam, typeof(RECT));
+            var at = new Rectangle(r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top);
+            m.Result = IntPtr.Zero;
+            ApplyDpi(dpi, at);
+            return;
+        }
         if (holdPaint && m.Msg == 0x0014) { m.Result = (IntPtr)1; return; }   // WM_ERASEBKGND
         if (holdPaint && m.Msg == 0x000F) { ValidateRect(Handle, IntPtr.Zero); m.Result = IntPtr.Zero; return; }   // WM_PAINT
         const int WM_NCCALCSIZE = 0x83, HTCLIENT = 1, HTCAPTION = 2, HTTOP = 12, HTTOPLEFT = 13, HTTOPRIGHT = 14, HTLEFT = 10, HTRIGHT = 11;
@@ -638,8 +692,17 @@ partial class SettingsForm : Form
         inc = Files.ReadPanel();   // (the wallpaper settings from Wallpaper.ini)
         wallHas = new HashSet<string>(Files.ReadPairs(Files.Wall).Keys, StringComparer.OrdinalIgnoreCase);
         ini = Files.ReadPairs(Files.Ini);
+        // (changes on their way to Loopscape: shown as they will be, not as the files still say)
+        foreach (var kv in pending)
+        {
+            string where = kv.Key.Substring(0, kv.Key.IndexOf('|')), key = kv.Key.Substring(where.Length + 1);
+            if (where == "panel") { inc[key] = kv.Value.Value; if (Files.IsWallKey(key)) wallHas.Add(key); } else ini[key] = kv.Value.Value;
+        }
         searchIndex = null;   // (pages may read differently now)
     }
+    // "where|key": the newest change of it sent and not answered yet (its number, its value)
+    readonly Dictionary<string, KeyValuePair<int, string>> pending = new Dictionary<string, KeyValuePair<int, string>>(StringComparer.OrdinalIgnoreCase);
+    int pendingNo;
 
     // the files whose changes the window shows (the last is the styles folder), checked every second
     string[] watched;
@@ -716,6 +779,9 @@ partial class SettingsForm : Form
             if (page == "Wallpaper") RebuildSoon();
         }
         if (modal > 0 || dragging) return;
+        // (the monitors changed: laid out again, when it won't take away a menu or what's being typed)
+        bool monitorsNow = monitorsDirty && !(ActiveControl is ComboBox && ((ComboBox)ActiveControl).DroppedDown) && !(ActiveControl is TextBox && content.ContainsFocus);
+        if (monitorsNow) { monitorsDirty = false; Reload(); Rebuild(); return; }
         var f = ActiveControl as ComboBox;
         if (f != null && f.DroppedDown) return;
         // (typing in the page: later, as laying it out again would take the box away; the sidebar's search box
@@ -758,72 +824,137 @@ partial class SettingsForm : Form
 
     // Saves a setting: through Loopscape, or into the file itself when Loopscape isn't running. False if it wasn't
     // saved (the page is then shown again with what the files hold).
-    bool Set(string where, string key, string value)
+    bool Set(string where, string key, string value) { return SetMany(where, key, value); }
+
+    // Settings that belong together (key, value, key, value...), saved in one write: the window shows them at once,
+    // and Loopscape is told meanwhile. False only when they can't be sent at all.
+    bool SetMany(string where, params string[] kv)
     {
-        var r = link.Send("set " + where + " " + key + " " + value, true);
-        return Settle(r, where, key, value);
+        foreach (string x in kv)
+            if (x == null || x.IndexOfAny(new[] { '\t', '\r', '\n' }) >= 0) { Say("Not saved: that can't be saved", true); return false; }
+        string cmd = kv.Length == 2 ? "set " + where + " " + kv[0] + " " + kv[1] : "setmany " + where + " " + string.Join("\t", Pairs(kv).ToArray());
+        return SendSetting(cmd, where, kv, kv.Length == 2 ? "set|" + where + "|" + kv[0] : null);
+    }
+    static IEnumerable<string> Pairs(string[] kv) { for (int i = 0; i + 1 < kv.Length; i += 2) yield return kv[i] + "=" + kv[i + 1]; }
+
+    // A command that saves settings (kv: key, value...): shown in the window now, sent on the pipe's thread. If
+    // Loopscape isn't running, the file is written there instead.
+    bool SendSetting(string cmd, string where, string[] kv, string merge)
+    {
+        int no = ++pendingNo;
+        // (the files' dates aren't taken in here: a change from elsewhere not looked at yet must still be read)
+        for (int i = 0; i + 1 < kv.Length; i += 2)
+        {
+            pending[where + "|" + kv[i]] = new KeyValuePair<int, string>(no, kv[i + 1]);
+            if (where == "panel") { inc[kv[i]] = kv[i + 1]; if (Files.IsWallKey(kv[i])) wallHas.Add(kv[i]); } else ini[kv[i]] = kv[i + 1];
+        }
+        searchIndex = null;
+        string[] sent = (string[])kv.Clone();
+        link.Send(cmd, true, merge, (l, r) => AfterSetting(l, r, where, sent), r => Settle(r, where, sent, no));
+        return true;
     }
 
-    bool Settle(Reply r, string where, string key, string value)
+    // On the pipe's thread: an older Loopscape without setmany gets them one by one; none running: the file
+    static Reply AfterSetting(LoopscapeLink l, Reply r, string where, string[] kv)
     {
-        string path = where != "panel" ? Files.Ini : Files.IsWallKey(key) ? Files.Wall : Files.Inc;
+        if (r.Outcome == Outcome.Error && r.Text == "unknown command" && kv.Length > 2)
+        {
+            int from = 0;
+            for (; from + 1 < kv.Length; from += 2)
+            {
+                r = l.Send("set " + where + " " + kv[from] + " " + kv[from + 1], true);
+                if (!r.Ok) break;   // (Absent: the rest are written below; anything else stops here)
+            }
+            // (only the ones Loopscape didn't take: one taken and then changed again elsewhere isn't written over)
+            if (from > 0 && from < kv.Length) { var rest = new string[kv.Length - from]; Array.Copy(kv, from, rest, 0, rest.Length); kv = rest; }
+        }
+        if (r.Outcome != Outcome.Absent) return r;
+        // each key to its own file (the wallpaper's in Wallpaper.ini), each file in one write
+        var byFile = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i + 1 < kv.Length; i += 2)
+        {
+            string path = where != "panel" ? Files.Ini : Files.IsWallKey(kv[i]) ? Files.Wall : Files.Inc;
+            List<string> list;
+            if (!byFile.TryGetValue(path, out list)) byFile[path] = list = new List<string>();
+            list.Add(kv[i]); list.Add(kv[i + 1]);
+        }
+        foreach (var f in byFile)
+        {
+            string err = Files.Locked(() => Files.SetLines(f.Key, f.Value.ToArray(), where == "ini"));
+            if (err != null) return new Reply(Outcome.Error, err);
+        }
+        // a widget shown or hidden: Loopscape would tell Rainmeter, so do it here
+        for (int i = 0; i + 1 < kv.Length; i += 2)
+            if (where == "panel" && kv[i].StartsWith("Show")) Files.ShowWidget(kv[i].Substring(4), kv[i + 1] == "1");
+        return r;
+    }
+
+    // Back on the window's thread: what became of it. A change made again since (a newer number) is left alone.
+    void Settle(Reply r, string where, string[] kv, int no)
+    {
+        var current = new List<int>();
+        for (int i = 0; i + 1 < kv.Length; i += 2)
+        {
+            KeyValuePair<int, string> p;
+            string k = where + "|" + kv[i];
+            if (pending.TryGetValue(k, out p) && p.Key == no) { pending.Remove(k); current.Add(i); }
+        }
         switch (r.Outcome)
         {
             case Outcome.Ok:
-                loopscapeAway = false;
-                Say("", false);
-                Remember(where, key, value);
-                return true;
+            case Outcome.Absent:
+                if (r.Outcome == Outcome.Ok) loopscapeAway = false;
+                else
+                {
+                    loopscapeAway = true;
+                    if (!toldAway) { toldAway = true; Say("Loopscape isn't running: changes apply when it starts", false); }
+                }
+                Reconcile();
+                return;
             case Outcome.Error:
                 Say("Not saved: " + r.Text, true);
                 break;
-            case Outcome.Absent:
-                if (key == null) break;
-                string err = Files.Locked(() => Files.SetLine(path, key, value, where == "ini"));
-                if (err == null)
-                {
-                    // a widget shown or hidden: Loopscape would tell Rainmeter, so do it here
-                    if (where == "panel" && key.StartsWith("Show")) Files.ShowWidget(key.Substring(4), value == "1");
-                    loopscapeAway = true;
-                    Remember(where, key, value);
-                    if (!toldAway) { toldAway = true; Say("Loopscape isn't running: changes apply when it starts", false); }
-                    return true;
-                }
-                Say("Couldn't save: " + err, true);
-                break;
             default:
                 Say("No answer from Loopscape: maybe not saved", true);
-                Reload();
                 break;
         }
+        // the page shows what the files hold (with changes still on their way)
+        Reload();
+        pageStamp++;
         RebuildSoon();
-        return false;
+    }
+
+    // Saved: the files read again (another program may have changed another key in the same file meanwhile), the
+    // changes still on their way over them; the page is laid out again only if that shows something new
+    void Reconcile()
+    {
+        var oldInc = inc; var oldIni = ini;
+        Reload();
+        RememberStamps();
+        if (!SameValues(oldInc, inc) || !SameValues(oldIni, ini)) { pageStamp++; RebuildSoon(); }
+    }
+    static bool SameValues(Dictionary<string, string> a, Dictionary<string, string> b)
+    {
+        if (a.Count != b.Count) return false;
+        foreach (var kv in a) { string v; if (!b.TryGetValue(kv.Key, out v) || v != kv.Value) return false; }
+        return true;
     }
 
     bool toldAway;   // (said once a session, not at every change)
-    void Remember(string where, string key, string value)
-    {
-        if (key == null) return;
-        // a change to another file since the last look (the player, a widget) is read now: taking in this file's new
-        // time alone would mark that one seen too, and it would never be read
-        var now = ReadStamps();
-        var mine = new[] { where != "panel" ? Files.Ini : Files.IsWallKey(key) ? Files.Wall : Files.Inc };   // (the one file written)
-        bool other = now.Any(kv => { long old; return Array.IndexOf(mine, kv.Key) < 0 && (!stamps.TryGetValue(kv.Key, out old) || old != kv.Value); });
-        if (other) { Reload(); pageStamp++; }   // (kept pages show the old)
-        if (where == "panel") { inc[key] = value; if (Files.IsWallKey(key)) wallHas.Add(key); } else ini[key] = value;
-        searchIndex = null;
-        RememberStamps(now);
-    }
 
     // A command that does something (next wallpaper, update, a profile): never written to a file, never sent twice
-    Reply Command(string command, bool repeatable, string whenAway)
+    void Command(string command, bool repeatable, string whenAway) { Command(command, repeatable, whenAway, null); }
+    // then: on the window's thread once Loopscape answers (after the toast, if any)
+    void Command(string command, bool repeatable, string whenAway, Action<Reply> then)
     {
-        var r = link.Send(command, repeatable);
-        if (r.Outcome == Outcome.Absent) { loopscapeAway = true; Say(whenAway, true); }
-        else if (r.Outcome == Outcome.Error) Say("Failed: " + r.Text, true);
-        else if (r.Outcome == Outcome.Unknown) Say("No answer from Loopscape", true);
-        else { loopscapeAway = false; Say("", false); }
-        return r;
+        link.Send(command, repeatable, null, null, r =>
+        {
+            if (r.Outcome == Outcome.Absent) { loopscapeAway = true; Say(whenAway, true); }
+            else if (r.Outcome == Outcome.Error) Say("Failed: " + r.Text, true);
+            else if (r.Outcome == Outcome.Unknown) Say("No answer from Loopscape", true);
+            else loopscapeAway = false;
+            if (then != null) then(r);
+        });
     }
 
     // ================= sidebar and pages =================
@@ -872,6 +1003,8 @@ partial class SettingsForm : Form
     // The app's own icon (pixel art: scaled without smoothing), from the exe at the size closest above
     class AppMark : Drawn
     {
+        protected internal override AccessibleRole DefaultRole { get { return AccessibleRole.Graphic; } }
+        protected internal override string AccessAction() { return null; }
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         static extern uint PrivateExtractIcons(string file, int index, int cx, int cy, IntPtr[] icons, int[] ids, uint n, uint flags);
         [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr h);
@@ -914,6 +1047,7 @@ partial class SettingsForm : Form
             Name = "nav:toggle", IconName = sideNarrow ? "layout-sidebar-left-expand" : "layout-sidebar-left-collapse", IconOnly = sideNarrow
         };
         sideToggle.AccessibleName = sideNarrow ? "Expand sidebar" : "Collapse sidebar";
+        sideToggle.AccessibleRole = AccessibleRole.PushButton;   // (not a page)
         sideToggle.Click += delegate { ToggleSide(); };
         if (sideNarrow) sideTips.SetToolTip(sideToggle, "Expand");
         side.Controls.Add(sideToggle);
@@ -1328,6 +1462,8 @@ partial class SettingsForm : Form
         public int Indent;       // set in this far (LayoutSide)
         public bool Sub;         // a page that belongs to the one above it: set in, in the wide sidebar
         public NavButton(string text) { Text = text; Font = Theme.Body; TabStop = true; AccessibleName = text; }
+        protected internal override AccessibleRole DefaultRole { get { return AccessibleRole.PageTab; } }
+        protected internal override AccessibleStates AccessStates() { return Current ? AccessibleStates.Selected : AccessibleStates.None; }
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
@@ -2218,6 +2354,39 @@ partial class SettingsForm : Form
     }
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool EnumDisplaySettings(string device, int mode, ref DEVMODE dm);
 
+    // Monitors changed (Windows says so twice, and more while a dock settles): looked at once things are quiet. The
+    // monitor picked in Monitor setup stays picked where it still is (found by its place and size), else the main one.
+    string monitorSig;
+    bool monitorsDirty;
+    System.Windows.Forms.Timer monitorTimer;
+    static string MonitorSig(List<int[]> list) { return string.Join(";", list.Select(m => string.Join(",", m.Select(v => v.ToString()).ToArray())).ToArray()); }
+    void MonitorsChangedSoon()
+    {
+        if (monitorTimer == null)
+        {
+            monitorTimer = new System.Windows.Forms.Timer { Interval = 700 };
+            monitorTimer.Tick += delegate
+            {
+                monitorTimer.Stop();
+                var now = MonitorList();
+                string sig = MonitorSig(now);
+                if (sig == monitorSig) return;
+                var was = monitorSig.Split(';');
+                monitorSig = sig;
+                string picked = setupMonitor < was.Length ? was[setupMonitor] : null;
+                int at = picked == null ? -1 : now.FindIndex(m => string.Join(",", m.Select(v => v.ToString()).ToArray()) == picked);
+                setupMonitor = at >= 0 ? at : 0;
+                styleAskKind = styleAskId = null;   // (a question about a monitor that may be gone)
+                stickyFor = null;
+                pageStamp++;   // (kept pages show the old monitors)
+                monitorsDirty = true;
+                Poll();
+            };
+        }
+        monitorTimer.Stop();
+        monitorTimer.Start();
+    }
+
     // The monitors in Loopscape's order, each as { x, y, width, height } in real pixels (this window's own DPI
     // setting would scale Screen's sizes on a monitor at another scale)
     static List<int[]> MonitorList()
@@ -2346,8 +2515,7 @@ partial class SettingsForm : Form
                         || state.Contains("downloading wide ");
             var getAll = Button("Download all", delegate
             {
-                var r = Command("download all", false, "Loopscape isn't running");
-                if (r.Ok) { foreach (string s in missing) Asked(s); RebuildSoon(); }
+                Command("download all", false, "Loopscape isn't running", r => { if (r.Ok) { foreach (string s in missing) Asked(s); RebuildSoon(); } });
             });
             string wides = wideN + (wideN == 1 ? " wide version" : " wide versions");
             string what = wideN == 0 ? missing.Count + " not downloaded"
@@ -2676,9 +2844,7 @@ partial class SettingsForm : Form
         {
             var yes = Button("Remove", delegate
             {
-                var r = Command("remove " + id, false, "Loopscape isn't running");
-                if (r.Ok) { askedFor.Remove(id); Say("Removed " + name, false); }
-                else if (r.Outcome == Outcome.Error) Say("Not removed: " + r.Text, true);
+                Command("remove " + id, false, "Loopscape isn't running", r => { if (r.Ok) { askedFor.Remove(id); Say("Removed " + name, false); RebuildSoon(); } });
                 done();
             });
             yes.Danger = true;
@@ -2689,8 +2855,8 @@ partial class SettingsForm : Form
         {
             var get = Button("Download", delegate
             {
-                var r = Command("download " + id, false, "Loopscape isn't running");
-                if (r.Ok) Asked(id);
+                Asked(id);   // (shown as asked for at once; it expires if nothing comes of it)
+                Command("download " + id, false, "Loopscape isn't running", r => { if (!r.Ok) { askedFor.Remove(id); RebuildSoon(); } });
                 done();
             });
             get.Primary = true;
@@ -2968,6 +3134,7 @@ partial class SettingsForm : Form
         return Set("panel", "WallColors", string.Join(",", parts.ToArray()));
     }
 
+    // the custom colors kept for it, and picked, in one write
     bool ChooseCustom(string style, string[] colors)
     {
         string id = CustomId(colors);
@@ -2975,8 +3142,11 @@ partial class SettingsForm : Form
         keep[style] = id;
         var parts = new List<string>();
         foreach (string s in ColorStyles) if (keep.ContainsKey(s)) parts.Add(s + ":" + keep[s]);
-        if (!Set("panel", "WallCustomColors", string.Join(",", parts.ToArray()))) return false;
-        return ChooseColor(style, id);
+        var choice = ColorChoice();
+        choice[style] = id;
+        var picked = new List<string>();
+        foreach (string s in ColorStyles) picked.Add(s + ":" + (choice.ContainsKey(s) ? choice[s] : "original"));
+        return SetMany("panel", "WallCustomColors", string.Join(",", parts.ToArray()), "WallColors", string.Join(",", picked.ToArray()));
     }
 
     void BuildColors()
@@ -3438,6 +3608,14 @@ partial class SettingsForm : Form
     // Saves the colors in use under a name (the same colors saved again only get the new name). False: keep asking.
     bool SaveSet(string[] colors, string name)
     {
+        // (read, changed and written while no other program writes the settings files)
+        bool result = false;
+        string busy = Files.Locked(() => { result = SaveSetLocked(colors, name); return null; });
+        if (busy != null) { Say("Colors not saved: " + busy, true); return false; }
+        return result;
+    }
+    bool SaveSetLocked(string[] colors, string name)
+    {
         name = Regex.Replace(name ?? "", @"[,:;|\x00-\x1f]", " ").Trim();
         if (name.Length == 0) { Say("Enter a name", true); return false; }
         string id = CustomId(colors);
@@ -3481,11 +3659,16 @@ partial class SettingsForm : Form
                 var d = new ToolStripMenuItem(s[2]) { ForeColor = Theme.Text, Image = DarkMenu.Dots(CustomColors(s[0], s[1])) };
                 d.Click += delegate
                 {
-                    bool read;
-                    var allSets = ReadSets(out read);
-                    if (!read) { Say("Not deleted: the saved colors couldn't be read", true); return; }
-                    allSets.RemoveAll(x => x[0] == gone[0] && x[1] == gone[1]);
-                    WriteSets(allSets);
+                    string busy = Files.Locked(() =>
+                    {
+                        bool read;
+                        var allSets = ReadSets(out read);
+                        if (!read) { Say("Not deleted: the saved colors couldn't be read", true); return null; }
+                        allSets.RemoveAll(x => x[0] == gone[0] && x[1] == gone[1]);
+                        WriteSets(allSets);
+                        return null;
+                    });
+                    if (busy != null) Say("Not deleted: " + busy, true);
                 };
                 del.DropDownItems.Add(d);
             }
@@ -3559,7 +3742,7 @@ partial class SettingsForm : Form
         string on = IniValue("liveStyles", "false").ToLowerInvariant();
         Setting("liveStyles", "Live-drawn wallpapers", "Sharper, uses more graphics power",
                 new[] { "true", "On", "false", "Off" }, () => on == "true" || on == "1" || on == "yes" ? "true" : "false",
-                v => Settle(link.Send("save live " + v, true), "ini", "liveStyles", v), null);
+                v => SendSetting("save live " + v, "ini", new[] { "liveStyles", v }, "live"), null);
         var styles = LiveStyles();
         if (styles.Count == 0) { AddText("No wallpaper on this PC can be drawn live yet.", Theme.Sub); return; }
         AddText("Speeds are in each wallpaper's options.", Theme.Sub);
@@ -3614,7 +3797,7 @@ partial class SettingsForm : Form
         if (!unsavedSpeeds.TryGetValue(name, out bar)) return;
         unsavedSpeeds.Remove(name);
         string v = SpeedValue(bar.Value);
-        Settle(link.Send("save speed " + name + " " + v, true), "ini", "liveSpeed." + name, v);
+        SendSetting("save speed " + name + " " + v, "ini", new[] { "liveSpeed." + name, v }, "speed|" + name);
     }
     Action saveCityNow;   // the Options page's city box, saved as the window closes (BuildOptions)
 
@@ -3635,10 +3818,10 @@ partial class SettingsForm : Form
                 string c = previewCmd;
                 previewCmd = null;
                 if (c == null) { previewTimer.Stop(); return; }
-                if (!loopscapeAway) link.Send(c, true);
+                if (!loopscapeAway) link.Send(c, true, "preview", null, null);
             };
         }
-        if (!previewTimer.Enabled) { string c = previewCmd; previewCmd = null; link.Send(c, true); previewTimer.Start(); }
+        if (!previewTimer.Enabled) { string c = previewCmd; previewCmd = null; link.Send(c, true, "preview", null, null); previewTimer.Start(); }
     }
 
     System.Windows.Forms.Timer speedTimer;
@@ -3758,12 +3941,9 @@ partial class SettingsForm : Form
             string v = city.Text.Trim();
             if (v == before) return;
             if (!Regex.IsMatch(v, @"^[\p{L}\p{N} ,.'\-]{0,80}$")) { Say("Only letters, numbers, spaces and , . ' -", true); return; }
-            if (Set("panel", "WeatherCity", v))
-            {
+            // (a city typed: the weather is for it, in the same write)
+            if (v.Length > 0 && Inc("WeatherLocation", "city") != "city" ? SetMany("panel", "WeatherCity", v, "WeatherLocation", "city") : Set("panel", "WeatherCity", v))
                 before = v;
-                if (v.Length > 0 && Inc("WeatherLocation", "city") != "city") Set("panel", "WeatherLocation", "city");
-                
-            }
         };
         city.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; saveCity(); RebuildSoon(); } };
         city.Leave += delegate { saveCity(); };
@@ -3780,11 +3960,11 @@ partial class SettingsForm : Form
         Setting("SnapEnabled", "Snap to spots", null,
                 new[] { "0", "Off", "24", "Within 24 px", "48", "Within 48 px", "96", "Within 96 px" },
                 () => Inc("SnapEnabled", "1") == "0" ? "0" : Inc("SnapRadius", "48"),
-                v => v == "0" ? Set("panel", "SnapEnabled", "0") : Set("panel", "SnapRadius", v) && Set("panel", "SnapEnabled", "1"), null);
+                v => v == "0" ? Set("panel", "SnapEnabled", "0") : SetMany("panel", "SnapRadius", v, "SnapEnabled", "1"), null);
         Setting("SnapGrid", "Snap to grid", null,
                 new[] { "0", "Off", "12", "12 px", "24", "24 px", "48", "48 px" },
                 () => Inc("SnapGrid", "1") == "0" ? "0" : Inc("SnapGridSize", "24"),
-                v => v == "0" ? Set("panel", "SnapGrid", "0") : Set("panel", "SnapGridSize", v) && Set("panel", "SnapGrid", "1"),
+                v => v == "0" ? Set("panel", "SnapGrid", "0") : SetMany("panel", "SnapGridSize", v, "SnapGrid", "1"),
                 Inc("SnapEnabled", "1") == "0" ? "Snapping is off" : null);
         Toggle("MatchWidths", "Same width when stacked", null, "1", null);
         Pick("SnapBottomMargin", "Lowest snap spot", null,
@@ -3817,16 +3997,60 @@ partial class SettingsForm : Form
         // (after the dropdown's own event: the page it's on is built again; this is the only rebuild for it, the
         // usual one after a change is held back)
         rebuildQueued = true;
-        BeginInvoke((MethodInvoker)delegate
+        BeginInvoke((MethodInvoker)delegate { rebuildQueued = false; RebuildAll(() => Theme.MakeFonts(look)); });
+        return true;
+    }
+
+    // Another scale: the window takes the size Windows suggests (at), the fonts and every part are made again at the
+    // scale, and the pictures are made again at their new size
+    bool applyingDpi;
+    int nextDpi; Rectangle? nextDpiAt;
+    void ApplyDpi(int dpi, Rectangle? at)
+    {
+        if (dpi <= 0 || IsDisposed) return;
+        // (another change while this one is applied, from the new size: the latest is applied once this one is done)
+        if (applyingDpi) { nextDpi = dpi; nextDpiAt = at; return; }
+        applyingDpi = true;
+        try { ApplyDpiNow(dpi, at); }
+        finally { applyingDpi = false; }
+        if (nextDpi > 0) { int d = nextDpi; var a = nextDpiAt; nextDpi = 0; nextDpiAt = null; BeginInvoke((MethodInvoker)delegate { ApplyDpi(d, a); }); }
+    }
+    void ApplyDpiNow(int dpi, Rectangle? at)
+    {
+        float s = dpi / 96f;
+        bool changed = Math.Abs(s - Theme.Scale) > 0.01f;
+        if (changed)
         {
-            rebuildQueued = false;
+            Theme.Rescale(s);
+            Thumbs.Max = new Size(Theme.Px(360), Theme.Px(203));
+            Thumbs.Forget();
+            MinimumSize = Size.Empty;   // (the old one could stop the new size)
+        }
+        if (at.HasValue && !Zoomed)
+            SetWindowPos(Handle, IntPtr.Zero, at.Value.X, at.Value.Y, at.Value.Width, at.Value.Height, 0x0004 | 0x0010);   // NOZORDER | NOACTIVATE
+        if (!changed) return;
+        var work = Screen.FromHandle(Handle).WorkingArea;
+        MinimumSize = new Size(Math.Min(Theme.Px(760), work.Width), Math.Min(Theme.Px(660), work.Height));
+        RebuildAll(() =>
+        {
+            caption.Height = Chrome.CaptionH;
+            foreach (Control b in caption.Controls) b.Size = new Size(Theme.Px(46), Chrome.CaptionH);
+            side.Width = SideWidth;
+            pageHost.PerformLayout();
+        });
+    }
+
+    // The sidebar and the page made again (another font, another scale), with the focus kept where it was
+    void RebuildAll(Action change)
+    {
+        {
             string focus = ActiveControl != null && content.ContainsFocus ? ActiveControl.Name : null;
             holdPaint = true;
             var wasBox = content;
             bool sideFrozen = Freeze(side), pageFrozen = Freeze(content);
             try
             {
-                Theme.MakeFonts(look);
+                change();
                 Font = Theme.Body;
                 side.SuspendLayout();
                 var old = new List<Control>();
@@ -3854,11 +4078,9 @@ partial class SettingsForm : Form
                 }
                 if (pageFrozen) Redraw(content);
                 if (sideFrozen) Redraw(side);
-                Invalidate(false);
+                Invalidate(true);
             }
-            Say("", false);
-        });
-        return true;
+        }
     }
 
     // The fixed night hours (darkFrom / darkTo in Loopscape.ini), written the way the clock is: 19:00 – 07:00, or
@@ -3966,8 +4188,8 @@ partial class SettingsForm : Form
                 {
                     if (!AnswerOk()) return;
                     StopAsking();
-                    if (del) { if (Command("profile delete " + n, true, "Loopscape isn't running").Ok) Say("Deleted " + name, false); }
-                    else if (Command("profile save " + n + " " + name, true, "Loopscape isn't running").Ok) Say("Saved " + name, false);
+                    if (del) Command("profile delete " + n, true, "Loopscape isn't running", r => { if (r.Ok) Say("Deleted " + name, false); });
+                    else Command("profile save " + n + " " + name, true, "Loopscape isn't running", r => { if (r.Ok) Say("Saved " + name, false); });
                 });
                 if (del) yes.Danger = true; else yes.Primary = true;
                 yes.Name = "profile:" + n + ":" + askKind + ":yes";
@@ -4001,8 +4223,8 @@ partial class SettingsForm : Form
                     if (rename && (nm.Length == 0 || nm == name)) { StopAsking(); return; }
                     if (nm.Length == 0) nm = "Profile " + n;
                     StopAsking();
-                    if (rename) { if (Command("profile rename " + n + " " + nm, true, "Loopscape isn't running").Ok) Say("Renamed to " + nm, false); }
-                    else if (Command("profile save " + n + " " + nm, true, "Loopscape isn't running").Ok) Say("Saved " + nm, false);
+                    if (rename) Command("profile rename " + n + " " + nm, true, "Loopscape isn't running", r => { if (r.Ok) Say("Renamed to " + nm, false); });
+                    else Command("profile save " + n + " " + nm, true, "Loopscape isn't running", r => { if (r.Ok) Say("Saved " + nm, false); });
                 };
                 // Enter acts on key-up (as in CodeRow): the focus goes back to the Save or Rename button, which clicks on
                 // key-up and would ask again
@@ -4029,8 +4251,7 @@ partial class SettingsForm : Form
                 {
                     var load = Button("Load", delegate
                     {
-                        var r = Command("profile load " + n, false, "Loopscape isn't running");
-                        if (r.Ok) { Say("Loaded " + name, false); Reload(); RebuildSoon(); }
+                        Command("profile load " + n, false, "Loopscape isn't running", r => { if (r.Ok) { Say("Loaded " + name, false); Reload(); pageStamp++; RebuildSoon(); } });
                     });
                     load.Primary = true;
                     load.Name = "profile:" + n + ":load";

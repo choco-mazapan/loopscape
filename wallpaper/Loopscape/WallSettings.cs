@@ -27,7 +27,9 @@ static partial class Loopscape
     // Settings files are written by Loopscape, the settings window (when Loopscape isn't running) and the installer's
     // --merge-settings run: one at a time, across processes
     static readonly Mutex SettingsFilesMutex = new Mutex(false, @"Local\Loopscape-settings-files");
-    // f returns null when done, else why not; "busy" when another program held the files too long
+    // f returns null when done, else why not; "busy" when another program held the files too long.
+    // Always this lock first, then SettingsFileGate (never the other way round: two threads would wait on each other).
+    // Nothing slow inside it: no Rainmeter, no pipe.
     static string WithSettingsFiles(Func<string> f)
     {
         bool mine = false;

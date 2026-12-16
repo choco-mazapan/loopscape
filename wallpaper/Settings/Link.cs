@@ -17,6 +17,89 @@ using System.Threading.Tasks;
 //            here, and a command that does something each time (next wallpaper, load a profile) is never sent again
 enum Outcome { Ok, Error, Absent, Unknown }
 
+// Sends to Loopscape on a thread of its own, one at a time in the order asked, so a slow answer (up to a few
+// seconds) never holds the window up. The answer is handed to done on the window's thread; after (on the sending
+// thread, with the link) may act on it first: write the file itself when Loopscape isn't running.
+class Sender
+{
+    class Job
+    {
+        public string Command, Merge;
+        public bool Repeatable;
+        public Func<LoopscapeLink, Reply, Reply> After;
+        public Action<Reply> Done;
+    }
+    readonly LoopscapeLink link = new LoopscapeLink();
+    readonly LinkedList<Job> queue = new LinkedList<Job>();
+    readonly object gate = new object();
+    readonly System.Windows.Forms.Control ui;
+    readonly System.Threading.Thread thread;
+    bool closing, busy;
+    // nothing waiting or on its way
+    public bool Idle { get { lock (gate) return queue.Count == 0 && !busy; } }
+
+    public Sender(System.Windows.Forms.Control ui)
+    {
+        this.ui = ui;
+        thread = new System.Threading.Thread(Run) { IsBackground = true, Name = "Loopscape pipe" };
+        thread.Start();
+    }
+
+    // merge: when the last job waiting (not sent yet) has the same, it's replaced: only the latest of a run of the
+    // same setting goes out (a slider's steps). Anything else between them keeps both, in order.
+    public void Send(string command, bool repeatable, string merge, Func<LoopscapeLink, Reply, Reply> after, Action<Reply> done)
+    {
+        var j = new Job { Command = command, Repeatable = repeatable, Merge = merge, After = after, Done = done };
+        lock (gate)
+        {
+            if (closing) return;
+            if (merge != null && queue.Last != null && queue.Last.Value.Merge == merge) queue.RemoveLast();
+            queue.AddLast(j);
+            System.Threading.Monitor.Pulse(gate);
+        }
+    }
+
+    void Run()
+    {
+        while (true)
+        {
+            Job j;
+            lock (gate)
+            {
+                while (queue.Count == 0 && !closing) System.Threading.Monitor.Wait(gate);
+                if (queue.Count == 0) break;
+                j = queue.First.Value;
+                queue.RemoveFirst();
+                busy = true;
+            }
+            Reply r;
+            try
+            {
+                r = link.Send(j.Command, j.Repeatable);
+                if (j.After != null) r = j.After(link, r) ?? r;
+            }
+            catch (Exception e) { r = new Reply(Outcome.Unknown, e.Message); }
+            if (j.Done != null)
+            {
+                var done = j.Done;
+                // (the first answer can come before the window is on screen: it waits for it a moment)
+                for (int w = 0; w < 250 && !ui.IsHandleCreated && !ui.IsDisposed; w++) System.Threading.Thread.Sleep(20);
+                try { if (ui.IsHandleCreated && !ui.IsDisposed) ui.BeginInvoke((Action)delegate { if (!ui.IsDisposed) done(r); }); }
+                catch (InvalidOperationException) { }   // (the window is closing)
+            }
+            lock (gate) busy = false;
+        }
+        link.Dispose();
+    }
+
+    // The window is closing: what's waiting is still sent, for up to ms (the window is out of sight meanwhile)
+    public void Close(int ms)
+    {
+        lock (gate) { closing = true; System.Threading.Monitor.Pulse(gate); }
+        thread.Join(ms);
+    }
+}
+
 class Reply
 {
     public Outcome Outcome;
@@ -268,16 +351,25 @@ static class Files
     // temporary file and swapped in. Only used while Loopscape isn't running. Null when done, else why not.
     public static string SetLine(string path, string key, string value, bool bom)
     {
+        return SetLines(path, new[] { key, value }, bom);
+    }
+    // key, value, key, value...: all in one write
+    public static string SetLines(string path, string[] pairs, bool bom)
+    {
         try
         {
             // (Wallpaper.ini may not be there yet: Loopscape moves the rest over when it next starts)
             bool wall = string.Equals(path, Wall, StringComparison.OrdinalIgnoreCase);
             if (!File.Exists(path) && !wall) return "the file isn't there";
             var lines = File.Exists(path) ? new List<string>(File.ReadAllLines(path)) : new List<string> { "; Loopscape's wallpaper settings" };
-            bool done = false;
-            for (int i = 0; i < lines.Count; i++)
-                if (IsKeyLine(lines[i], key)) { lines[i] = key + "=" + value; done = true; }
-            if (!done) lines.Add(key + "=" + value);
+            for (int k = 0; k + 1 < pairs.Length; k += 2)
+            {
+                string key = pairs[k], value = pairs[k + 1];
+                bool done = false;
+                for (int i = 0; i < lines.Count; i++)
+                    if (IsKeyLine(lines[i], key)) { lines[i] = key + "=" + value; done = true; }
+                if (!done) lines.Add(key + "=" + value);
+            }
             WriteWhole(path, string.Join("\r\n", lines.ToArray()) + "\r\n", new UTF8Encoding(bom));
             return null;
         }

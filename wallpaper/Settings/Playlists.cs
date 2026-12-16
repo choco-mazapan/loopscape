@@ -72,8 +72,7 @@ partial class SettingsForm
 
     bool PlayPlaylist(int n)
     {
-        if (!Set("panel", "WallPlaylist", n == 0 ? "" : n.ToString())) return false;
-        return Set("panel", "WallpaperMode", "rotate");
+        return SetMany("panel", "WallPlaylist", n == 0 ? "" : n.ToString(), "WallpaperMode", "rotate");
     }
 
     // Leaves the editor's questions (a rename being typed, "Delete ...?") behind when another playlist or page opens
@@ -238,7 +237,7 @@ partial class SettingsForm
                 bool wasPlaying = PlayingPlaylist() == p.N;
                 // the pick first: a new playlist in this place later mustn't start playing by itself
                 bool picked = Inc("WallPlaylist", "") == p.N.ToString();
-                if ((!picked || Set("panel", "WallPlaylist", "")) && Set("panel", "WallPlaylist" + p.N, ""))
+                if (picked ? SetMany("panel", "WallPlaylist", "", "WallPlaylist" + p.N, "") : Set("panel", "WallPlaylist" + p.N, ""))
                 {
                     Say("Deleted " + p.Name + (wasPlaying ? ". Day & night plays now" : ""), false);
                     playlistEdit = 0;
