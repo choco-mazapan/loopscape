@@ -210,7 +210,19 @@ partial class SettingsForm : Form
     int modal;          // a dialog or menu is open: don't rebuild the page under it
     bool loopscapeAway; // the last command found Loopscape not running
 
-    static readonly string[] Pages = { "Wallpaper", "Colors", "Playback", "Widgets", "Options", "Look", "Profiles", "About" };
+    // The pages, in groups: the wallpaper's, the widgets' (with the widgets installed; else one page to get them), the
+    // app's. Profiles keep the widgets' layouts too, so they come with the widgets.
+    static bool widgets = Files.WidgetsInstalled();   // (again once Get widgets has put them in: GetWidgets.cs)
+    static string[][] PageGroups
+    {
+        get
+        {
+            return widgets
+                ? new[] { new[] { "Wallpaper", "Colors", "Playback", "Profiles" }, new[] { "Widgets", "Look", "Clock and weather", "Placement" }, new[] { "Window", "About" } }
+                : new[] { new[] { "Wallpaper", "Colors", "Playback" }, new[] { "Widgets" }, new[] { "Window", "About" } };
+        }
+    }
+    static string[] Pages { get { return PageGroups.SelectMany(g => g).ToArray(); } }
 
     // A panel that scrolls without flicker
     class ScrollBox : Panel
@@ -223,6 +235,7 @@ partial class SettingsForm : Form
     {
         // (Rotation and Live styles were pages of their own before they became Playback)
         if (startPage == "Rotation" || startPage == "Live styles") startPage = "Playback";
+        if (startPage == "Options") startPage = widgets ? "Clock and weather" : "Window";   // (split up since)
         if (startPage != null && Array.IndexOf(Pages, startPage) >= 0) page = startPage;
         Text = "Loopscape settings";
         Theme.DarkTitle(this);
@@ -244,7 +257,7 @@ partial class SettingsForm : Form
         MaximizeBox = true;
         StartPosition = FormStartPosition.CenterScreen;
         ClientSize = new Size(Theme.Px(980), Theme.Px(700));
-        MinimumSize = new Size(Theme.Px(760), Theme.Px(480));
+        MinimumSize = new Size(Theme.Px(760), Theme.Px(600));   // (every page in the sidebar)
         KeyPreview = true;
         try { Icon = Icon.ExtractAssociatedIcon(Path.Combine(Files.ExeDir, "Loopscape.exe")); } catch { }
         try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
@@ -604,9 +617,9 @@ partial class SettingsForm : Form
         };
         logo.Mode = Theme.Pref("windowlogo.txt", "ink", "still", "ink", "sky");
         side.Controls.Add(logo);
-        searchBox = new TextBox
+        searchBox = new PadBox
         {
-            Text = searchTyped, MaxLength = 40, Font = Theme.Body, BorderStyle = BorderStyle.FixedSingle,
+            Text = searchTyped, MaxLength = 40, Font = Theme.Body,
             BackColor = Theme.Card, ForeColor = Theme.Text, AccessibleName = "Search settings",
             Location = new Point(Theme.Px(12), Theme.Px(88)), Width = side.Width - Theme.Px(24)
         };
@@ -621,14 +634,23 @@ partial class SettingsForm : Form
         };
         side.Controls.Add(box);
         int y = box.Bottom + Theme.Px(10);
-        foreach (string p in Pages)
+        for (int g = 0; g < PageGroups.Length; g++)
         {
-            string name = p;
-            var b = new NavButton(name) { Location = new Point(Theme.Px(10), y), Size = new Size(side.Width - Theme.Px(20), Theme.Px(36)) };
-            b.Click += delegate { ShowPage(name); };
-            side.Controls.Add(b);
-            navs[name] = b;
-            y += Theme.Px(38);
+            if (g > 0)
+            {
+                // a line between the groups
+                side.Controls.Add(new Panel { Location = new Point(Theme.Px(20), y + Theme.Px(6)), Size = new Size(side.Width - Theme.Px(40), 1), BackColor = Theme.Line });
+                y += Theme.Px(14);
+            }
+            foreach (string p in PageGroups[g])
+            {
+                string name = p;
+                var b = new NavButton(name) { Location = new Point(Theme.Px(10), y), Size = new Size(side.Width - Theme.Px(20), Theme.Px(36)) };
+                b.Click += delegate { ShowPage(name); };
+                side.Controls.Add(b);
+                navs[name] = b;
+                y += Theme.Px(38);
+            }
         }
     }
 
@@ -968,8 +990,10 @@ partial class SettingsForm : Form
             case "Wallpaper": BuildWallpaper(); break;
             case "Colors": BuildColors(); break;
             case "Playback": BuildPlayback(); break;
-            case "Widgets": BuildWidgets(); break;
-            case "Options": BuildOptions(); break;
+            case "Widgets": if (widgets) BuildWidgets(); else BuildGetWidgets(); break;
+            case "Clock and weather": BuildClockWeather(); break;
+            case "Placement": BuildPlacement(); break;
+            case "Window": BuildWindowPage(); break;
             case "Look": BuildLook(); break;
             case "Profiles": BuildProfiles(); break;
             case "About": BuildAbout(); break;
@@ -1234,7 +1258,7 @@ partial class SettingsForm : Form
     // The picture of a style as it plays now: in its chosen colours, else its own still
     string StillOf(string style)
     {
-        if (style == "gradient") return Path.Combine(Files.Res, "gradient.png");
+        if (style == "gradient") return Files.ResFile("gradient.png");
         string c;
         if (ColorChoice().TryGetValue(style, out c) && c != "original")
             foreach (string p in new[] { Path.Combine(Files.Colors, style + "-" + c + "-full.png"), Path.Combine(Files.Colors, style + "-" + c + ".png") })
@@ -1302,7 +1326,7 @@ partial class SettingsForm : Form
 
         // a playlist, or keep playing the one style on now (Off)
         PlaylistRows(playing.Length > 0 && playing != "rotate" ? playing : null);
-        Toggle("AutoPlace", "Arrange widgets per wallpaper", null, "0", null);
+        if (widgets) Toggle("AutoPlace", "Arrange widgets per wallpaper", null, "0", null);
         groupStarted = true;
         BuildMonitors();
 
@@ -1470,9 +1494,9 @@ partial class SettingsForm : Form
     void StyleGrid(List<string> all, Func<string, List<string>, Size, Tile> make)
     {
         // ---- search box and tag pills ----
-        var search = new TextBox
+        var search = new PadBox
         {
-            Name = "styles:search", Text = styleQuery, MaxLength = 40, Font = Theme.Body, BorderStyle = BorderStyle.FixedSingle,
+            Name = "styles:search", Text = styleQuery, MaxLength = 40, Font = Theme.Body,
             BackColor = Theme.Card, ForeColor = Theme.Text, AccessibleName = "Search styles", Width = width,
             Location = new Point(x0, y + Theme.Px(4))
         };
@@ -2039,10 +2063,10 @@ partial class SettingsForm : Form
     void EntryRow(string label, string start, int maxLength, int boxWidth, string okText, Func<string, bool> answer)
     {
         var box = new Panel { BackColor = Theme.Back, Height = Theme.Px(32) };
-        var tb = new TextBox
+        var tb = new PadBox
         {
             Name = "entry:box", Width = Theme.Px(boxWidth), MaxLength = maxLength, Text = entryText ?? start,
-            BorderStyle = BorderStyle.FixedSingle, BackColor = Theme.Card, ForeColor = Theme.Text, Font = Theme.Body
+            BackColor = Theme.Card, ForeColor = Theme.Text, Font = Theme.Body
         };
         tb.Top = (box.Height - tb.Height) / 2;
         tb.AccessibleName = label;
@@ -2149,10 +2173,10 @@ partial class SettingsForm : Form
         string hint = null;
         var box = new Panel { BackColor = Theme.Back, Height = Theme.Px(32) };
         // (pasted: no box, the codes stay as they were copied)
-        var tb = new TextBox
+        var tb = new PadBox
         {
             Name = "color:code", Width = Theme.Px(150), MaxLength = 120, Text = codeText ?? (pasted ? "" : "#" + colors[k]),
-            BorderStyle = BorderStyle.FixedSingle, BackColor = Theme.Card, ForeColor = Theme.Text, Font = Theme.Body
+            BackColor = Theme.Card, ForeColor = Theme.Text, Font = Theme.Body
         };
         tb.Top = (box.Height - tb.Height) / 2;
         tb.AccessibleName = label;
@@ -2346,8 +2370,10 @@ partial class SettingsForm : Form
         Heading("Rotation");
         Pick("WallRotateMinutes", "Change every", null,
              new[] { "15", "15 minutes", "30", "30 minutes", "60", "1 hour", "120", "2 hours", "240", "4 hours" }, "60", null);
-        Pick("WallNight", "Night styles", null, new[] { "fixed", NightHours(), "sun", "Sunset to sunrise" }, "fixed", null);
-        Toggle("WallWeather", "Match weather", "Rainy styles when it rains", "0", null);
+        // (sunset and the weather come from the weather widget's readings: with the widgets only)
+        bool sun = widgets || Inc("WallNight", "fixed") == "sun";
+        Pick("WallNight", "Night styles", null, sun ? new[] { "fixed", NightHours(), "sun", "Sunset to sunrise" } : new[] { "fixed", NightHours() }, "fixed", null);
+        if (widgets) Toggle("WallWeather", "Match weather", "Rainy styles when it rains", "0", null);
         Heading("Pausing");
         Pick("WallOnBattery", "On battery", null, new[] { "pause", "Pause", "play", "Keep playing", "static", "Still image" }, "pause",
              always ? "Never pause is on" : null);
@@ -2528,9 +2554,9 @@ partial class SettingsForm : Form
         y = copy.Bottom + Theme.Px(12);
     }
 
-    void BuildOptions()
+    void BuildClockWeather()
     {
-        PageTitle("Options");
+        PageTitle("Clock and weather");
         Heading("Clock");
         Pick("ClockFormat", "Clock format", null, new[] { "24", "24-hour", "12", "12-hour" }, "24", null);
         Pick("DateFormat", "Date format", null, new[] {
@@ -2560,10 +2586,10 @@ partial class SettingsForm : Form
             }
         }
         WeatherDnsNote();
-        var city = new TextBox
+        var city = new PadBox
         {
             Name = "set:WeatherCity", Text = Inc("WeatherCity", ""), Width = Theme.Px(230), MaxLength = 80,
-            BorderStyle = BorderStyle.FixedSingle, BackColor = Theme.Card, ForeColor = Theme.Text, Font = Theme.Body
+            BackColor = Theme.Card, ForeColor = Theme.Text, Font = Theme.Body
         };
         string before = city.Text;
         Action saveCity = () =>
@@ -2586,7 +2612,11 @@ partial class SettingsForm : Form
         if (!windows) Row("City", null, city, null);
         else city.Dispose();
 
-        Heading("Placement");
+    }
+
+    void BuildPlacement()
+    {
+        PageTitle("Placement");
         Setting("SnapEnabled", "Snap to spots", null,
                 new[] { "0", "Off", "24", "Within 24 px", "48", "Within 48 px", "96", "Within 96 px" },
                 () => Inc("SnapEnabled", "1") == "0" ? "0" : Inc("SnapRadius", "48"),
@@ -2601,8 +2631,12 @@ partial class SettingsForm : Form
              new[] { "76", "Above taskbar (76 px)", "28", "Over taskbar (28 px)", "8", "Screen edge (8 px)", "#custom", "Custom height..." }, "76", null);
         Toggle("TopBarBuffer", "Leave room for top bar", null, "0", null);
 
-        // this window's own look, not the widgets' (kept by the window, so it needs no Loopscape)
-        Heading("Window");
+    }
+
+    // this window's own look, not the widgets' (kept by the window, so it needs no Loopscape)
+    void BuildWindowPage()
+    {
+        PageTitle("Window");
         Setting("WindowFont", "Font", null, new[] { "readable", "Readable (Atkinson)", "retro", "Retro (Departure Mono)" },
                 () => Theme.WindowFont, SwitchWindowFont, null);
         Setting("WindowLogo", "Logo", null, new[] { "still", "Still", "ink", "Wallpaper ink", "sky", "Sky window" },
@@ -2786,10 +2820,10 @@ partial class SettingsForm : Form
                 bool rename = askKind == "rename";
                 label = rename ? "Rename " + name : "Save profile " + n + " as";
                 hint = null;
-                var tb = new TextBox
+                var tb = new PadBox
                 {
                     Name = "profile:" + n + ":name", Text = askText ?? name, Width = Theme.Px(200), MaxLength = 32,
-                    BorderStyle = BorderStyle.FixedSingle, BackColor = Theme.Card, ForeColor = Theme.Text, Font = Theme.Body
+                    BackColor = Theme.Card, ForeColor = Theme.Text, Font = Theme.Body
                 };
                 tb.Top = (Theme.Px(32) - tb.Height) / 2;
                 tb.AccessibleName = rename ? "New name for " + name : "Name for profile " + n;

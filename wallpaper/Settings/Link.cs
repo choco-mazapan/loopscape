@@ -179,6 +179,44 @@ static class Files
         foreach (var kv in ReadPairs(Wall)) if (IsWallKey(kv.Key)) d[kv.Key] = kv.Value;
         return d;
     }
+    // Rainmeter, which runs the widgets: where it's installed, or null
+    public static string RainmeterExe()
+    {
+        try
+        {
+            using (var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Rainmeter"))
+            {
+                string dir = k != null ? k.GetValue("") as string : null;
+                if (!string.IsNullOrEmpty(dir) && File.Exists(Path.Combine(dir, "Rainmeter.exe"))) return Path.Combine(dir, "Rainmeter.exe");
+            }
+        }
+        catch { }
+        foreach (string p in new[] {
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"Rainmeter\Rainmeter.exe"),
+            @"C:\Program Files\Rainmeter\Rainmeter.exe", @"C:\Program Files (x86)\Rainmeter\Rainmeter.exe" })
+            if (File.Exists(p)) return p;
+        return null;
+    }
+    // The widgets can run: Rainmeter is installed and so are the widgets' files
+    // (LOOPSCAPE_SHOW_NO_WIDGETS=1: as without them, to try that view on a PC that has them)
+    public static bool WidgetsInstalled()
+    {
+        if (Environment.GetEnvironmentVariable("LOOPSCAPE_SHOW_NO_WIDGETS") == "1") return false;
+        // (Settings.inc alone isn't enough: it stays after an uninstall)
+        return RainmeterExe() != null && File.Exists(Inc) && File.Exists(Path.Combine(Path.GetDirectoryName(Res), @"Clock\Clock.ini"));
+    }
+    // Rainmeter is running in this Windows session (its hidden window)
+    public static bool RainmeterRunning() { return FindWindow("DummyRainWClass", null) != IntPtr.Zero; }
+    // A file of the widgets' @Resources: from Rainmeter's folder, else the program folder's copy (the fonts and the
+    // gradient's picture, which the window uses without the widgets too)
+    public static string ResFile(string rel)
+    {
+        string p = Path.Combine(Res, rel);
+        if (File.Exists(p)) return p;
+        string copy = Path.Combine(Path.Combine(ExeDir, @"widgets\@Resources"), rel);
+        return File.Exists(copy) ? copy : p;
+    }
+
     // The settings files are written one program at a time (the same lock as Loopscape's)
     static readonly System.Threading.Mutex FilesMutex = new System.Threading.Mutex(false, @"Local\Loopscape-settings-files");
     public static string Locked(Func<string> f)
@@ -187,6 +225,7 @@ static class Files
         try
         {
             try { mine = FilesMutex.WaitOne(5000); } catch (System.Threading.AbandonedMutexException) { mine = true; }
+            if (!mine) return "the settings files are busy";
             return f();
         }
         finally { if (mine) FilesMutex.ReleaseMutex(); }

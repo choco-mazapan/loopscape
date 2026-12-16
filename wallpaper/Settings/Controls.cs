@@ -178,7 +178,7 @@ static class Theme
     {
         try
         {
-            string path = Path.Combine(Path.Combine(Files.Res, "Fonts"), file);
+            string path = Files.ResFile(Path.Combine("Fonts", file));
             if (!File.Exists(path)) return null;
             int before = bundled.Families.Length;
             bundled.AddFontFile(path);
@@ -1264,6 +1264,85 @@ class TagPill : Drawn
 }
 
 // A drop-down list in the dark colours
+// A one-line text box as tall as the dropdowns, its text (and the grey hint in an empty box) in the middle: a plain
+// TextBox is only as tall as its font, which puts this font's letters near its top. The extra room is the box's
+// frame (WM_NCCALCSIZE), drawn in its colour with a thin border, so the box is otherwise an ordinary TextBox.
+class PadBox : TextBox
+{
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr GetWindowDC(IntPtr hwnd);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern int ReleaseDC(IntPtr hwnd, IntPtr dc);
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    struct RECT { public int Left, Top, Right, Bottom; }
+
+    public PadBox()
+    {
+        BorderStyle = BorderStyle.None;
+        AutoSize = false;
+        Height = Theme.Px(32);
+    }
+
+    // the text's line: as tall as the font's line, in the middle
+    int LineHeight { get { return TextRenderer.MeasureText("Ag", Font, new Size(1000, 1000), TextFormatFlags.NoPadding).Height; } }
+
+    void Reframe()
+    {
+        if (IsHandleCreated) SetWindowPos(Handle, IntPtr.Zero, 0, 0, 0, 0, 0x0027);   // NOSIZE|NOMOVE|NOZORDER|FRAMECHANGED
+    }
+    protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); Reframe(); }
+    protected override void OnSizeChanged(EventArgs e) { base.OnSizeChanged(e); Reframe(); }
+    protected override void OnFontChanged(EventArgs e) { base.OnFontChanged(e); Reframe(); }
+
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == 0x83 && m.WParam != IntPtr.Zero)   // WM_NCCALCSIZE: the client area, the text's line in the middle
+        {
+            var r = (RECT)System.Runtime.InteropServices.Marshal.PtrToStructure(m.LParam, typeof(RECT));
+            int line = Math.Min(LineHeight, r.Bottom - r.Top - 2);
+            int top = r.Top + (r.Bottom - r.Top - line) / 2;
+            r.Left += Theme.Px(7); r.Right -= Theme.Px(7);
+            r.Top = top; r.Bottom = top + line;
+            System.Runtime.InteropServices.Marshal.StructureToPtr(r, m.LParam, false);
+            m.Result = IntPtr.Zero;
+            return;
+        }
+        if (m.Msg == 0x84)   // WM_NCHITTEST: a click on the frame goes to the text
+        {
+            base.WndProc(ref m);
+            if ((int)m.Result != 0) m.Result = (IntPtr)1;   // HTCLIENT
+            return;
+        }
+        base.WndProc(ref m);
+        if (m.Msg == 0x85 || m.Msg == 0x86 || m.Msg == 0x7 || m.Msg == 0x8)   // NCPAINT, NCACTIVATE, focus: the frame again
+            PaintFrame();
+    }
+
+    void PaintFrame()
+    {
+        IntPtr dc = GetWindowDC(Handle);
+        if (dc == IntPtr.Zero) return;
+        try
+        {
+            using (var g = Graphics.FromHdc(dc))
+            {
+                var all = new Rectangle(0, 0, Width, Height);
+                var client = RectangleToScreen(ClientRectangle);
+                var origin = PointToScreen(Point.Empty);
+                var at = Parent != null ? Parent.PointToScreen(Location) : origin;
+                client.Offset(-at.X, -at.Y);
+                using (var back = new Region(all))
+                {
+                    back.Exclude(client);
+                    using (var b = new SolidBrush(BackColor)) g.FillRegion(b, back);
+                }
+                using (var pen = new Pen(Focused ? Theme.StrokeHot : Theme.Stroke)) g.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
+            }
+        }
+        finally { ReleaseDC(Handle, dc); }
+    }
+}
+
 class Choice : ComboBox
 {
     public Choice()
