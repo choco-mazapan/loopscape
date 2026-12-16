@@ -83,6 +83,9 @@ static partial class Loopscape
         // meanwhile.
         string mode;
         if (panel.TryGetValue("WallpaperMode", out mode)) ApplyMode(cfg, mode.Trim().ToLowerInvariant());
+        // rotating with one of the user's playlists (Playlists.cs): its styles instead of every day and night style
+        var pl = mode != null && mode.Trim().ToLowerInvariant() == "rotate" ? PickedPlaylist(panel) : null;
+        if (pl != null) ApplyPlaylist(cfg, pl); else playlistDownloads = null;
         // "Still image" picked in the panel: use the rendered stills (or each style's own first frame)
         if (Get(cfg, "onBattery", "") == "static" && Get(cfg, "batteryStills", "").Length == 0 && panel.ContainsKey("WallOnBattery"))
         {

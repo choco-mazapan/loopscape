@@ -81,13 +81,14 @@ static partial class Loopscape
             string s = Environment.ExpandEnvironmentVariables(item.Trim());
             if (s.Length == 0) continue;
             if (File.Exists(s)) vids.Add(s);
+            else if (s.Equals("gradient", StringComparison.OrdinalIgnoreCase)) { string loop = Path.Combine(Dir, "loop.mp4"); if (File.Exists(loop)) vids.Add(loop); }
             else
             {
                 string p = Path.Combine(Dir, "styles", s + ".mp4");
                 if (File.Exists(p)) vids.Add(p);
             }
         }
-        if (!applyExclude) return vids;
+        if (!applyExclude || Get("rotateExclude", "1") == "0") return vids;   // (a playlist of the user's: its own picks)
         var ex = Excluded();
         var kept = vids.FindAll(delegate (string p) { return !ex.Contains(StyleName(p)); });
         return kept.Count > 0 ? kept : vids;
@@ -322,7 +323,10 @@ static partial class Loopscape
         slot = (long)Math.Floor((DateTime.Now - epoch).TotalMinutes / minutes);
         count = 1;
         string single = Environment.ExpandEnvironmentVariables(Get("video", Path.Combine(Dir, "loop.mp4")));
+        RequestPlaylistDownloads();
         var vids = StyleList("rotate");
+        // (a playlist whose day styles aren't on this PC yet: its night styles meanwhile, day and night)
+        if (vids.Count == 0 && StyleList("rotateDark").Count > 0) vids = StyleList("rotateDark");
         activeStyles = null; activeStep = 0;
         if (vids.Count == 0) { Reason = "One style"; NextChange = ""; NextAt = null; return Available(single); }
         bool dark = IsDarkTime();
@@ -339,12 +343,17 @@ static partial class Loopscape
         if (flip.HasValue && flip.Value < next) next = flip.Value;
         NextAt = next;
         NextChange = next.ToString("HH:mm", CultureInfo.InvariantCulture) + (flip.HasValue && flip.Value == next ? (dark ? (sun ? " (sunrise)" : " (day)") : (sun ? " (sunset)" : " (night)")) : "");
+        // a playlist of the user's says its name ("Cozy", "Cozy · night" while its night styles play)
+        string pl = Get("playlistName", "");
+        if (pl.Length > 0) Reason = Reason == "Rotation" ? pl : pl + (dark ? " · night" : " · day");
         count = vids.Count;
-        activeStyles = vids; activeStep = slot + skipOffset;
+        int pos;
+        var order = RotationOrder(vids, slot + skipOffset, out pos);
+        activeStyles = order; activeStep = pos;
         string why = null;
         string w = weatherSkippedSlot == slot ? null : WeatherStyle(dark, out why);
         if (w != null) { Reason = "Weather: " + why; return w; }
-        return vids[(int)(((slot + skipOffset) % vids.Count + vids.Count) % vids.Count)];
+        return order[pos];
     }
 
     // The chosen video if it's on disk. If not, ask for it to be downloaded (when styles.json lists it) and keep playing

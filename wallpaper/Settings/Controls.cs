@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -1088,6 +1088,7 @@ class Tile : Drawn
     public string Title, Note;
     public bool Selected, Faded, Struck;   // Struck: a style left out of the rotation (its picture in grey)
     public bool Playing;        // the style on screen now: a "Playing" label in the accent colour
+    public string Badge;        // else a label of its own in that corner (a playlist's "Day", "Night", "Any time")
     public string[] Swatches;   // hex colours drawn as dots on the picture
     public bool Compact;        // one line: a small picture with the name beside it (a choice that leads to more below)
     public string Mark;         // a search: marked in the name and the note (Marks)
@@ -1167,7 +1168,7 @@ class Tile : Drawn
                 x += d + gap;
             }
         }
-        string badge = Playing ? "\u2713 Playing" : null;
+        string badge = Playing ? "\u2713 Playing" : Badge;
         if (badge != null)
         {
             var sz = TextRenderer.MeasureText(badge, Theme.Small);

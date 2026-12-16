@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -91,7 +91,7 @@ static class StyleInfo
         { "nebula", new[] { "space" } }, { "rings", new[] { "space" } }, { "eclipse", new[] { "space" } },
         { "lake", new[] { "water" } }, { "shore", new[] { "water" } }, { "deepsea", new[] { "water" } } };
     // The tags offered as pills, in this order (status tags last)
-    public static readonly string[] TagOrder = { "day", "night", "postcard", "rainy", "space", "water", "clouds", "retro", "pixel", "riso", "halftone", "yours", "downloaded", "not downloaded", "not in rotation" };
+    public static readonly string[] TagOrder = { "day", "night", "postcard", "rainy", "space", "water", "clouds", "retro", "pixel", "riso", "halftone", "custom", "downloaded", "not downloaded" };
     // A style's own tags (not the ones about this PC)
     public static List<string> LookTags(string s)
     {
@@ -101,7 +101,7 @@ static class StyleInfo
         if (s.StartsWith("postcard", StringComparison.OrdinalIgnoreCase)) t.Add("postcard");
         string[] l;
         if (looks.TryGetValue(s, out l)) t.AddRange(l);
-        if (!Builtin(s) && s != "gradient" && !Catalogue().Contains(s)) t.Add("yours");
+        if (!Builtin(s) && s != "gradient" && !Catalogue().Contains(s)) t.Add("custom");
         return t;
     }
 
@@ -194,7 +194,7 @@ class ColorOption
     public string[] Swatch = new string[0], All = new string[0];
 }
 
-class SettingsForm : Form
+partial class SettingsForm : Form
 {
     readonly LoopscapeLink link = new LoopscapeLink();
     Dictionary<string, string> inc, ini;
@@ -869,7 +869,7 @@ class SettingsForm : Form
         if (page != name) { SaveSpeeds(); askRow = 0; askKind = askText = null; codeFor = NoCode; codeText = codeFrom = null; entryFor = entryText = entryFrom = null; styleAskKind = styleAskId = null; }
         bool other = page != name;
         page = name;
-        foreach (var kv in navs) { ((NavButton)kv.Value).Current = kv.Key == name; kv.Value.Invalidate(); }
+        foreach (var kv in navs) { ((NavButton)kv.Value).Current = kv.Key == (name == "Playlists" ? "Wallpaper" : name); kv.Value.Invalidate(); }
         Rebuild(other);
     }
 
@@ -973,6 +973,7 @@ class SettingsForm : Form
             case "Look": BuildLook(); break;
             case "Profiles": BuildProfiles(); break;
             case "About": BuildAbout(); break;
+            case "Playlists": BuildPlaylists(); break;   // (opened from the Wallpaper page, not in the sidebar)
         }
     }
 
@@ -1298,17 +1299,8 @@ class SettingsForm : Form
         content.Controls.Add(card);
         y = card.Bottom + Theme.Px(10);
 
-        // Rotate, or keep playing the one style on now
-        string keep = playing.Length > 0 && playing != "rotate" ? playing : null;
-        var rotSwitch = new Switch { Name = "set:rotate", On = mode == "rotate" };
-        rotSwitch.Toggled += delegate
-        {
-            string v = rotSwitch.On ? "rotate" : keep;
-            if (v == null || !Set("panel", "WallpaperMode", v)) rotSwitch.On = !rotSwitch.On;
-            RebuildSoon();
-        };
-        Row("Rotate styles", "Right-click a style to skip it", rotSwitch,
-            mode == "rotate" && keep == null ? "Pick a style below instead" : null);
+        // a playlist, or keep playing the one style on now (Off)
+        PlaylistRows(playing.Length > 0 && playing != "rotate" ? playing : null);
         Toggle("AutoPlace", "Arrange widgets per wallpaper", null, "0", null);
         groupStarted = true;
         BuildMonitors();
@@ -1424,12 +1416,11 @@ class SettingsForm : Form
         return askedFor.Contains(id) || id == WallMode() ? "Waiting to download" : null;
     }
 
-    // A style's tags: its own (StyleInfo.LookTags), and whether it's on this PC and in the rotation
-    List<string> StyleTags(string s, HashSet<string> ex)
+    // A style's tags: its own (StyleInfo.LookTags), and whether it's on this PC
+    List<string> StyleTags(string s)
     {
         var t = StyleInfo.LookTags(s);
         t.Add(StyleInfo.OnDisk(s) ? "downloaded" : "not downloaded");
-        if (!StyleInfo.Builtin(s) || ex.Contains(s)) t.Add("not in rotation");
         return t;
     }
 
@@ -1484,6 +1475,13 @@ class SettingsForm : Form
         }
         if (styleAskId != null) StyleAskRow(mode);
 
+        StyleGrid(all, (s, tags, ts) => StyleTile(s, mode, playing, ex, ts, state, tags));
+    }
+
+    // The search box, the tag pills and the styles they let through, as tiles (make: a style's tile, from its tags and
+    // the tile size). Also the Playlists page's editor.
+    void StyleGrid(List<string> all, Func<string, List<string>, Size, Tile> make)
+    {
         // ---- search box and tag pills ----
         var search = new TextBox
         {
@@ -1497,7 +1495,7 @@ class SettingsForm : Form
         y = search.Bottom + Theme.Px(10);
 
         var tagsOf = new Dictionary<string, List<string>>();
-        foreach (string s in all) tagsOf[s] = StyleTags(s, ex);
+        foreach (string s in all) tagsOf[s] = StyleTags(s);
         var pills = new List<TagPill>();
         int px = x0;
         foreach (string tag in StyleInfo.TagOrder)
@@ -1518,7 +1516,7 @@ class SettingsForm : Form
         var tiles = new List<KeyValuePair<Tile, string>>();
         foreach (string s in all)
         {
-            var t = StyleTile(s, mode, playing, ex, ts, state, tagsOf[s]);
+            var t = make(s, tagsOf[s], ts);
             content.Controls.Add(t);
             tiles.Add(new KeyValuePair<Tile, string>(t, s));
         }

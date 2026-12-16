@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
@@ -125,6 +125,8 @@ static partial class Loopscape
         // a city ends up on WeatherFetch's command line: letters, digits, spaces and , . ' - only
         { "WeatherCity", new Regex(@"^[\p{L}\p{N} ,.'\-]{0,80}$") },
         { "DateFormat", new Regex(@"^%a, (%#d %B|%m/%d/%y|%d/%m/%y|%m/%d/%Y|%d/%m/%Y)$") },
+        // the playlist playing (empty: Day & night), and the playlists (Playlists.cs; empty: deleted)
+        { "WallPlaylist", new Regex("^([1-9]|1[0-9]|20)?$") },
     };
     static readonly Regex PlainValueRx = new Regex(@"^[A-Za-z0-9.]{0,20}$");
     // monitor2= ... monitor9=: same, different or a style's name (MonitorVideo)
@@ -170,7 +172,8 @@ static partial class Loopscape
             int at = a[0].Length + 1 + a[1].Length + 1 + key.Length;
             string value = line.Length > at ? line.Substring(at + 1).Trim() : "";
             Regex rx;
-            if (a[1] == "panel" && !(PanelValueRx.TryGetValue(key, out rx) ? rx : PlainValueRx).IsMatch(value)) return "error that value isn't allowed for " + key;
+            if (a[1] == "panel" && PlaylistKeyRx.IsMatch(key)) { if (value.Length > 0 && !PlaylistValueRx.IsMatch(value)) return "error that playlist can't be saved"; }
+            else if (a[1] == "panel" && !(PanelValueRx.TryGetValue(key, out rx) ? rx : PlainValueRx).IsMatch(value)) return "error that value isn't allowed for " + key;
             if (a[1] == "ini" && !(MonitorKeyRx.IsMatch(key) ? MonitorValueRx : key.Equals("spanMonitors", StringComparison.OrdinalIgnoreCase) ? TrueFalseRx : PlainValueRx).IsMatch(value))
                 return "error that value isn't allowed for " + key;
             string err = SaveWindowSetting(a[1], key, value);
