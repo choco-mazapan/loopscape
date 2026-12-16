@@ -67,6 +67,43 @@ partial class SettingsForm
     {
         // text centred by the shape of its letters (a font's line box has room above and below them, so text
         // centred by it sits low or high in a circle)
+        // Where a shape's ink balances across (the mean of its covered pixels, drawn 8 times larger), kept per text and font
+        static readonly Dictionary<string, float> weights = new Dictionary<string, float>();
+        static float WeightX(System.Drawing.Drawing2D.GraphicsPath path, RectangleF ink, string key)
+        {
+            float off;
+            if (!weights.TryGetValue(key, out off))
+            {
+                off = ink.Width / 2f;
+                const int k = 8;
+                int w = Math.Max(1, (int)Math.Ceiling(ink.Width * k) + 2), h = Math.Max(1, (int)Math.Ceiling(ink.Height * k) + 2);
+                try
+                {
+                    using (var bmp = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
+                    using (var g = Graphics.FromImage(bmp))
+                    using (var p = (System.Drawing.Drawing2D.GraphicsPath)path.Clone())
+                    using (var m = new System.Drawing.Drawing2D.Matrix())
+                    {
+                        m.Scale(k, k); m.Translate(-ink.X + 1f / k, -ink.Y + 1f / k);
+                        p.Transform(m);
+                        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                        g.FillPath(Brushes.White, p);
+                        var data = bmp.LockBits(new Rectangle(0, 0, w, h), System.Drawing.Imaging.ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+                        byte[] px;
+                        try { px = new byte[data.Stride * h]; System.Runtime.InteropServices.Marshal.Copy(data.Scan0, px, 0, px.Length); }
+                        finally { bmp.UnlockBits(data); }
+                        double sum = 0, sx = 0;
+                        for (int y = 0; y < h; y++)
+                            for (int x = 0; x < w; x++) { int a = px[y * data.Stride + x * 4 + 3]; sum += a; sx += a * (x + 0.5); }
+                        if (sum > 0) off = (float)(sx / sum) / k - 1f / k;
+                    }
+                }
+                catch { }
+                weights[key] = off;
+            }
+            return ink.X + off;
+        }
+
         static void DrawCentred(Graphics g, string text, Font font, Rectangle box, Color color)
         {
             try
@@ -76,9 +113,12 @@ partial class SettingsForm
                     float em = font.SizeInPoints * g.DpiY / 72f;
                     path.AddString(text, font.FontFamily, (int)font.Style, em, PointF.Empty, StringFormat.GenericTypographic);
                     var ink = path.GetBounds();
+                    // across: by its weight (a 1's flag makes its outline wider than where it looks to sit); down: by
+                    // its outline (a digit's weight is low, which would lift it)
+                    float cx = WeightX(path, ink, text + "|" + font.Name + "|" + em + "|" + font.Style);
                     using (var m = new System.Drawing.Drawing2D.Matrix())
                     {
-                        m.Translate(box.X + box.Width / 2f - (ink.X + ink.Width / 2f), box.Y + box.Height / 2f - (ink.Y + ink.Height / 2f));
+                        m.Translate(box.X + box.Width / 2f - cx, box.Y + box.Height / 2f - (ink.Y + ink.Height / 2f));
                         path.Transform(m);
                     }
                     var was = g.SmoothingMode;
@@ -135,7 +175,12 @@ partial class SettingsForm
             fadeTimer.Start();
         }
         double FadeLeft() { return fadeMs <= 0 ? 0 : Math.Max(0, 1 - (DateTime.Now - fadeStart).TotalMilliseconds / fadeMs); }
-        protected override void Dispose(bool disposing) { if (disposing && fadeTimer != null) fadeTimer.Dispose(); base.Dispose(disposing); }
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && fadeTimer != null) fadeTimer.Dispose();
+            if (disposing && cache != null) { cache.Dispose(); cache = null; }
+            base.Dispose(disposing);
+        }
 
         // monitor i's picture: its part of one picture over all of them (spanning, cropped to the monitors' shape as
         // Loopscape plays it), else its own
@@ -201,9 +246,38 @@ partial class SettingsForm
             base.OnKeyDown(e);
         }
 
+        // At rest it's drawn once into a picture and that is shown again: scrolling redraws the page at every step, and
+        // scaling its big pictures each time took longer than a frame. Fading, or with no solid color behind it to
+        // draw on, it's drawn as it is.
+        Bitmap cache; string cacheKey; Image[] cacheImgs;
+        protected override void OnPaintBackground(PaintEventArgs e) { if (!CanCache()) base.OnPaintBackground(e); }
+        bool CanCache() { return fromPictures == null && fromSpan == null && Parent != null && Parent.BackColor.A == 255 && Width > 0 && Height > 0; }
         protected override void OnPaint(PaintEventArgs e)
         {
-            var g = e.Graphics;
+            if (!CanCache()) { PaintMap(e.Graphics); return; }
+            string key = string.Join("|", new[] { Width + "x" + Height, SpanPicture ?? "", SpanWhole + "", Picked + "", All + "", hot + "",
+                                                  Pictures == null ? "" : string.Join(",", Pictures), Monitors == null ? "" : MonitorsKey(),
+                                                  (Focused && ShowFocusCues) + "", Enabled + "", Stage + "", Parent.BackColor.ToArgb() + "",
+                                                  Theme.Accent.ToArgb() + "", Font.Name + Font.Size, e.Graphics.DpiY + "" });
+            // (a picture that has arrived since, or its large one: drawn again)
+            var imgs = new List<Image>();
+            if (SpanPicture != null) imgs.Add(Pic(SpanPicture));
+            if (Pictures != null) foreach (var p in Pictures) imgs.Add(p == null ? null : Pic(p));
+            bool same = cache != null && key == cacheKey && cacheImgs != null && cacheImgs.Length == imgs.Count;
+            for (int i = 0; same && i < imgs.Count; i++) same = ReferenceEquals(imgs[i], cacheImgs[i]);
+            if (!same)
+            {
+                if (cache != null) cache.Dispose();
+                cache = new Bitmap(Width, Height, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+                cache.SetResolution(e.Graphics.DpiX, e.Graphics.DpiY);   // (its numbers the size they'd be drawn straight on)
+                using (var g = Graphics.FromImage(cache)) { g.Clear(Parent.BackColor); PaintMap(g); }
+                cacheKey = key; cacheImgs = imgs.ToArray();
+            }
+            e.Graphics.DrawImageUnscaled(cache, 0, 0);
+        }
+        string MonitorsKey() { return string.Join(";", Monitors.Select(m => string.Join(",", m.Select(v => v.ToString()).ToArray())).ToArray()); }
+        void PaintMap(Graphics g)
+        {
             Theme.Smooth(g);
             using (var p = Theme.Round(new Rectangle(0, 0, Width - 1, Height - 1), Theme.Px(8)))
             using (var b = new SolidBrush(Theme.Card)) g.FillPath(b, p);

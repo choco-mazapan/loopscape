@@ -1334,17 +1334,24 @@ class Tile : Drawn
                                               Swatches == null ? "" : string.Join(",", Swatches), Font.Name + Font.Size,
                                               Theme.Accent.ToArgb() + "/" + Theme.Selected.ToArgb() });   // (the accent follows the wallpaper)
         // (a compact tile draws its small picture itself: that's the one to compare)
-        if (cache == null || key != cacheKey || !ReferenceEquals(Compact ? Thumbs.Get(ImagePath) : img, cacheImg))
+        var shown = Compact ? Thumbs.Get(ImagePath) : img;   // (taken once: one arriving while it's drawn is drawn next time)
+        if (cache == null || key != cacheKey || !ReferenceEquals(shown, cacheImg))
         {
             if (cache != null) cache.Dispose();
-            cache = new Bitmap(Math.Max(1, Width), Math.Max(1, Height), PixelFormat.Format24bppRgb);   // (opaque: GDI text draws on it)
-            using (var g = Graphics.FromImage(cache))
+            // drawn on an opaque picture (GDI text leaves see-through holes in one with transparency), then copied
+            // once into the form the screen takes fastest: at each scroll step every tile in view is shown again
+            using (var made = new Bitmap(Math.Max(1, Width), Math.Max(1, Height), PixelFormat.Format24bppRgb))
             {
-                g.Clear(Parent.BackColor);
-                PaintTile(g, img);
+                using (var g = Graphics.FromImage(made))
+                {
+                    g.Clear(Parent.BackColor);
+                    PaintTile(g, img);
+                }
+                cache = new Bitmap(made.Width, made.Height, PixelFormat.Format32bppPArgb);
+                using (var g = Graphics.FromImage(cache)) { g.CompositingMode = CompositingMode.SourceCopy; g.DrawImageUnscaled(made, 0, 0); }
             }
             cacheKey = key;
-            cacheImg = Compact ? Thumbs.Get(ImagePath) : img;
+            cacheImg = shown;
         }
     }
     protected override void Dispose(bool disposing)
@@ -2153,4 +2160,72 @@ class LinkPick : Drawn
     }
     bool keyDown;   // (as TextLink: the Enter that picked from the menu ends here without its key-down)
     protected override void OnKeyUp(KeyEventArgs e) { if ((e.KeyCode == Keys.Enter || e.KeyCode == Keys.Space) && keyDown) OnClick(EventArgs.Empty); keyDown = false; base.OnKeyUp(e); }
+}
+
+// A timer that ticks once per screen refresh (a Windows timer ticks about 64 times a second whatever the monitor
+// does: at 144 Hz, some frames showed the same step and others skipped one, and scrolling looked uneven). A thread
+// waits for each refresh (DwmFlush) and asks the window for one step; a step still waiting to run when the next
+// refresh comes isn't asked twice. Where the wait can't be had, about 120 a second by the clock.
+class FrameTimer : IDisposable
+{
+    [System.Runtime.InteropServices.DllImport("dwmapi.dll")] static extern int DwmFlush();
+    readonly Control ui;
+    readonly AutoResetEvent wake = new AutoResetEvent(false);
+    volatile bool on, posted, dead, noDwm;
+    // a step asked for is waited for (Windows' short sleeps last a whole 16 ms tick); not run within a quarter second,
+    // it was lost as the window went, and is asked again
+    readonly AutoResetEvent ran = new AutoResetEvent(false);
+    Thread thread;
+    public event EventHandler Tick;
+    public bool Enabled { get { return on; } }
+    public FrameTimer(Control ui) { this.ui = ui; ui.Disposed += delegate { Dispose(); }; }
+    public void Start()
+    {
+        if (dead) return;
+        on = true;
+        if (thread == null) { thread = new Thread(Run) { IsBackground = true, Name = "frames" }; thread.Start(); }
+        wake.Set();
+    }
+    public void Stop() { on = false; }
+    public void Dispose()
+    {
+        if (dead) return;
+        dead = true; on = false;
+        if (thread == null) { wake.Dispose(); ran.Dispose(); }
+        else { wake.Set(); ran.Set(); }   // (the thread frees them as it ends)
+    }
+    void Run()
+    {
+        var sw = Stopwatch.StartNew();
+        double last = 0;
+        while (!dead)
+        {
+            if (!on) { wake.WaitOne(); continue; }
+            // the last step not run yet: waited for (briefly), not asked again
+            bool waited = false;
+            if (!noDwm) try { waited = DwmFlush() == 0; } catch { noDwm = true; }
+            // (the wait came back at once, or there is none: a pause, so it doesn't spin)
+            double now = sw.Elapsed.TotalMilliseconds;
+            if (!waited || now - last < 2) Thread.Sleep(waited ? 2 : 8);
+            last = sw.Elapsed.TotalMilliseconds;
+            if (dead) break;
+            // the last step still running: the next is asked for the moment it's done (a step late rather than skipped)
+            if (posted) { ran.WaitOne(250); posted = false; if (dead) break; }
+            if (!on) continue;
+            ran.Reset();   // (one left from a step already counted)
+            posted = true;
+            try
+            {
+                if (ui.IsHandleCreated && !ui.IsDisposed)
+                    ui.BeginInvoke((MethodInvoker)delegate
+                    {
+                        try { if (on && !dead && Tick != null) Tick(this, EventArgs.Empty); }
+                        finally { posted = false; if (!dead) try { ran.Set(); } catch (ObjectDisposedException) { } }
+                    });
+                else posted = false;
+            }
+            catch (InvalidOperationException) { posted = false; }   // (the window went meanwhile)
+        }
+        wake.Dispose(); ran.Dispose();
+    }
 }

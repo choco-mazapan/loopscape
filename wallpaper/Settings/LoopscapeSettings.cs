@@ -261,7 +261,7 @@ partial class SettingsForm : Form
     // page's frame (pageHost), and SlimBar is drawn in its place
     class ScrollBox : Panel
     {
-        readonly System.Windows.Forms.Timer glide = new System.Windows.Forms.Timer { Interval = 10 };
+        readonly FrameTimer glide;   // (a step per screen refresh)
         static readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
         long lastTick;
         float pos;
@@ -277,6 +277,7 @@ partial class SettingsForm : Form
         public ScrollBox()
         {
             DoubleBuffered = true; AutoScroll = true;
+            glide = new FrameTimer(this);
             glide.Tick += delegate
             {
                 if (dragTo >= 0) { int to = dragTo; dragTo = -1; glide.Stop(); SetOffset(to); return; }
