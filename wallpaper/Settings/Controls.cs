@@ -1043,12 +1043,18 @@ static class Thumbs
     static readonly Dictionary<string, int> failed = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);   // key -> when (tried again after a while: the file may have been busy)
     static readonly Dictionary<string, KeyValuePair<int, string>> dated = new Dictionary<string, KeyValuePair<int, string>>(StringComparer.OrdinalIgnoreCase);
     public static Control Owner;   // told to redraw when one is ready
+    public static Control Also;    // and this, outside it (the Wallpaper page's slim bar), when it shows
     public static Size Max = new Size(320, 180);
     static int redrawPending;   // pictures finishing together share one redraw
 
-    public static Image Get(string path)
+    public static Size LargeMax = new Size(1600, 900);   // the big preview's pictures (Large: a few kept)
+    static readonly List<string> largeKeys = new List<string>();   // the large ones kept, newest last
+    public static Image Get(string path) { return Get(path, false); }
+    // large: up to LargeMax rather than Max, for the Wallpaper page's big preview. Kept apart from the small ones.
+    public static Image Get(string path, bool large)
     {
         if (string.IsNullOrEmpty(path)) return null;
+        string kind = large ? "|L" : "";
         // the file's date (a picture made again under the same name gets a new key): asked at most once a second per
         // picture, not on every paint of every tile
         string key;
@@ -1064,6 +1070,7 @@ static class Thumbs
                 dated[path] = new KeyValuePair<int, string>(t, key);
             }
         }
+        key += kind;
         lock (done)
         {
             Image img;
@@ -1071,8 +1078,9 @@ static class Thumbs
             int when;
             if (failed.TryGetValue(key, out when) && unchecked(t - when) < 5000) return null;
             if (!queued.Add(key)) return null;
-            newest[path] = key;
+            newest[path + kind] = key;
         }
+        Size max = large ? LargeMax : Max;
         ThreadPool.QueueUserWorkItem(delegate
         {
             Image small = null;
@@ -1082,7 +1090,7 @@ static class Thumbs
                     using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
                     using (var src = Image.FromStream(fs))
                     {
-                        float f = Math.Min(1f, Math.Min((float)Max.Width / src.Width, (float)Max.Height / src.Height));
+                        float f = Math.Min(1f, Math.Min((float)max.Width / src.Width, (float)max.Height / src.Height));
                         int w = Math.Max(1, (int)(src.Width * f)), h = Math.Max(1, (int)(src.Height * f));
                         var bmp = new Bitmap(w, h);
                         using (var g = Graphics.FromImage(bmp))
@@ -1098,18 +1106,34 @@ static class Thumbs
             {
                 queued.Remove(key);
                 string latest;
-                if (!newest.TryGetValue(path, out latest) || latest != key) { if (small != null) small.Dispose(); return; }   // a newer version was asked for meanwhile
+                if (!newest.TryGetValue(path + kind, out latest) || latest != key) { if (small != null) small.Dispose(); return; }   // a newer version was asked for meanwhile
                 if (small == null) { failed[key] = Environment.TickCount; return; }   // (not kept: asked again later)
                 failed.Remove(key);
-                // drop the older versions (whoever still draws one keeps it until it lets go)
+                // drop the older versions of the same size (whoever still draws one keeps it until it lets go)
                 var old = new List<string>();
-                foreach (string k in done.Keys) if (k != key && k.StartsWith(path + "|", StringComparison.OrdinalIgnoreCase)) old.Add(k);
+                foreach (string k in done.Keys)
+                    if (k != key && k.StartsWith(path + "|", StringComparison.OrdinalIgnoreCase) && k.EndsWith("|L") == large) old.Add(k);
                 foreach (string k in old) done.Remove(k);
                 done[key] = small;
+                // (only the last few large ones, each a few MB: enough for the big preview's three and the three it fades from)
+                if (large)
+                {
+                    largeKeys.Remove(key); largeKeys.Add(key);
+                    while (largeKeys.Count > 6) { done.Remove(largeKeys[0]); largeKeys.RemoveAt(0); }
+                }
             }
             var o = Owner;
             if (small != null && o != null && o.IsHandleCreated && Interlocked.Exchange(ref redrawPending, 1) == 0)
-                try { o.BeginInvoke((MethodInvoker)delegate { redrawPending = 0; o.Invalidate(true); Tile.Warm(o); }); } catch { redrawPending = 0; }
+                try
+                {
+                    o.BeginInvoke((MethodInvoker)delegate
+                    {
+                        redrawPending = 0; o.Invalidate(true); Tile.Warm(o);
+                        var a = Also;
+                        if (a != null && !a.IsDisposed && a.Visible) a.Invalidate(true);
+                    });
+                }
+                catch { redrawPending = 0; }
         });
         return null;
     }

@@ -295,6 +295,8 @@ partial class SettingsForm : Form
             if (Moved != null) Moved();
         }
         public event Action Moved;   // the page moved (the scroll bar follows at once)
+        public int StickyAfter = -1;   // the Wallpaper page: scrolled past this, its slim bar shows (UpdateSticky)
+        public string[] StickyInfo;    // and what it shows: name, picture, wallpaper
         protected override Point ScrollToControl(Control c) { return DisplayRectangle.Location; }   // no jump when a control takes focus
         public int Offset { get { return -AutoScrollPosition.Y; } }
         public int Range { get { return Math.Max(0, DisplayRectangle.Height - ClientSize.Height); } }
@@ -344,7 +346,8 @@ partial class SettingsForm : Form
             seen = "";
             Invalidate();
         }
-        void OnMoved() { if (!IsDisposed) { Invalidate(); Update(); } }
+        void OnMoved() { if (!IsDisposed) { Invalidate(); Update(); if (Changed != null) Changed(); } }
+        public event Action Changed;   // the page moved or changed length
         readonly System.Windows.Forms.Timer watch = new System.Windows.Forms.Timer { Interval = 250 };
         string seen = "";
         int grab = -1;   // dragging: where on the thumb it was taken
@@ -357,7 +360,7 @@ partial class SettingsForm : Form
             watch.Tick += delegate
             {
                 string now = this.box.Offset + "|" + this.box.Range + "|" + this.box.ClientSize.Height;   // (the page shown now)
-                if (now != seen) { seen = now; Invalidate(); }
+                if (now != seen) { seen = now; Invalidate(); if (Changed != null) Changed(); }
             };
             watch.Start();
         }
@@ -449,12 +452,17 @@ partial class SettingsForm : Form
         pageHost.Dock = DockStyle.Fill;
         pageHost.BackColor = Theme.Back;
         pageHost.Controls.Add(slimBar);
+        sticky = new StickyBar { BackColor = Theme.Back, Visible = false, Wheel = d => content.Wheel(d) };
+        pageHost.Controls.Add(sticky);
+        Thumbs.Also = sticky;
+        slimBar.Changed += UpdateSticky;
         pageHost.Controls.Add(content);
         Action fit = () =>
         {
             foreach (Control c in pageHost.Controls) if (c is ScrollBox) c.Bounds = PageBounds();
             slimBar.Bounds = new Rectangle(pageHost.ClientSize.Width - Theme.Px(14), 0, Theme.Px(14), pageHost.ClientSize.Height);
             slimBar.BringToFront();
+            stickyFor = null; UpdateSticky();   // (made again at the new width)
         };
         pageHost.Resize += delegate { fit(); };
         fit();
@@ -1294,8 +1302,8 @@ partial class SettingsForm : Form
         if (found.Count == 0) return;
         var c = found.OrderBy(TopOnPage).ElementAt(Math.Min(n, found.Count - 1));
         int top = TopOnPage(c), seen = -content.AutoScrollPosition.Y;
-        if (top >= seen && top + c.Height <= seen + content.ClientSize.Height) return;
-        content.AutoScrollPosition = new Point(0, Math.Max(0, top - Theme.Px(80)));
+        if (top >= seen + StickyCover() && top + c.Height <= seen + content.ClientSize.Height) return;
+        content.AutoScrollPosition = new Point(0, Math.Max(0, top - Theme.Px(80) - StickyCover()));
     }
 
     // Enter in the search box: the next page with a match (or, with matches on this page only, its first one)
@@ -1464,6 +1472,7 @@ partial class SettingsForm : Form
         }
         if (retiring != null && retiring != content) RetireBox(retiring);
         retiring = null;
+        UpdateSticky();
     }
     // A box no longer shown, freed once the click or tick that replaced it is over (it may be one of its own controls')
     void RetireBox(ScrollBox b)
@@ -1998,55 +2007,76 @@ partial class SettingsForm : Form
         string mode = WallMode();
         string playing = PlayingStyle(st);
 
-        // ---- what's playing ----
-        int picW = Theme.Px(256), picH = picW * 9 / 16;
-        var card = new CardPanel { Size = new Size(width, picH + Theme.Px(12)), Location = new Point(x0, y) };
-        var pic = new PictureFrame { ImagePath = playing.Length > 0 ? StillOf(playing) : null, Style = playing.Length > 0 ? playing : null, Location = new Point(Theme.Px(6), Theme.Px(6)), Size = new Size(picW, picH) };
-        card.Controls.Add(pic);
-        int tx = pic.Right + Theme.Px(18);
+        // ---- what's playing: a big preview (over the monitors as Loopscape plays it), its name, Next ----
+        int pad = Theme.Px(6), inner = Theme.Px(Space.L);
+        var card = new CardPanel { Location = new Point(x0, y), Width = width };
+        var stage = Stage(playing, width - 2 * pad);
+        stage.Location = new Point(pad, pad);
+        card.Controls.Add(stage);
         string name = st.ContainsKey("name") && st["name"].Length > 0 ? st["name"] : (playing.Length > 0 ? StyleInfo.Pretty(playing) : "Nothing yet");
-        // (a long name in a wide font, Retro's Doto, wraps onto a second line rather than running off the card)
-        int textW = card.Width - tx - Theme.Px(16);
-        var nm = new Label { Text = name, Font = BigName, ForeColor = Theme.Text, AutoSize = true, MaximumSize = new Size(textW, 0), Location = new Point(tx, Theme.Px(14)), BackColor = Color.Transparent };
-        int nameH = nm.GetPreferredSize(new Size(textW, 0)).Height;
+        int top = stage.Bottom + Theme.Px(Space.M), tx = inner;
+
+        // Next on the right of the name; the shortcut under it
+        var next = Button("Next wallpaper", delegate { Command("next", false, "Loopscape isn't running"); });
+        next.Primary = true;
+        next.Location = new Point(card.Width - inner - next.Width, top);
+        var keys = new Label { Text = "or Win+Alt+N", ForeColor = Theme.Sub, Font = Theme.Small, AutoSize = true, BackColor = Color.Transparent };
+        keys.Location = new Point(next.Right - keys.PreferredWidth, next.Bottom + Theme.Px(Space.XS));
+        int textW = next.Left - tx - Theme.Px(Space.L);
+        // (a long name in a wide font, Retro's Doto, wraps onto a second line rather than running into Next)
+        var nm = new Label { Text = name, Font = BigName, ForeColor = Theme.Text, AutoSize = true, MaximumSize = new Size(textW, 0), Location = new Point(tx, top), BackColor = Color.Transparent };
+        int nameH = nm.GetPreferredSize(new Size(textW, 0)).Height, nameW = nm.GetPreferredSize(new Size(textW, 0)).Width;
+        // its tags, and whether the monitors show its wide version
+        var about = new List<string>();
+        // (not "downloaded", a filter for the grid; "wide" says it once, as the wide version when that's what shows)
+        if (playing.Length > 0 && playing != "rotate") about.AddRange(StyleTags(playing).Where(g => g != "downloaded" && !(stageWide && g == "wide")));
+        if (stageWide) about.Add("wide version");
         var lines = new List<string>();
-        // "One wallpaper" isn't shown: the Rotate switch below already says whether it's rotating
+        if (about.Count > 0) lines.Add(string.Join(" · ", about.ToArray()));
+        // "One wallpaper" isn't shown: the Playlist row below says whether it changes
         if (st.ContainsKey("reason") && st["reason"].Length > 0 && st["reason"] != "One style" && st["reason"] != "One wallpaper") lines.Add(st["reason"]);
         if (st.ContainsKey("next") && st["next"].Length > 0) lines.Add(st["next"]);
         if (st.ContainsKey("state") && st["state"].Length > 0) lines.Add(st["state"]);
         if (loopscapeAway) lines.Add("Loopscape isn't running");
-        var why = new Label { Text = string.Join("\n", lines.ToArray()), Font = Theme.Body, ForeColor = Theme.Sub, AutoSize = true, MaximumSize = new Size(textW, 0), Location = new Point(tx, nm.Top + nameH + Theme.Px(6)), BackColor = Color.Transparent };
-        var next = Button("Next wallpaper", delegate
-        {
-            var r = Command("next", false, "Loopscape isn't running");
-            
-        });
-        next.Primary = true;
-        // taller when the lines about it need the room (a rotation, what's next, paused)
+        var why = new Label { Text = string.Join("\n", lines.ToArray()), Font = Theme.Body, ForeColor = Theme.Sub, AutoSize = true, MaximumSize = new Size(textW, 0), Location = new Point(tx, nm.Top + nameH + Theme.Px(Space.XS)), BackColor = Color.Transparent };
         int textBottom = why.Text.Length > 0 ? why.Top + why.GetPreferredSize(new Size(textW, 0)).Height : nm.Top + nameH;
-        card.Height = Math.Max(card.Height, textBottom + Theme.Px(12) + next.Height + Theme.Px(12));
-        next.Location = new Point(tx, card.Height - next.Height - Theme.Px(12));
-        var keys = new Label { Text = "or Win+Alt+N", ForeColor = Theme.Sub, Font = Theme.Small, AutoSize = true, BackColor = Color.Transparent };
-        keys.Location = new Point(next.Right + Theme.Px(12), next.Top + (next.Height - keys.PreferredHeight) / 2);
-        if (keys.Left + keys.PreferredWidth > card.Width - Theme.Px(8)) keys.Visible = false;   // a narrow window: no room for the hint
-        // Change: down to the grid, which is where a wallpaper is picked (beside the name when it fits on one line)
+
+        // Change (down to the grid, where a wallpaper is picked) and Options (its own, under its tile), beside the
+        // name when they fit on its line
+        var links = new List<TextLink>();
         var change = new TextLink("Change", Theme.Body) { Name = "wall:change", AccessibleName = "Change wallpaper", BackColor = Color.Transparent };
-        int nameW = nm.GetPreferredSize(new Size(textW, 0)).Width;
-        if (nameH <= nm.Font.Height * 3 / 2 && tx + nameW + Theme.Px(Space.M) + change.Width <= card.Width - Theme.Px(Space.L))
+        change.Click += delegate
         {
-            change.Location = new Point(tx + nameW + Theme.Px(Space.M), nm.Top + nameH - change.Height + Theme.Px(1));
-            change.Click += delegate
-            {
-                var head = content.Controls["styles:head"];
-                if (head == null) return;
-                content.GlideTo(TopOnPage(head) - Theme.Px(Space.S));
-                var box = content.Controls["styles:search"];
-                if (box != null) box.Focus();
-            };
-            card.Controls.Add(change);
+            var head = content.Controls["styles:head"];
+            if (head == null) return;
+            content.GlideTo(TopOnPage(head) - Theme.Px(Space.S) - StickyCover());
+            var box = content.Controls["styles:search"];
+            if (box != null) box.Focus();
+        };
+        links.Add(change);
+        if (playing.Length > 0 && playing != "rotate" && HasOptions(playing) && StyleInfo.OnDisk(playing))
+        {
+            var opts = new TextLink("Options", Theme.Body) { Name = "wall:options", AccessibleName = "Options for " + name, BackColor = Color.Transparent };
+            // (a search or tag that hides its tile is cleared: the options open under it)
+            opts.Click += delegate { styleQuery = ""; styleTags.Clear(); stripFor = playing; stripOpened = true; searchIndex = null; focusNext = "strip:close"; RebuildSoon(); };
+            links.Add(opts);
         }
+        int lx = tx + nameW + Theme.Px(Space.M);
+        if (nameH <= nm.Font.Height * 3 / 2)
+            foreach (var l in links)
+            {
+                if (lx + l.Width > next.Left - Theme.Px(Space.M)) break;
+                l.Location = new Point(lx, nm.Top + nameH - l.Height + Theme.Px(1));
+                card.Controls.Add(l);
+                lx += l.Width + Theme.Px(Space.M);
+            }
+        if (keys.Left < lx || keys.Left < tx + Theme.Px(40)) keys.Visible = false;   // a narrow window: no room for the hint
+        card.Height = Math.Max(textBottom, keys.Visible ? keys.Bottom : next.Bottom) + Theme.Px(Space.L);
         card.Controls.Add(nm); card.Controls.Add(why); card.Controls.Add(next); card.Controls.Add(keys);
         content.Controls.Add(card);
+        // the slim bar over the page's top once the preview has scrolled away (UpdateSticky)
+        content.StickyAfter = card.Top + stage.Bottom - Theme.Px(24);
+        content.StickyInfo = new[] { name, playing.Length > 0 ? StillOf(playing) : null, playing.Length > 0 ? playing : null };
         y = card.Bottom + Theme.Px(10);
 
         // a playlist, or keep playing the one style on now (Off)
@@ -2056,6 +2086,118 @@ partial class SettingsForm : Form
         BuildMonitors();
 
         BuildStyles(mode, playing);
+    }
+
+    // The big preview of what's playing, w wide: with more than one monitor, laid out as they are and showing what
+    // each plays (extended: the one picture over them all, its wide version when there is one); else the picture
+    // alone, 16:9. Never taller than a third or so of a usual window. stageWide: the wide version is shown.
+    bool stageWide;
+    Control Stage(string playing, int w)
+    {
+        stageWide = false;
+        int maxH = Theme.Px(340), minH = Theme.Px(170);
+        var monitors = MonitorList();
+        if (monitors.Count > 1 && playing.Length > 0)
+        {
+            int l = monitors.Min(m => m[0]), t = monitors.Min(m => m[1]), r = monitors.Max(m => m[0] + m[2]), b = monitors.Max(m => m[1] + m[3]);
+            int h = Math.Max(minH, Math.Min(maxH, (int)((w - Theme.Px(24)) * (float)(b - t) / (r - l)) + Theme.Px(24)));
+            var map = new MonitorMap { Stage = true, Monitors = monitors, TabStop = false, Size = new Size(w, h), AccessibleRole = AccessibleRole.Graphic };
+            string still = playing == "rotate" ? "" : playing;
+            if (Spanning(ini))
+            {
+                string pano = still.Length == 0 ? null : PanoramaStill(still, r - l, b - t);
+                stageWide = pano != null;
+                map.SpanWhole = ShownWholeEach(still, pano);
+                map.SpanPicture = still.Length == 0 ? null : (pano ?? StillOf(still));
+                map.AccessibleName = "Wallpaper over " + monitors.Count + " monitors";
+            }
+            else
+            {
+                map.Pictures = ShownOnMonitors(monitors.Count, still).Select(v => string.IsNullOrEmpty(v) ? null : StillOf(v)).ToArray();
+                map.AccessibleName = "Wallpaper on " + monitors.Count + " monitors";
+            }
+            return map;
+        }
+        return new PictureFrame
+        {
+            Large = true, ImagePath = playing.Length > 0 ? StillOf(playing) : null, Style = playing.Length > 0 ? playing : null,
+            Size = new Size(w, Math.Max(minH, Math.Min(maxH, w * 9 / 16))), AccessibleName = "Wallpaper", AccessibleRole = AccessibleRole.Graphic,
+        };
+    }
+
+    // What each monitor shows: what it plays now (Loopscape says: wallscreens.txt, screens=), else what's picked for
+    // it (monitorN=: same, different or a wallpaper), the main one's for "same" and "different"
+    string[] ShownOnMonitors(int count, string main)
+    {
+        var sc = Files.ReadPairs(Path.Combine(Files.State, "wallscreens.txt"));
+        string v;
+        string[] screens = sc.TryGetValue("screens", out v) ? v.Split(',') : new string[0];
+        var shown = new string[count];
+        for (int i = 0; i < count; i++)
+        {
+            if (i < screens.Length && screens[i].Length > 0) shown[i] = screens[i] == "loop" ? "gradient" : screens[i];
+            else if (i == 0) shown[i] = main;
+            else
+            {
+                string pick = IniValue("monitor" + (i + 1), "same").ToLowerInvariant();
+                shown[i] = pick == "same" || pick == "different" ? main : pick;
+            }
+        }
+        return shown;
+    }
+
+    // ---- the Wallpaper page's slim bar: over the top of the page once its big preview has scrolled out of view ----
+    StickyBar sticky;
+    string stickyFor;
+    // a wheel turn over it (passed up from its controls) scrolls the page under it
+    class StickyBar : Panel
+    {
+        public Action<int> Wheel;
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == 0x020A && Wheel != null) { Wheel((short)((long)m.WParam >> 16)); m.Result = IntPtr.Zero; return; }
+            base.WndProc(ref m);
+        }
+    }
+    // how much of the page's top it covers, on a page that has it (scrolling something into view keeps it below)
+    int StickyCover() { return content != null && content.StickyAfter >= 0 ? Theme.Px(68) : 0; }   // what it was made for (made again when that changes)
+    void UpdateSticky()
+    {
+        if (sticky == null || content == null || content.IsDisposed) return;
+        var c = content;
+        bool show = c.StickyAfter >= 0 && c.StickyInfo != null && c.Offset > c.StickyAfter;
+        if (show)
+        {
+            string key = string.Join("|", c.StickyInfo) + "|" + width + "|" + x0 + "|" + pageHost.ClientSize.Width;
+            if (key != stickyFor) { MakeSticky(c.StickyInfo); stickyFor = key; }
+        }
+        if (sticky.Visible != show) sticky.Visible = show;
+        // (over the page: a new page box comes in on top of it)
+        if (show && pageHost.Controls.GetChildIndex(sticky) > pageHost.Controls.GetChildIndex(content)) { sticky.BringToFront(); slimBar.BringToFront(); }
+    }
+    void MakeSticky(string[] info)
+    {
+        foreach (var k in sticky.Controls.Cast<Control>().ToList()) k.Dispose();
+        int h = Theme.Px(56);
+        sticky.Bounds = new Rectangle(0, 0, pageHost.ClientSize.Width - Theme.Px(14), h + Theme.Px(12));
+        var card = new CardPanel { Location = new Point(x0, Theme.Px(6)), Size = new Size(width, h) };
+        int ph = h - Theme.Px(12);
+        var pic = new PictureFrame { ImagePath = info[1], Style = info[2], Location = new Point(Theme.Px(6), Theme.Px(6)), Size = new Size(ph * 16 / 9, ph) };
+        var next = Button("Next wallpaper", delegate { Command("next", false, "Loopscape isn't running"); });
+        next.Name = "sticky:next";
+        next.Primary = true;
+        next.OnCard = true;
+        next.Location = new Point(card.Width - Theme.Px(Space.M) - next.Width, (h - next.Height) / 2);
+        int tx = pic.Right + Theme.Px(Space.M);
+        var nm = new Label { Text = info[0], Font = Theme.Body, ForeColor = Theme.Text, UseMnemonic = false, AutoEllipsis = true, AutoSize = false, BackColor = Color.Transparent,
+                             Location = new Point(tx, Theme.Px(9)), Size = new Size(Math.Max(Theme.Px(40), next.Left - tx - Theme.Px(Space.M)), Theme.Px(20)) };
+        var sub = new Label { Text = "Playing · back to top", Font = Theme.Small, ForeColor = Theme.Sub, AutoSize = false, BackColor = Color.Transparent,
+                              Location = new Point(tx, nm.Bottom + Theme.Px(2)), Size = nm.Size };
+        // the picture and its name go back up to the big preview
+        foreach (Control k in new Control[] { card, pic, nm, sub }) { k.Cursor = Theme.Hand; k.Click += delegate { content.GlideTo(0); }; }
+        card.Controls.Add(pic); card.Controls.Add(nm); card.Controls.Add(sub); card.Controls.Add(next);
+        sticky.Controls.Add(card);
+        // (a wheel turn over it scrolls the page under it)
     }
 
     // ---- monitors (on the Wallpaper page, with more than one) ----
@@ -2685,13 +2827,15 @@ partial class SettingsForm : Form
     {
         public string ImagePath;
         public string Style;   // no still on this PC: the style's preview's first frame, as the tiles show
-        public PictureFrame() { SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.SupportsTransparentBackColor, true); BackColor = Color.Transparent; }
+        public bool Large;     // the big preview: a sharper picture (Thumbs' large ones)
+        public PictureFrame() { SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.SupportsTransparentBackColor, true); BackColor = Color.Transparent; TabStop = false; }
         protected override void OnPaint(PaintEventArgs e)
         {
             Theme.Smooth(e.Graphics);
-            Image img = Thumbs.Get(ImagePath);
+            // (large: the small one meanwhile, so it isn't blank while the big one loads)
+            Image img = Large ? (Thumbs.Get(ImagePath, true) ?? Thumbs.Get(ImagePath)) : Thumbs.Get(ImagePath);
             if (img == null && Style != null && Previews.Has(Style)) img = Previews.First(Style);
-            Thumbs.DrawCover(e.Graphics, img, new Rectangle(0, 0, Width - 1, Height - 1), Theme.Px(6), 255);
+            Thumbs.DrawCover(e.Graphics, img, new Rectangle(0, 0, Width - 1, Height - 1), Theme.Px(Large ? 8 : 6), 255);
         }
     }
 
@@ -3083,9 +3227,9 @@ partial class SettingsForm : Form
         var c = ActiveControl;
         if (c == null || unchecked(Environment.TickCount - keyMoved) > 400 || !content.Contains(c)) return;
         for (var p = c.Parent; p != null && p != content; p = p.Parent) if (p is RowPanel) { c = p; break; }   // (its whole row)
-        int top = TopOnPage(c), at = -content.AutoScrollPosition.Y, room = Theme.Px(12);
+        int top = TopOnPage(c), at = -content.AutoScrollPosition.Y, room = Theme.Px(12), cover = StickyCover();
         int view = top - at;   // (where it is in the view)
-        if (view < room) { content.StopGlide(); content.AutoScrollPosition = new Point(0, Math.Max(0, top - room)); }
+        if (view < room + cover) { content.StopGlide(); content.AutoScrollPosition = new Point(0, Math.Max(0, top - room - cover)); }
         else if (view + c.Height + room > content.ClientSize.Height) { content.StopGlide(); content.AutoScrollPosition = new Point(0, top + c.Height + room - content.ClientSize.Height); }
     }
 
@@ -3098,7 +3242,7 @@ partial class SettingsForm : Form
             content.StopGlide();
             int at = -content.AutoScrollPosition.Y;
             int below = band.Bottom + Theme.Px(12) - content.ClientSize.Height;
-            int above = band.Top - Theme.Px(12);   // (above the view: the page scrolls up to it)
+            int above = band.Top - Theme.Px(12) - StickyCover();   // (above the view: the page scrolls up to it)
             if (above < 0) content.AutoScrollPosition = new Point(0, Math.Max(0, at + above));
             else if (below > 0) content.AutoScrollPosition = new Point(0, at + below);
         });

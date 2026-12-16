@@ -97,6 +97,11 @@ partial class SettingsForm
         public int Picked = -1;               // the monitor picked (-1: none, while spanning)
         public bool All;                      // all of them picked as one (extended)
         public Action<int> Pick;
+        public bool Stage;                    // the Wallpaper page's big preview: large pictures, less margin, small numbers in a corner
+        // (large: the small one meanwhile, so it isn't blank while the big one loads)
+        // (and only with few pictures: the large ones kept are few)
+        Image Pic(string p) { return Stage && LargeOk() ? (Thumbs.Get(p, true) ?? Thumbs.Get(p)) : Thumbs.Get(p); }
+        bool LargeOk() { return SpanPicture != null || Pictures == null || Pictures.Where(x => x != null).Distinct().Count() <= 3; }
         Rectangle[] boxes;
         // a fade from what the monitors showed before (as the wallpaper fades: Loopscape's wallscreens.txt)
         string[] fromPictures; string fromSpan; bool fromSpanWhole;
@@ -124,10 +129,10 @@ partial class SettingsForm
         void DrawPicture(Graphics g, int i, Rectangle union, string[] pictures, string spanPicture, bool spanWhole, int alpha)
         {
             var r = boxes[i];
-            Image span = spanPicture != null && !spanWhole ? Thumbs.Get(spanPicture) : null;
+            Image span = spanPicture != null && !spanWhole ? Pic(spanPicture) : null;
             if (span == null)
             {
-                Thumbs.DrawCover(g, Thumbs.Get(spanPicture ?? (pictures != null && i < pictures.Length ? pictures[i] : null)), r, Theme.Px(4), alpha);
+                Thumbs.DrawCover(g, Pic(spanPicture ?? (pictures != null && i < pictures.Length ? pictures[i] : null)), r, Theme.Px(4), alpha);
                 return;
             }
             using (var clip = Theme.Round(r, Theme.Px(4)))
@@ -148,7 +153,7 @@ partial class SettingsForm
         {
             int l = Monitors.Min(m => m[0]), t = Monitors.Min(m => m[1]);
             int r = Monitors.Max(m => m[0] + m[2]), b = Monitors.Max(m => m[1] + m[3]);
-            int pad = Theme.Px(28);
+            int pad = Theme.Px(Stage ? 12 : 28);
             float f = Math.Min((Width - 2f * pad) / (r - l), (Height - 2f * pad) / (b - t));
             int ox = (int)((Width - (r - l) * f) / 2), oy = (int)((Height - (b - t) * f) / 2);
             int gap = Theme.Px(3);   // (a hair between monitors that touch, as in Windows' own)
@@ -207,10 +212,11 @@ partial class SettingsForm
                 using (var pen = new Pen(i == Picked ? Theme.Accent : Color.FromArgb(70, 255, 255, 255), Theme.Px(i == Picked ? 3 : 1))) g.DrawPath(pen, p);   // (all of them: one outline, below)
                 // its number, as in Windows' own
                 string n = (i + 1).ToString();
-                int d = Theme.Px(34);
-                var c = new Rectangle(r.X + (r.Width - d) / 2, r.Y + (r.Height - d) / 2, d, d);
+                int d = Theme.Px(Stage ? 22 : 34);
+                // (the big preview: a small one in the corner, so the picture shows)
+                var c = Stage ? new Rectangle(r.X + Theme.Px(8), r.Y + Theme.Px(8), d, d) : new Rectangle(r.X + (r.Width - d) / 2, r.Y + (r.Height - d) / 2, d, d);
                 using (var b = new SolidBrush(Color.FromArgb(picked ? 230 : 170, picked ? Theme.Accent : Color.FromArgb(14, 15, 19)))) g.FillEllipse(b, c);
-                DrawCentred(g, n, Theme.Head, c, picked ? Theme.OnAccent : Theme.Text);
+                DrawCentred(g, n, Stage ? Theme.Small : Theme.Head, c, picked ? Theme.OnAccent : Theme.Text);
             }
             if (All)
                 using (var p = Theme.Round(Rectangle.Inflate(union, Theme.Px(2), Theme.Px(2)), Theme.Px(6)))
