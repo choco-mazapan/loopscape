@@ -429,7 +429,7 @@ partial class SettingsForm : Form
     string[] Watched()
     {
         return watched ?? (watched = new[] {
-            Files.Inc, Files.Ini, Path.Combine(Files.State, "wallstatus.txt"), Path.Combine(Files.State, "updatestatus.txt"),
+            Files.Inc, Files.Ini, Path.Combine(Files.State, "wallstatus.txt"), Path.Combine(Files.State, "wallscreens.txt"), Path.Combine(Files.State, "updatestatus.txt"),
             Path.Combine(Files.State, "weathernow.txt"), Path.Combine(Files.State, "weatherdns.txt"),
             Path.Combine(Files.Res, "Profile1.ini"), Path.Combine(Files.Res, "Profile2.ini"), Path.Combine(Files.Res, "Profile3.ini"),
             Path.Combine(Files.Res, "ColorSets.txt"), Path.Combine(Files.Colors, "colors.txt"), Files.Styles });
@@ -869,7 +869,7 @@ partial class SettingsForm : Form
         if (page != name) { SaveSpeeds(); askRow = 0; askKind = askText = null; codeFor = NoCode; codeText = codeFrom = null; entryFor = entryText = entryFrom = null; styleAskKind = styleAskId = null; }
         bool other = page != name;
         page = name;
-        foreach (var kv in navs) { ((NavButton)kv.Value).Current = kv.Key == (name == "Playlists" ? "Wallpaper" : name); kv.Value.Invalidate(); }
+        foreach (var kv in navs) { ((NavButton)kv.Value).Current = kv.Key == (name == "Playlists" || name == "Monitors" ? "Wallpaper" : name); kv.Value.Invalidate(); }
         Rebuild(other);
     }
 
@@ -973,7 +973,8 @@ partial class SettingsForm : Form
             case "Look": BuildLook(); break;
             case "Profiles": BuildProfiles(); break;
             case "About": BuildAbout(); break;
-            case "Playlists": BuildPlaylists(); break;   // (opened from the Wallpaper page, not in the sidebar)
+            case "Playlists": BuildPlaylists(); break;   // (these two are opened from the Wallpaper page, not the sidebar)
+            case "Monitors": BuildMonitorSetup(); break;
         }
     }
 
@@ -1351,23 +1352,9 @@ partial class SettingsForm : Form
         Heading("Monitors");
         string span = IniValue("spanMonitors", "false").ToLowerInvariant();
         bool spanning = span == "true" || span == "1" || span == "yes";
-        Setting("spanMonitors", "Span across monitors", null, new[] { "true", "On", "false", "Off" },
+        Setting("spanMonitors", "Extend wallpaper", null, new[] { "true", "On", "false", "Off" },
                 () => spanning ? "true" : "false", v => Set("ini", "spanMonitors", v), null);
-        var styles = new List<string>();
-        foreach (string s in StyleInfo.Day.Concat(StyleInfo.Night).Concat(StyleInfo.Yours()).Concat(new[] { "gradient" }))
-            if (StyleInfo.OnDisk(s) && !styles.Contains(s)) styles.Add(s);
-        for (int i = 1; i < monitors.Count && i < 9; i++)
-        {
-            string key = "monitor" + (i + 1);
-            string cur = IniValue(key, "same").ToLowerInvariant();
-            var opts = new List<string> { "same", "Same as main", "different", "Different from main" };
-            foreach (string s in styles) { opts.Add(s); opts.Add(StyleInfo.Pretty(s)); }
-            // a style picked earlier that isn't on this PC now (it plays once downloaded)
-            if (cur != "same" && cur != "different" && !styles.Contains(cur)) { opts.Add(cur); opts.Add(StyleInfo.Pretty(cur)); }
-            string k = key;
-            Setting(k, "Monitor " + (i + 1), monitors[i][2] + " × " + monitors[i][3], opts.ToArray(), () => cur,
-                    v => Set("ini", k, v), spanning ? "Span across monitors is on" : null);
-        }
+        MonitorsRow(monitors, spanning);   // (what each monitor shows: the Monitor setup page)
     }
 
     // ================= Styles (on the Wallpaper page) =================
@@ -1986,11 +1973,12 @@ partial class SettingsForm : Form
         return null;
     }
 
-    void ShowMenu(DarkMenu m, Control under)
+    void ShowMenu(DarkMenu m, Control under) { ShowMenuAt(m, under, new Point(0, under.Height)); }
+    void ShowMenuAt(DarkMenu m, Control under, Point at)
     {
         modal++;
         m.Closed += delegate { modal--; };
-        m.Show(under, new Point(0, under.Height));
+        m.Show(under, at);
     }
 
     void EditChip(string[] colors, int k)

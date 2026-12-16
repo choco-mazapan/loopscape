@@ -1045,7 +1045,7 @@ static class Thumbs
     // Draws img to fill r (cropped to its shape), rounded
     // grey: in shades of grey (a style left out of the rotation). Each faded/grey look's drawing settings are made once.
     static readonly Dictionary<int, ImageAttributes> looks = new Dictionary<int, ImageAttributes>();
-    static ImageAttributes Look(int alpha, bool grey)
+    public static ImageAttributes Look(int alpha, bool grey)
     {
         int k = alpha * 2 + (grey ? 1 : 0);
         ImageAttributes ia;

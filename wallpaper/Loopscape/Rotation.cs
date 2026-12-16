@@ -475,9 +475,40 @@ static partial class Loopscape
                 wideAt = DateTime.Now;
             }
             text += wideLine;
+            PublishScreens(0, false);
+            if (wideStillsMade > 0) text += "pictures=" + wideStillsMade + "\r\n";   // (panorama pictures made: Mpv.cs)
             if (text == lastStatus) return;
             File.WriteAllText(Path.Combine(State, "wallstatus.txt"), text);
             lastStatus = text;
+            statusError = null;
+        }
+        catch (Exception e)
+        {
+            // (said once, not on every pass: the widgets and the settings window go by this file)
+            if (statusError != e.Message) Log("status: " + e.GetType().Name + ": " + e.Message + " " + (e.StackTrace ?? "").Replace("\r\n", " | "));
+            statusError = e.Message;
+        }
+    }
+    static string statusError;
+
+    // wallscreens.txt: what each monitor's player shows, in Players' order (screens=), for the settings window's monitor
+    // setup, and how long the fade to it lasts (fade=, ms; 0: a cut). Written as a crossfade starts, so the settings
+    // window's map fades with the wallpaper; else when it changed.
+    static readonly object screensGate = new object();
+    static string lastScreens;
+    static void PublishScreens(int fadeMs, bool always)
+    {
+        try
+        {
+            lock (screensGate)
+            {
+                var shown = new List<string>();
+                foreach (var p in Players.ToArray()) shown.Add(string.IsNullOrEmpty(p.Playing) ? "" : StyleName(p.Playing));
+                string list = string.Join(",", shown.ToArray());
+                if (!always && list == lastScreens) return;
+                lastScreens = list;
+                File.WriteAllText(Path.Combine(State, "wallscreens.txt"), "screens=" + list + "\r\nfade=" + Math.Max(0, fadeMs) + "\r\n");
+            }
         }
         catch { }
     }

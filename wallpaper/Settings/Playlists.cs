@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
@@ -338,12 +338,18 @@ partial class SettingsForm
             else PlayPlaylist(int.Parse(v));
             RebuildSoon();
         };
-        Row("Playlist", "Right-click a style to skip it", c, null);
-        if (!File.Exists(Files.Inc)) return;   // (no widgets, no Settings.inc: nowhere to keep playlists)
+        if (!File.Exists(Files.Inc)) { Row("Playlist", null, c, null); return; }   // (no widgets, no Settings.inc: nowhere to keep playlists)
+        // the dropdown, and Edit beside it (the Playlists page)
         var open = Button("Edit", delegate { playlistEdit = 0; ForgetPlaylistAsks(); ShowPage("Playlists"); });
         open.Name = "btn:Wallpaper:Playlists";
         open.AccessibleName = "Edit playlists";
-        int count = Playlists().Count;
-        Row("Playlists", count == 0 ? null : count + " of your own", open, null);
+        c.AccessibleName = "Playlist";
+        int gap = Theme.Px(8), hh = Math.Max(c.Height, open.Height);
+        var box = new Panel { BackColor = Theme.Back, Size = new Size(c.Width + gap + open.Width, hh) };
+        c.Location = new Point(0, (hh - c.Height) / 2);
+        open.Location = new Point(c.Width + gap, (hh - open.Height) / 2);
+        box.Controls.Add(c);
+        box.Controls.Add(open);
+        Row("Playlist", null, box, null);
     }
 }
