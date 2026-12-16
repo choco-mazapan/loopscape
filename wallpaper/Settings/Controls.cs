@@ -1315,7 +1315,9 @@ class PadBox : TextBox
         {
             var r = (RECT)System.Runtime.InteropServices.Marshal.PtrToStructure(m.LParam, typeof(RECT));
             int line = Math.Min(LineHeight, r.Bottom - r.Top - 2);
-            int top = r.Top + (r.Bottom - r.Top - line) / 2;
+            // (a pixel lower than the middle of the line: capitals and small letters then sit about evenly about the
+            // box's middle, which reads as centred; the line's own middle leaves the capitals high)
+            int top = r.Top + (r.Bottom - r.Top - line) / 2 + Theme.Px(1);
             r.Left += Theme.Px(7); r.Right -= Theme.Px(7);
             r.Top = top; r.Bottom = top + line;
             System.Runtime.InteropServices.Marshal.StructureToPtr(r, m.LParam, false);
@@ -1333,8 +1335,10 @@ class PadBox : TextBox
             PaintFrame();
     }
 
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
     void PaintFrame()
     {
+        if (!IsWindowVisible(Handle)) return;   // (its page's drawing is paused, as while the sidebar slides)
         IntPtr dc = GetWindowDC(Handle);
         if (dc == IntPtr.Zero) return;
         try

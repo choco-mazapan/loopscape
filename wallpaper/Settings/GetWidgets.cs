@@ -183,7 +183,7 @@ partial class SettingsForm
         navs.Clear();
         searchIndex = null;
         BuildSide();
-        foreach (var kv in navs) ((NavButton)kv.Value).Current = kv.Key == page;
+        foreach (var kv in navs) ((NavButton)kv.Value).Current = kv.Key == NavOf(page);
         side.ResumeLayout();
     }
 }

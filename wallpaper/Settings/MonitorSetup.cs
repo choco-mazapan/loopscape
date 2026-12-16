@@ -55,6 +55,31 @@ partial class SettingsForm
     // The map: monitors where Windows puts them, scaled to fit
     class MonitorMap : Drawn
     {
+        // text centred by the shape of its letters (a font's line box has room above and below them, so text
+        // centred by it sits low or high in a circle)
+        static void DrawCentred(Graphics g, string text, Font font, Rectangle box, Color color)
+        {
+            try
+            {
+                using (var path = new System.Drawing.Drawing2D.GraphicsPath())
+                {
+                    float em = font.SizeInPoints * g.DpiY / 72f;
+                    path.AddString(text, font.FontFamily, (int)font.Style, em, PointF.Empty, StringFormat.GenericTypographic);
+                    var ink = path.GetBounds();
+                    using (var m = new System.Drawing.Drawing2D.Matrix())
+                    {
+                        m.Translate(box.X + box.Width / 2f - (ink.X + ink.Width / 2f), box.Y + box.Height / 2f - (ink.Y + ink.Height / 2f));
+                        path.Transform(m);
+                    }
+                    var was = g.SmoothingMode;
+                    g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                    using (var b = new SolidBrush(color)) g.FillPath(b, path);
+                    g.SmoothingMode = was;
+                }
+            }
+            catch { TextRenderer.DrawText(g, text, font, box, color, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix); }
+        }
+
         public List<int[]> Monitors;          // { x, y, width, height, primary } in Loopscape's order
         public string[] Pictures;             // each monitor's picture (not spanning)
         public string SpanPicture;            // the one picture over all of them (spanning), or null
@@ -175,7 +200,7 @@ partial class SettingsForm
                 int d = Theme.Px(34);
                 var c = new Rectangle(r.X + (r.Width - d) / 2, r.Y + (r.Height - d) / 2, d, d);
                 using (var b = new SolidBrush(Color.FromArgb(picked ? 230 : 170, picked ? Theme.Accent : Color.FromArgb(14, 15, 19)))) g.FillEllipse(b, c);
-                TextRenderer.DrawText(g, n, Theme.Head, c, picked ? Theme.OnAccent : Theme.Text, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+                DrawCentred(g, n, Theme.Head, c, picked ? Theme.OnAccent : Theme.Text);
             }
             if (All)
                 using (var p = Theme.Round(Rectangle.Inflate(union, Theme.Px(2), Theme.Px(2)), Theme.Px(6)))

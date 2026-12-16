@@ -91,13 +91,13 @@ static class StyleInfo
         { "nebula", new[] { "space" } }, { "rings", new[] { "space" } }, { "eclipse", new[] { "space" } },
         { "lake", new[] { "water" } }, { "shore", new[] { "water" } }, { "deepsea", new[] { "water" } } };
     // The tags offered as pills, in this order (status tags last)
-    public static readonly string[] TagOrder = { "day", "night", "postcard", "rainy", "space", "water", "clouds", "retro", "pixel", "riso", "halftone", "custom", "downloaded", "not downloaded" };
+    public static readonly string[] TagOrder = { "light", "dark", "postcard", "rainy", "space", "water", "clouds", "retro", "pixel", "riso", "halftone", "custom", "downloaded", "not downloaded" };
     // A style's own tags (not the ones about this PC)
     public static List<string> LookTags(string s)
     {
         var t = new List<string>();
-        if (Array.IndexOf(Day, s) >= 0 || s == "gradient") t.Add("day");
-        if (Array.IndexOf(Night, s) >= 0) t.Add("night");
+        if (Array.IndexOf(Day, s) >= 0 || s == "gradient") t.Add("light");
+        if (Array.IndexOf(Night, s) >= 0) t.Add("dark");
         if (s.StartsWith("postcard", StringComparison.OrdinalIgnoreCase)) t.Add("postcard");
         string[] l;
         if (looks.TryGetValue(s, out l)) t.AddRange(l);
@@ -757,6 +757,43 @@ partial class SettingsForm : Form
 
     // Built for the width it ends at: narrow (icons alone, the search box an icon too) or wide. Everything keeps its
     // place in both, so the slide between them (ToggleSide) moves nothing but the right edge.
+    AppMark sideMark;   // the app's icon, atop the narrow sidebar (where the wide one has the name)
+    // The app's own icon (pixel art: scaled without smoothing), from the exe at the size closest above
+    class AppMark : Drawn
+    {
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        static extern uint PrivateExtractIcons(string file, int index, int cx, int cy, IntPtr[] icons, int[] ids, uint n, uint flags);
+        [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr h);
+        Bitmap pic;
+        public AppMark() { Cursor = Cursors.Default; TabStop = false; }
+        Bitmap Pic()
+        {
+            if (pic != null) return pic;
+            int want = Width <= 32 ? 32 : Width <= 64 ? 64 : 256;
+            var hs = new IntPtr[1]; var ids = new int[1];
+            try
+            {
+                if (PrivateExtractIcons(Application.ExecutablePath, 0, want, want, hs, ids, 1, 0) == 1 && hs[0] != IntPtr.Zero)
+                {
+                    using (var ic = Icon.FromHandle(hs[0])) pic = ic.ToBitmap();
+                    DestroyIcon(hs[0]);
+                }
+            }
+            catch { }
+            return pic;
+        }
+        protected override void OnSizeChanged(EventArgs e) { if (pic != null) { pic.Dispose(); pic = null; } base.OnSizeChanged(e); }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var p = Pic();
+            if (p == null) return;
+            e.Graphics.InterpolationMode = InterpolationMode.NearestNeighbor;
+            e.Graphics.PixelOffsetMode = PixelOffsetMode.Half;
+            e.Graphics.DrawImage(p, new Rectangle(0, 0, Width, Height));
+        }
+        protected override void Dispose(bool disposing) { if (disposing && pic != null) pic.Dispose(); base.Dispose(disposing); }
+    }
+
     void BuildSide()
     {
         sideTips.RemoveAll();
@@ -773,6 +810,9 @@ partial class SettingsForm : Form
         {
             logo = null;
             searchBox = null;
+            sideMark = new AppMark { Name = "side:mark" };
+            sideTips.SetToolTip(sideMark, "Loopscape");
+            side.Controls.Add(sideMark);
             searchButton = new NavButton("Search settings") { Name = "nav:search", IconName = "search", IconOnly = true };
             searchButton.Click += delegate { WidenToSearch(); };
             sideTips.SetToolTip(searchButton, "Search  (Ctrl+F)");
@@ -781,6 +821,7 @@ partial class SettingsForm : Form
         else
         {
             searchButton = null;
+            sideMark = null;
             logo = new AnimatedLogo
             {
                 Font = Theme.Logo, BackColor = Theme.Side,
@@ -833,6 +874,7 @@ partial class SettingsForm : Form
         int pad = Theme.Px(8), rowH = Theme.Px(36);
         float open = Math.Max(0f, Math.Min(1f, (w - NarrowWidth) / (float)(WideWidth - NarrowWidth)));
         if (logo != null) logo.Bounds = new Rectangle(Theme.Px(22), Theme.Px(28), WideWidth - Theme.Px(30), Theme.Px(52));
+        if (sideMark != null) { int d = Theme.Px(32); sideMark.Bounds = new Rectangle((NarrowWidth - d) / 2, Theme.Px(38), d, d); }
         sideToggle.Bounds = new Rectangle(pad, Theme.Px(84), w - 2 * pad, rowH);
         int y = sideToggle.Bottom + Theme.Px(6);
         if (searchBox != null) searchBox.Bounds = new Rectangle(pad + Theme.Px(2), y, Math.Max(Theme.Px(36), w - 2 * pad - Theme.Px(4)), Theme.Px(32));
@@ -866,8 +908,10 @@ partial class SettingsForm : Form
         ToggleSide(delegate { if (searchBox != null) { searchBox.Focus(); searchBox.SelectAll(); } });
     }
 
-    // Narrow <-> wide: the sidebar slides (a fifth of a second, easing in and out), the page's right-hand controls
-    // riding along with its edge; the page is laid out again once it's there. then: run after.
+    // Narrow <-> wide: the sidebar slides (a fifth of a second, easing in and out). What moves is a picture: a cover
+    // over the window shows the wide sidebar cut at the moving edge and the page riding along with it, while the real
+    // controls are put in their new places underneath, out of sight; then the cover goes in one go. (Moving the real
+    // controls each frame tears: each draws itself at its own moment.) then: run after.
     readonly System.Windows.Forms.Timer sideSlide = new System.Windows.Forms.Timer { Interval = 10 };
     bool sliding;
     void ToggleSide() { ToggleSide(null); }
@@ -876,20 +920,60 @@ partial class SettingsForm : Form
         if (sliding) return;
         bool toNarrow = !sideNarrow;
         Theme.SavePref("sidebar.txt", toNarrow ? "narrow" : "wide");
-        // (the slide shows the wide sidebar's controls, cut by the edge; the narrow ones are put in at the end)
-        if (sideNarrow)
-        {
-            sideNarrow = false;
-            bool f = Freeze(side);
-            try { RedoSide(); }
-            finally { if (f) SendMessage(side.Handle, 0x000B, (IntPtr)1, IntPtr.Zero); }
-        }
-        foreach (var kv in navs) ((NavButton)kv.Value).IconOnly = false;
-        sideToggle.IconOnly = false;
-        sideToggle.Focus();
-        side.Refresh();
+        content.StopGlide();
         int from = side.Width, to = toNarrow ? NarrowWidth : WideWidth;
-        AnchorPage();
+        SlideCover cover = null;
+        try
+        {
+            if (WindowState != FormWindowState.Minimized && Visible && ClientSize.Width > 0 && ClientSize.Height > 0)
+            {
+                var shot = ClientShot();
+                if (shot != null)
+                {
+                    cover = new SlideCover(shot, pageHost.Top, pageHost.Bottom, from, ClientSize) { Bounds = ClientRectangle };
+                    cover.Side = cover.CutSide(from);   // (the sidebar as it is: shown until the wide one's picture is in)
+                    Controls.Add(cover);
+                    cover.BringToFront();
+                    cover.Refresh();
+                }
+            }
+        }
+        catch { if (cover != null) { cover.Dispose(); cover = null; } }
+        // underneath: the sidebar and page in their new places
+        Action finish = null;
+        try
+        {
+            if (cover != null && !toNarrow)
+            {
+                // (the wide sidebar, drawn into a picture for the cover: before its drawing is paused)
+                sideNarrow = false;
+                side.Width = WideWidth;   // (first: the rows are laid out for the sidebar's width)
+                RedoSide();
+                try { var pic = SidePicture(); var was = cover.Side; cover.Side = pic; if (was != null) was.Dispose(); } catch { }
+            }
+            Freeze(side); Freeze(pageHost);
+            sideNarrow = toNarrow;
+            side.Width = to;
+            RedoSide();
+            PerformLayout();
+            Rebuild();
+        }
+        catch
+        {
+            // (whatever went wrong: the window is shown again as it now is, not left covered)
+            if (cover != null) cover.Side = null;
+        }
+        finish = () =>
+        {
+            sliding = false;
+            SendMessage(side.Handle, 0x000B, (IntPtr)1, IntPtr.Zero);
+            SendMessage(pageHost.Handle, 0x000B, (IntPtr)1, IntPtr.Zero);
+            if (cover != null) { Controls.Remove(cover); cover.Dispose(); }
+            Redraw(this);
+            if (sideToggle != null) sideToggle.Focus();
+            if (then != null) then();
+        };
+        if (cover == null || cover.Side == null) { finish(); return; }
         var clock = Stopwatch.StartNew();
         const double ms = 200;
         sliding = true;
@@ -898,44 +982,89 @@ partial class SettingsForm : Form
         {
             double t = Math.Min(1, clock.ElapsedMilliseconds / ms);
             double e = t < 0.5 ? 4 * t * t * t : 1 - Math.Pow(-2 * t + 2, 3) / 2;   // ease in and out
-            int w = (int)Math.Round(from + (to - from) * e);
-            side.SuspendLayout();
-            LayoutSide(w);
-            side.ResumeLayout(false);
-            side.Width = w;
-            side.Update();
-            content.Update();
+            cover.Edge = (int)Math.Round(from + (to - from) * e);
+            cover.Refresh();
             if (t < 1) return;
             sideSlide.Stop();
             sideSlide.Tick -= tick;
-            sliding = false;
-            sideNarrow = toNarrow;
-            bool frozen = Freeze(side);
-            try { RedoSide(); }
-            finally { if (frozen) { SendMessage(side.Handle, 0x000B, (IntPtr)1, IntPtr.Zero); Redraw(side); } }
-            if (sideToggle != null) sideToggle.Focus();
-            Rebuild();   // (the page at its new width, in one go)
-            if (then != null) then();
+            finish();
         };
         sideSlide.Tick += tick;
         sideSlide.Start();
     }
 
-    // While the sidebar slides: a row's control at the right end (a dropdown, switch or button) moves with the
-    // page's edge and the things across the page stretch, as they will be when it's laid out again; rows of tiles
-    // or chips stay together (they're laid out again at the end)
-    void AnchorPage()
+    // The window's inside as it is on screen, into a picture (PrintWindow: the client area, fully drawn)
+    [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr hwnd, IntPtr dc, uint flags);
+    Bitmap ClientShot()
     {
-        int cw = content.ClientSize.Width, near = Theme.Px(90);
-        var cs = new List<Control>();
-        foreach (Control c in content.Controls) cs.Add(c);
-        foreach (Control c in cs)
+        var b = new Bitmap(ClientSize.Width, ClientSize.Height, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+        bool ok;
+        using (var g = Graphics.FromImage(b))
         {
-            if (c.Width > cw * 0.6) { c.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right; continue; }
-            if (c.Right < cw - near - SystemInformation.VerticalScrollBarWidth) continue;
-            int inRow = 0;
-            foreach (Control o in cs) if (o != c && o.Width <= cw * 0.6 && o.Top < c.Bottom && c.Top < o.Bottom && o.Left > cw / 3) inRow++;
-            if (inRow == 0) c.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            IntPtr dc = g.GetHdc();
+            try { ok = PrintWindow(Handle, dc, 0x1 | 0x2); }   // PW_CLIENTONLY | PW_RENDERFULLCONTENT
+            finally { g.ReleaseHdc(dc); }
+        }
+        if (ok) return b;
+        b.Dispose();
+        return null;
+    }
+    // The sidebar as it is now (laid out, not shown), into a picture
+    Bitmap SidePicture()
+    {
+        if (logo != null) logo.Refresh();
+        // (no see-through: Windows' text drawn into a picture that has it comes out invisible)
+        var b = new Bitmap(side.Width, side.Height, System.Drawing.Imaging.PixelFormat.Format24bppRgb);
+        side.DrawToBitmap(b, new Rectangle(Point.Empty, b.Size));
+        return b;
+    }
+
+    // Covers the window while the sidebar slides: the sidebar's picture up to the edge, the page's picture from the
+    // edge (its top bar and bottom line stay where they are, by the right)
+    class SlideCover : Control
+    {
+        readonly Bitmap shot;
+        readonly int pageTop, pageBottom, from;
+        public Bitmap Side;
+        public int Edge;
+        public SlideCover(Bitmap shot, int pageTop, int pageBottom, int from, Size size)
+        {
+            this.shot = shot; this.pageTop = pageTop; this.pageBottom = pageBottom; this.from = from; Edge = from;
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.Opaque, true);
+            SetStyle(ControlStyles.Selectable, false);
+            TabStop = false;
+        }
+        public Bitmap CutSide(int w)
+        {
+            var b = new Bitmap(w, shot.Height, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+            using (var g = Graphics.FromImage(b)) g.DrawImage(shot, new Rectangle(0, 0, w, shot.Height), new Rectangle(0, 0, w, shot.Height), GraphicsUnit.Pixel);
+            return b;
+        }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceCopy;
+            g.InterpolationMode = InterpolationMode.NearestNeighbor;
+            using (var b = new SolidBrush(Theme.Back)) g.FillRectangle(b, ClientRectangle);
+            int rest = shot.Width - from;   // (the page's part of the picture)
+            // the top bar and the bottom line: by the right, as they're docked
+            int right = Width - rest;
+            if (pageTop > 0) g.DrawImage(shot, new Rectangle(right, 0, rest, pageTop), new Rectangle(from, 0, rest, pageTop), GraphicsUnit.Pixel);
+            if (pageBottom < shot.Height)
+                g.DrawImage(shot, new Rectangle(right, pageBottom, rest, shot.Height - pageBottom), new Rectangle(from, pageBottom, rest, shot.Height - pageBottom), GraphicsUnit.Pixel);
+            // the page, riding with the edge
+            g.DrawImage(shot, new Rectangle(Edge, pageTop, rest, pageBottom - pageTop), new Rectangle(from, pageTop, rest, pageBottom - pageTop), GraphicsUnit.Pixel);
+            if (Side != null)
+            {
+                int w = Math.Min(Edge, Side.Width);
+                g.DrawImage(Side, new Rectangle(0, 0, w, Math.Min(Height, Side.Height)), new Rectangle(0, 0, w, Math.Min(Height, Side.Height)), GraphicsUnit.Pixel);
+                if (Edge > w) using (var b = new SolidBrush(Theme.Side)) g.FillRectangle(b, w, 0, Edge - w, Height);
+            }
+        }
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) { shot.Dispose(); if (Side != null) Side.Dispose(); }
+            base.Dispose(disposing);
         }
     }
 
@@ -1190,12 +1319,14 @@ partial class SettingsForm : Form
         protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
     }
 
+    // the sidebar's page for a page (the ones opened from another page light that one)
+    static string NavOf(string name) { return name == "Playlists" || name == "Monitors" ? "Wallpaper" : name == "Notices" ? "About" : name; }
     void ShowPage(string name)
     {
         if (page != name) { SaveSpeeds(); askRow = 0; askKind = askText = null; codeFor = NoCode; codeText = codeFrom = null; entryFor = entryText = entryFrom = null; styleAskKind = styleAskId = null; }
         bool other = page != name;
         page = name;
-        foreach (var kv in navs) { ((NavButton)kv.Value).Current = kv.Key == (name == "Playlists" || name == "Monitors" ? "Wallpaper" : name == "Notices" ? "About" : name); kv.Value.Invalidate(); }
+        foreach (var kv in navs) { ((NavButton)kv.Value).Current = kv.Key == NavOf(name); kv.Value.Invalidate(); }
         Rebuild(other);
     }
 
