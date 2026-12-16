@@ -1330,8 +1330,14 @@ class PadBox : TextBox
             if ((int)m.Result != 0) m.Result = (IntPtr)1;   // HTCLIENT
             return;
         }
+        if (m.Msg == 0x85)   // WM_NCPAINT: the frame is all ours (Windows would paint it light first: a flash under the dark one)
+        {
+            PaintFrame();
+            m.Result = IntPtr.Zero;
+            return;
+        }
         base.WndProc(ref m);
-        if (m.Msg == 0x85 || m.Msg == 0x86 || m.Msg == 0x7 || m.Msg == 0x8)   // NCPAINT, NCACTIVATE, focus: the frame again
+        if (m.Msg == 0x86 || m.Msg == 0x7 || m.Msg == 0x8)   // NCACTIVATE, focus: the frame again
             PaintFrame();
     }
 
