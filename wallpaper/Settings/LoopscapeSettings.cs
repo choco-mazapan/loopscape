@@ -1973,11 +1973,12 @@ partial class SettingsForm : Form
         return null;
     }
 
-    void ShowMenu(DarkMenu m, Control under)
+    void ShowMenu(DarkMenu m, Control under) { ShowMenuAt(m, under, new Point(0, under.Height)); }
+    void ShowMenuAt(DarkMenu m, Control under, Point at)
     {
         modal++;
         m.Closed += delegate { modal--; };
-        m.Show(under, new Point(0, under.Height));
+        m.Show(under, at);
     }
 
     void EditChip(string[] colors, int k)

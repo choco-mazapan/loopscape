@@ -60,6 +60,7 @@ partial class SettingsForm
         public string SpanPicture;            // the one picture over all of them (spanning), or null
         public bool SpanWhole;                // spanning, but each shows the whole picture (a test card, a planet)
         public int Picked = -1;               // the monitor picked (-1: none, while spanning)
+        public bool All;                      // all of them picked as one (extended)
         public Action<int> Pick;
         Rectangle[] boxes;
         // a fade from what the monitors showed before (as the wallpaper fades: Loopscape's wallscreens.txt)
@@ -166,9 +167,9 @@ partial class SettingsForm
                 bool fades = left > 0 && (was != now || (fromSpan != null) != (SpanPicture != null) || fromSpanWhole != SpanWhole);
                 if (fades) DrawPicture(g, i, union, fromPictures, fromSpan, fromSpanWhole, 255);
                 DrawPicture(g, i, union, Pictures, SpanPicture, SpanWhole, fades ? (int)Math.Round(255 * (1 - left)) : 255);
-                bool picked = i == Picked;
+                bool picked = i == Picked || All;
                 using (var p = Theme.Round(r, Theme.Px(4)))
-                using (var pen = new Pen(picked ? Theme.Accent : Color.FromArgb(70, 255, 255, 255), Theme.Px(picked ? 3 : 1))) g.DrawPath(pen, p);
+                using (var pen = new Pen(i == Picked ? Theme.Accent : Color.FromArgb(70, 255, 255, 255), Theme.Px(i == Picked ? 3 : 1))) g.DrawPath(pen, p);   // (all of them: one outline, below)
                 // its number, as in Windows' own
                 string n = (i + 1).ToString();
                 int d = Theme.Px(34);
@@ -176,9 +177,76 @@ partial class SettingsForm
                 using (var b = new SolidBrush(Color.FromArgb(picked ? 230 : 170, picked ? Theme.Accent : Color.FromArgb(14, 15, 19)))) g.FillEllipse(b, c);
                 TextRenderer.DrawText(g, n, Theme.Head, c, picked ? Theme.OnAccent : Theme.Text, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
             }
+            if (All)
+                using (var p = Theme.Round(Rectangle.Inflate(union, Theme.Px(2), Theme.Px(2)), Theme.Px(6)))
+                using (var pen = new Pen(Theme.Accent, Theme.Px(3))) g.DrawPath(pen, p);
             if (Focused && ShowFocusCues)
                 using (var p = Theme.Round(new Rectangle(Theme.Px(3), Theme.Px(3), Width - 1 - Theme.Px(6), Height - 1 - Theme.Px(6)), Theme.Px(6)))
                 using (var pen = new Pen(Color.White, Theme.Px(1.5f))) g.DrawPath(pen, p);
+        }
+    }
+
+    // Choices side by side in one bar, the one in force lit (Match monitor 1 | Any other style | Pick a style).
+    // Click one, or move with the arrow keys and press Enter or Space. Choose: the index and where it is on screen.
+    class Segments : Drawn
+    {
+        public string[] Items;
+        public int Selected, Focus;
+        public Action<int, Rectangle> Choose;
+        Rectangle[] parts;
+        int hotPart = -1;
+        public Segments(string[] items, int selected)
+        {
+            Items = items; Selected = Focus = selected; TabStop = true;
+            AccessibleRole = AccessibleRole.PageTabList;
+            int pad = Theme.Px(14), gap = Theme.Px(2), x = Theme.Px(3);
+            parts = new Rectangle[items.Length];
+            for (int i = 0; i < items.Length; i++)
+            {
+                int w = TextRenderer.MeasureText(items[i], Theme.Body).Width + 2 * pad;
+                parts[i] = new Rectangle(x, Theme.Px(3), w, Theme.Px(28));
+                x += w + gap;
+            }
+            Size = new Size(x - gap + Theme.Px(3), Theme.Px(34));
+            Text = AccessibleName = items[selected];
+        }
+        int At(Point p) { for (int i = 0; i < parts.Length; i++) if (parts[i].Contains(p)) return i; return -1; }
+        void Fire(int i) { if (Choose != null && i >= 0) Choose(i, RectangleToScreen(parts[i])); }
+        protected override void OnMouseMove(MouseEventArgs e) { int h = At(e.Location); if (h != hotPart) { hotPart = h; Invalidate(); } base.OnMouseMove(e); }
+        protected override void OnMouseLeave(EventArgs e) { hotPart = -1; base.OnMouseLeave(e); }
+        protected override void OnMouseClick(MouseEventArgs e) { Focus = Math.Max(0, At(e.Location)); Fire(At(e.Location)); base.OnMouseClick(e); }
+        protected override bool IsInputKey(Keys k) { return k == Keys.Left || k == Keys.Right || k == Keys.Enter || k == Keys.Space || base.IsInputKey(k); }
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.Left || e.KeyCode == Keys.Right)
+            {
+                Focus = (Focus + (e.KeyCode == Keys.Right ? 1 : Items.Length - 1)) % Items.Length;
+                AccessibleName = Text = Items[Focus];
+                Invalidate();
+            }
+            else if (e.KeyCode == Keys.Enter || e.KeyCode == Keys.Space) Fire(Focus);
+            base.OnKeyDown(e);
+        }
+        protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+        protected override void OnLostFocus(EventArgs e) { Focus = Selected; Invalidate(); base.OnLostFocus(e); }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            Theme.Smooth(g);
+            using (var p = Theme.Round(new Rectangle(0, 0, Width - 1, Height - 1), Theme.Px(7)))
+            using (var b = new SolidBrush(Theme.Card)) g.FillPath(b, p);
+            for (int i = 0; i < parts.Length; i++)
+            {
+                bool sel = i == Selected;
+                if (sel || i == hotPart)
+                    using (var p = Theme.Round(parts[i], Theme.Px(5)))
+                    using (var b = new SolidBrush(sel ? Theme.Accent : Theme.Hover)) g.FillPath(b, p);
+                if (i == Focus && Focused && ShowFocusCues)
+                    using (var p = Theme.Round(Rectangle.Inflate(parts[i], -1, -1), Theme.Px(5)))
+                    using (var pen = new Pen(Color.White, Theme.Px(1.5f))) g.DrawPath(pen, p);
+                TextRenderer.DrawText(g, Items[i], Theme.Body, parts[i], sel ? Theme.OnAccent : Theme.Text,
+                                      TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+            }
         }
     }
 
@@ -187,9 +255,6 @@ partial class SettingsForm
     {
         var m = new DarkMenu();
         m.ImageScalingSize = new Size(Theme.Px(48), Theme.Px(27));
-        var any = m.Add("Any other style", delegate { if (cur != "different" && Set("ini", key, "different")) RebuildSoon(); });
-        any.Checked = cur == "different";
-        m.Items.Add(new ToolStripSeparator());
         var styles = new List<string>();
         foreach (string s in StyleInfo.Day.Concat(StyleInfo.Night).Concat(StyleInfo.Yours()).Concat(new[] { "gradient" }))
             if ((s == "gradient" || StyleInfo.OnDisk(s)) && !styles.Contains(s)) styles.Add(s);
@@ -297,46 +362,46 @@ partial class SettingsForm
         content.Controls.Add(map);
         y = map.Bottom + Theme.Px(12);
 
-        Setting("spanMonitors", "Extend wallpaper", spanning ? "One wallpaper over all of them" : null, new[] { "true", "On", "false", "Off" },
+        Setting("spanMonitors", "Extend wallpaper", "One picture across all monitors", new[] { "true", "On", "false", "Off" },
                 () => spanning ? "true" : "false", v => Set("ini", "spanMonitors", v), null);
+        map.All = spanning;
 
-        // ---- what the picked monitor shows ----
+        // ---- below the line: the monitor picked (or all of them, extended) ----
         string mode = WallMode();
         string playing = PlayingStyle(st);
         int at = setupMonitor;
         string key = "monitor" + (at + 1);
         string cur = at == 0 ? null : IniValue(key, "same").ToLowerInvariant();
-        if (spanning || at == 0)
+        groupStarted = true;   // (the heading draws the line)
+        if (spanning)
         {
-            Heading(spanning ? "Wallpaper" : "Monitor 1");
-            if (!spanning) AddText("Main monitor · " + monitors[0][2] + " × " + monitors[0][3], Theme.Sub);
-            else
-            {
-                int l = monitors.Min(m => m[0]), r = monitors.Max(m => m[0] + m[2]), t = monitors.Min(m => m[1]), b = monitors.Max(m => m[1] + m[3]);
-                if (r - l < 2.5 * (b - t)) AddText("Wide versions need monitors side by side", Theme.Sub);
-            }
+            Heading("All monitors");
+            int l = monitors.Min(m => m[0]), r = monitors.Max(m => m[0] + m[2]), t = monitors.Min(m => m[1]), b = monitors.Max(m => m[1] + m[3]);
+            string size = (r - l) + " × " + (b - t);
+            if (r - l < 2.5 * (b - t)) AddText(size + " · wide versions need monitors side by side", Theme.Sub);
+            else AddText(size + (main.Length > 0 && PanoramaStill(main, r - l, b - t) != null ? " · wide version" : ""), Theme.Sub);
+        }
+        else if (at == 0)
+        {
+            Heading("Monitor 1");
+            AddText("Main monitor · " + monitors[0][2] + " × " + monitors[0][3], Theme.Sub);
         }
         else
         {
             Heading("Monitor " + (at + 1));
             AddText(monitors[at][2] + " × " + monitors[at][3], Theme.Sub);
-            var box = new Panel { BackColor = Theme.Back, Height = Theme.Px(32) };
-            int bx = 0;
-            var extend = Button("Extend", delegate { if (cur != "same" && Set("ini", key, "same")) RebuildSoon(); });
-            extend.Primary = cur == "same";
-            extend.Name = "monitors:same";
-            box.Controls.Add(extend);
-            bx = extend.Width + Theme.Px(8);
-            // Pick wallpaper: a menu of the styles on this PC (pointing at one shows it on the map), and any other
-            // style than the main monitor's
-            FlatButton pick = null;
-            pick = Button("Pick wallpaper", delegate { ShowMenu(MonitorMenu(key, cur, showStyle), pick); });
-            pick.Primary = cur != "same";
-            pick.Name = "monitors:pick";
-            pick.Location = new Point(bx, 0);
-            box.Controls.Add(pick);
-            box.Width = bx + pick.Width;
-            Row("Shows", cur == "same" ? null : cur == "different" ? "Any other style" : StyleInfo.Pretty(cur), box, null);
+            // Match monitor 1 | Any other style | Pick a style (a menu of the styles on this PC; pointing at one
+            // shows it on the map)
+            var seg = new Segments(new[] { "Match monitor 1", "Any other style", "Pick a style ▾" },
+                                   cur == "same" ? 0 : cur == "different" ? 1 : 2) { Name = "monitors:shows" };
+            seg.Choose = (i, where) =>
+            {
+                if (i == 2) { ShowMenuAt(MonitorMenu(key, cur, showStyle), seg, seg.PointToClient(new Point(where.Left, where.Bottom))); return; }
+                string v = i == 0 ? "same" : "different";
+                if (cur != v && Set("ini", key, v)) { focusNext = "monitors:shows"; RebuildSoon(); }
+            };
+            Row("Wallpaper", cur == "same" ? null : cur == "different" ? null : StyleInfo.Pretty(cur), seg, null);
+            y += Theme.Px(10);
         }
 
         // the styles: pointing at one shows it on the map; clicking picks it (the main monitor's: the wallpaper)
