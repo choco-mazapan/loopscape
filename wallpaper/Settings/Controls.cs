@@ -139,6 +139,14 @@ static class Theme
         return p;
     }
 
+    // Text's size as it draws: measured on a drawing surface (with none, GDI measures a bundled font wider than it
+    // draws, by about a letter on a line)
+    static readonly Graphics measurer = Graphics.FromHwnd(IntPtr.Zero);   // (the screen's: its DPI is the window's)
+    public static Size Measure(string text, Font font, TextFormatFlags flags)
+    {
+        return TextRenderer.MeasureText(measurer, text, font, Size.Empty, flags);
+    }
+
     public static float Scale = 1;
     public static int Px(float logical) { return (int)Math.Round(logical * Scale); }
 
@@ -149,7 +157,7 @@ static class Theme
     // Retro: names, titles and headings in Doto's dots (big sizes only, its dots break up small); everything else in
     //   the pixel font Departure Mono (one weight, so bold text is the same font).
     // All from the skin's Fonts folder; Segoe UI if they aren't there.
-    public static Font Body, Small, Bold, Head, Title, Logo, Name;
+    public static Font Body, Small, Bold, Head, Title, Logo, Name, Lead;   // Lead: a page's opening sentence
     public static string WindowFont = "readable";
     public static void MakeFonts() { MakeFonts(Pref("windowfont.txt", "readable", "readable", "retro")); }
     public static bool SaveWindowFont(string look) { return SavePref("windowfont.txt", look); }
@@ -193,6 +201,7 @@ static class Theme
         Title = brand != null ? new Font(brand, retro ? 30f : 18f) : new Font("Segoe UI Semibold", 17f);
         Logo = brand != null ? new Font(brand, retro ? 21f : 16f) : new Font("Segoe UI Semibold", 15f);
         Name = brand != null ? new Font(brand, retro ? 21f : 15f) : new Font("Segoe UI Semibold", 14f);
+        Lead = read != null ? new Font(read, retro ? 12f : 13f) : new Font("Segoe UI", 13f);
     }
 
     // A look's text font (heading: its heading font), whichever look the window has now: for the font dropdown
@@ -1856,4 +1865,118 @@ class Toast : Control
         base.OnMouseUp(e);
     }
     protected override void Dispose(bool disposing) { if (disposing) life.Dispose(); base.Dispose(disposing); }
+}
+
+// Plain words in a sentence (Sentence), drawn without the padding a Label adds, so they meet the choices evenly
+class Words : Control
+{
+    public string Mark;
+    public Words(string text, Font font, Color color)
+    {
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.SupportsTransparentBackColor, true);
+        BackColor = Color.Transparent; Text = text; Font = font; ForeColor = color; TabStop = false;
+        AccessibleRole = AccessibleRole.StaticText; AccessibleName = text;
+        Size = Theme.Measure(text, font, Flags);
+    }
+    public const TextFormatFlags Flags = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        TextRenderer.DrawText(e.Graphics, Text, Font, Point.Empty, ForeColor, Flags);
+        Marks.Draw(e.Graphics, Text, Mark, Font, ClientRectangle, Flags);
+    }
+}
+
+// A link in the accent colour (underlined under the mouse) that does something on this page
+class TextLink : Drawn
+{
+    public TextLink(string text, Font font)
+    {
+        Text = text; Font = font; TabStop = true; AccessibleRole = AccessibleRole.Link; AccessibleName = text;
+        var s = Theme.Measure(text, font, Words.Flags);
+        Size = new Size(s.Width + Theme.Px(Space.S), s.Height + Theme.Px(Space.XS));
+    }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        Color c = hot ? ControlPaint.Light(Theme.Accent, 0.4f) : Theme.Accent;
+        int x = Theme.Px(Space.XS) / 2, top = Theme.Px(Space.XS) / 2;
+        TextRenderer.DrawText(g, Text, Font, new Point(x, top), c, Words.Flags);
+        if (hot)
+            using (var pen = new Pen(c, Theme.Px(1)))
+                g.DrawLine(pen, x, Height - Theme.Px(3), Width - x, Height - Theme.Px(3));
+        if (Focused && ShowFocusCues)
+        {
+            Theme.Smooth(g);
+            using (var p = Theme.Round(new Rectangle(0, 0, Width - 1, Height - 1), Theme.Px(Radius.Control)))
+            using (var pen = new Pen(Theme.Accent, Theme.Px(1.5f))) g.DrawPath(pen, p);
+        }
+    }
+    protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+    protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
+    protected override bool IsInputKey(Keys k) { return k == Keys.Enter || k == Keys.Space || base.IsInputKey(k); }
+    // (on key-up, and only after this control's own key-down: the Enter that picked a menu item, or that opened a
+    // strip whose Close takes the focus, ends here without one)
+    bool keyDown;
+    protected override void OnKeyDown(KeyEventArgs e) { if (e.KeyCode == Keys.Enter || e.KeyCode == Keys.Space) keyDown = true; base.OnKeyDown(e); }
+    protected override void OnKeyUp(KeyEventArgs e) { if ((e.KeyCode == Keys.Enter || e.KeyCode == Keys.Space) && keyDown) OnClick(EventArgs.Empty); keyDown = false; base.OnKeyUp(e); }
+}
+
+// A choice inside a sentence (Sentence): the value in the accent colour with a small ▾; a click, Enter, Space or
+// Alt+Down opens the choices (the page shows the menu: Click). Read by screen readers as "<setting>: <value>".
+class LinkPick : Drawn
+{
+    public string Setting;
+    public string[] Labels = new string[0];
+    public int Index = -1;
+    public string Mark;   // a search: marked in its words (Marks)
+    public LinkPick(string setting, string[] labels, int index, Font font)
+    {
+        Setting = setting; Labels = labels; Index = index; Font = font;
+        TabStop = true;
+        AccessibleRole = AccessibleRole.ComboBox;
+        Fit();
+    }
+    public string Value { get { return Index >= 0 && Index < Labels.Length ? Labels[Index] : ""; } }
+    static int Arrow { get { return Theme.Px(Space.S + 6); } }   // the ▾ and the gap before it
+    public void Fit()
+    {
+        Text = Value;
+        AccessibleName = Setting + ": " + Value;
+        var s = Theme.Measure(Value, Font, Words.Flags);
+        Size = new Size(s.Width + Arrow + Theme.Px(Space.XS), s.Height + Theme.Px(Space.XS));
+    }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        var f = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
+        Color c = !Enabled ? Theme.Faint : hot ? ControlPaint.Light(Theme.Accent, 0.4f) : Theme.Accent;
+        int x = Theme.Px(Space.XS) / 2, top = Theme.Px(Space.XS) / 2;
+        TextRenderer.DrawText(g, Value, Font, new Point(x, top), c, f);
+        Marks.Draw(g, Value, Mark, Font, new Rectangle(x, top, Width, Height), f);
+        int w = Theme.Measure(Value, Font, f).Width;
+        Theme.Smooth(g);
+        float ax = x + w + Theme.Px(Space.S), ay = top + Font.Height * 0.55f, aw = Theme.Px(6);
+        using (var b = new SolidBrush(c)) g.FillPolygon(b, new[] { new PointF(ax - aw / 2, ay - aw / 4), new PointF(ax + aw / 2, ay - aw / 4), new PointF(ax, ay + aw / 3) });
+        g.SmoothingMode = SmoothingMode.None;
+        // a dotted line under the value: it reads as something to click, not as a link away
+        using (var pen = new Pen(Color.FromArgb(hot ? 220 : 120, c), Theme.Px(1)) { DashStyle = DashStyle.Dot })
+            g.DrawLine(pen, x, Height - Theme.Px(3), x + w, Height - Theme.Px(3));
+        if (Focused && ShowFocusCues)
+        {
+            Theme.Smooth(g);
+            using (var p = Theme.Round(new Rectangle(0, 0, Width - 1, Height - 1), Theme.Px(Radius.Control)))
+            using (var pen = new Pen(Theme.Accent, Theme.Px(1.5f))) g.DrawPath(pen, p);
+        }
+    }
+    protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+    protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
+    protected override bool IsInputKey(Keys k) { return k == Keys.Enter || k == Keys.Space || k == (Keys.Alt | Keys.Down) || k == Keys.F4 || base.IsInputKey(k); }
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        if (e.KeyCode == Keys.F4 || (e.Alt && e.KeyCode == Keys.Down)) { e.Handled = true; OnClick(EventArgs.Empty); }
+        if (e.KeyCode == Keys.Enter || e.KeyCode == Keys.Space) keyDown = true;
+        base.OnKeyDown(e);
+    }
+    bool keyDown;   // (as TextLink: the Enter that picked from the menu ends here without its key-down)
+    protected override void OnKeyUp(KeyEventArgs e) { if ((e.KeyCode == Keys.Enter || e.KeyCode == Keys.Space) && keyDown) OnClick(EventArgs.Empty); keyDown = false; base.OnKeyUp(e); }
 }

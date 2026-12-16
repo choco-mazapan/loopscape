@@ -1186,7 +1186,9 @@ partial class SettingsForm : Form
         if (ch != null) { var all = new List<string>(); foreach (object o in ch.Items) all.Add(o.ToString()); return string.Join("\n", all); }
         var chip = c as Chip;
         if (chip != null) return chip.Caption;
-        if (c is Label || c is FlatButton) return c.Text;
+        var lp = c as LinkPick;
+        if (lp != null) return lp.Setting + "\n" + string.Join("\n", lp.Labels);
+        if (c is Label || c is FlatButton || c is Words || c is TextLink) return c.Text;
         return null;   // (a typed box holds your own words; a switch's name is its row's label)
     }
     static void ReadWords(Control parent, List<string> into)
@@ -1219,6 +1221,10 @@ partial class SettingsForm : Form
                 if (chip != null) chip.Mark = search;
                 var fb = c as FlatButton;
                 if (fb != null) fb.Mark = search;
+                var lp = c as LinkPick;
+                if (lp != null) { lp.Mark = search; lp.Invalidate(); }
+                var wd = c as Words;
+                if (wd != null) { wd.Mark = search; wd.Invalidate(); }
             }
             if (c.HasChildren) MarkFound(c);
         }
@@ -1376,6 +1382,7 @@ partial class SettingsForm : Form
     void RebuildPage(bool top)
     {
         builtWidth = content.Width;
+        if (unsavedSpeeds.Count > 0) SaveSpeeds();   // (their sliders go with the page)
         if (top) content.StopGlide();   // (another page: the last one's glide ends)
         Point scroll = content.AutoScrollPosition;
         content.SuspendLayout();
@@ -1436,7 +1443,7 @@ partial class SettingsForm : Form
             var l = c as Label;
             if (l != null) l.UseMnemonic = false;
             var fb = c as FlatButton;
-            if (fb != null) fb.OnCard = parent is CardPanel || parent is RowPanel || (parent != null && parent.Parent is RowPanel);
+            if (fb != null) fb.OnCard = parent is CardPanel || parent is RowPanel || parent is StripPanel || (parent != null && (parent.Parent is RowPanel || parent.Parent is StripPanel));
             // names for screen readers (and UI tests): a tile by its title, a chip by its colour's name
             var t = c as Tile;
             if (t != null && t.AccessibleName == null) { t.AccessibleName = t.Text = t.Title; t.AccessibleRole = AccessibleRole.PushButton; }
@@ -1460,7 +1467,7 @@ partial class SettingsForm : Form
     }
 
     // A group's heading, with a thin line above every group but the first
-    void Heading(string text)
+    Label Heading(string text)
     {
         // (its rows sit on a card under it: the cards keep the groups apart, no line between them)
         if (groupStarted) y += Theme.Px(Space.XL);
@@ -1468,6 +1475,101 @@ partial class SettingsForm : Form
         var h = new Label { Text = text, Font = Theme.Head, ForeColor = Theme.Sub, AutoSize = true, Location = new Point(x0 + Theme.Px(Space.XS), y) };
         content.Controls.Add(h);
         y = h.Bottom + Theme.Px(Space.S);
+        return h;
+    }
+
+    // ---- a page's opening sentence: plain words with a few quick choices in them (PickWord), wrapped to the page ----
+    // parts: strings (words) and controls (a PickWord, a TextLink). Punctuation at a string's start follows the control
+    // before it with no space.
+    void Sentence(params object[] parts)
+    {
+        var f = Theme.Lead;
+        Func<string, int> measure = t => Theme.Measure(t, f, Words.Flags).Width;
+        int space = measure("a a") - measure("aa");
+        int lineH = Theme.Measure("Ag", f, Words.Flags).Height, lead = Theme.Px(Space.S);
+        int pad = Theme.Px(Space.XS) / 2;   // (a choice's room for its focus ring, either side of its words)
+        int x = x0, top = y, right = x0 + width;
+        Action newLine = () => { x = x0; top += lineH + lead; };
+        Action<string> words = run =>
+        {
+            if (run.Length == 0) return;
+            var w = new Words(run, f, Theme.Text) { Location = new Point(x, top) };
+            content.Controls.Add(w);
+            w.BringToFront();   // (over the edge of a choice before it)
+            x += w.Width;
+        };
+        foreach (object part in parts)
+        {
+            var c = part as Control;
+            if (c != null)
+            {
+                int w = c.Width - 2 * pad;
+                if (x > x0 && x + w > right) newLine();
+                c.Location = new Point(x - pad, top - pad);
+                content.Controls.Add(c);
+                x += w;
+                continue;
+            }
+            // words: as many on this line as fit, the rest on the next (a space before them unless they start with
+            // punctuation, or the line does)
+            string s = (string)part;
+            bool startSpace = !(s.Length > 0 && ".,;:!?".IndexOf(s[0]) >= 0);
+            string run = "";
+            foreach (string word in s.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string next = run.Length == 0 ? word : run + " " + word;
+                int lead0 = run.Length == 0 && x > x0 && startSpace ? space : 0;
+                if (x + lead0 + measure(next) > right && (run.Length > 0 || x > x0))
+                {
+                    if (run.Length > 0) { words(run); }
+                    newLine();
+                    run = word;
+                    continue;
+                }
+                if (run.Length == 0) x += lead0;
+                run = next;
+            }
+            words(run);
+            x += space;   // (a space before the choice that follows)
+        }
+        y = top + lineH + Theme.Px(Space.XL);
+    }
+
+    // A quick choice in a sentence: a setting's value as a word, its other values in a menu (opts: value, label, ...)
+    LinkPick PickWord(string key, string setting, string[] opts, string def)
+    {
+        string cur = Inc(key, def);
+        var values = new List<string>();
+        var labels = new List<string>();
+        int sel = -1;
+        for (int i = 0; i + 1 < opts.Length; i += 2)
+        {
+            if (opts[i] == cur) sel = values.Count;
+            values.Add(opts[i]); labels.Add(opts[i + 1]);
+        }
+        if (sel < 0 && cur.Length > 0)
+        {
+            sel = values.Count; values.Add(cur);
+            labels.Add(key == "WallRotateMinutes" ? cur + " minutes" : CustomLabel(key, cur));   // (a value of the user's own)
+        }
+        var p = new LinkPick(setting, labels.ToArray(), sel, Theme.Lead) { Name = "set:" + key };
+        p.Click += delegate
+        {
+            var m = new DarkMenu();
+            for (int i = 0; i < labels.Count; i++)
+            {
+                int k = i;
+                var item = m.Add(labels[i], delegate
+                {
+                    if (values[k] == cur) return;
+                    if (Set("panel", key, values[k])) { cur = values[k]; p.Index = k; p.Fit(); RebuildSoon(); }
+                });
+                item.Checked = k == p.Index;
+            }
+            m.Closed += delegate { if (IsHandleCreated) BeginInvoke((MethodInvoker)delegate { m.Dispose(); }); };
+            ShowMenu(m, p);
+        };
+        return p;
     }
 
     Label AddText(string text, Color color)
@@ -1774,6 +1876,22 @@ partial class SettingsForm : Form
         var keys = new Label { Text = "or Win+Alt+N", ForeColor = Theme.Sub, Font = Theme.Small, AutoSize = true, BackColor = Color.Transparent };
         keys.Location = new Point(next.Right + Theme.Px(12), next.Top + (next.Height - keys.PreferredHeight) / 2);
         if (keys.Left + keys.PreferredWidth > card.Width - Theme.Px(8)) keys.Visible = false;   // a narrow window: no room for the hint
+        // Change: down to the grid, which is where a wallpaper is picked (beside the name when it fits on one line)
+        var change = new TextLink("Change", Theme.Body) { Name = "wall:change", AccessibleName = "Change wallpaper", BackColor = Color.Transparent };
+        int nameW = nm.GetPreferredSize(new Size(textW, 0)).Width;
+        if (nameH <= nm.Font.Height * 3 / 2 && tx + nameW + Theme.Px(Space.M) + change.Width <= card.Width - Theme.Px(Space.L))
+        {
+            change.Location = new Point(tx + nameW + Theme.Px(Space.M), nm.Top + nameH - change.Height + Theme.Px(1));
+            change.Click += delegate
+            {
+                var head = content.Controls["styles:head"];
+                if (head == null) return;
+                content.GlideTo(TopOnPage(head) - Theme.Px(Space.S));
+                var box = content.Controls["styles:search"];
+                if (box != null) box.Focus();
+            };
+            card.Controls.Add(change);
+        }
         card.Controls.Add(nm); card.Controls.Add(why); card.Controls.Add(next); card.Controls.Add(keys);
         content.Controls.Add(card);
         y = card.Bottom + Theme.Px(10);
@@ -1904,7 +2022,7 @@ partial class SettingsForm : Form
 
     void BuildStyles(string mode, string playing)
     {
-        Heading("All wallpapers");
+        Heading("All wallpapers").Name = "styles:head";
         var st = Files.ReadPairs(Path.Combine(Files.State, "wallstatus.txt"));
         string state = st.ContainsKey("state") ? st["state"] : "";
         var ex = Excluded();
@@ -1940,6 +2058,8 @@ partial class SettingsForm : Form
         }
         if (styleAskId != null) StyleAskRow(mode);
 
+        if (stripFor != null && (!all.Contains(stripFor) || !StyleInfo.OnDisk(stripFor) && stripFor != "rotate")) stripFor = null;
+        if (stripFor != null) gridStrip = StyleStrip(stripFor, ex);
         StyleGrid(all, (s, tags, ts) => StyleTile(s, mode, playing, ex, ts, state, tags));
     }
 
@@ -1988,6 +2108,11 @@ partial class SettingsForm : Form
         }
         var none = new Label { Text = "No wallpapers match", ForeColor = Theme.Sub, AutoSize = true, Location = new Point(x0, y), BackColor = Color.Transparent };
         content.Controls.Add(none);
+        // a wallpaper's own options, opened under its row (StyleStrip): the rows after it move down to make room
+        var strip = gridStrip as StripPanel;
+        string stripId = strip != null ? strip.Style : null;
+        gridStrip = null;
+        if (strip != null) content.Controls.Add(strip);
         int top = y, gap = Theme.Px(12);
         int across = Math.Max(1, (width + gap) / (ts.Width + gap));
         // lays the grid out again for what's typed and the pills on (in place: the page isn't built again, so the
@@ -2001,19 +2126,44 @@ partial class SettingsForm : Form
             // (a control's place counts from what's in view: once the page is scrolled, top is that much higher)
             int dy = panel.AutoScrollPosition.Y;
             none.Top = top + dy;
+            // the strip's row: where its wallpaper's tile falls among those shown (none: the strip hides)
+            int stripRow = -1, stripCol = 0;
+            if (strip != null)
+            {
+                int k = 0;
+                foreach (var kv in tiles)
+                {
+                    if (!StyleMatches(kv.Value, tagsOf[kv.Value], styleQuery)) continue;
+                    if (kv.Value == stripId) { stripRow = k / across; stripCol = k % across; break; }
+                    k++;
+                }
+            }
+            int extra = stripRow >= 0 ? strip.Height - strip.Notch + gap : 0;
+            Func<int, int> rowTop = r => top + dy + r * (ts.Height + gap) + (stripRow >= 0 && r > stripRow ? extra : 0);
             foreach (var kv in tiles)
             {
                 bool show = StyleMatches(kv.Value, tagsOf[kv.Value], styleQuery);
-                if (show) kv.Key.Location = new Point(x0 + (i % across) * (ts.Width + gap), top + dy + (i / across) * (ts.Height + gap));
+                if (show) kv.Key.Location = new Point(x0 + (i % across) * (ts.Width + gap), rowTop(i / across));
                 kv.Key.Visible = show;
                 kv.Key.Tag = show ? null : Filtered;   // (left out of a Ctrl+F search too)
                 if (show) i++;
             }
+            if (strip != null)
+            {
+                strip.Visible = stripRow >= 0;
+                strip.Tag = stripRow >= 0 ? null : Filtered;
+                if (stripRow >= 0)
+                {
+                    strip.Location = new Point(x0, rowTop(stripRow) + ts.Height + gap - strip.Notch);
+                    int nx = stripCol * (ts.Width + gap) + ts.Width / 2;
+                    if (strip.NotchX != nx) { strip.NotchX = nx; strip.Invalidate(); }
+                }
+            }
             none.Visible = i == 0;
-            if (this.search.Length > 0) found.RemoveAll(c => c.Tag == Filtered);   // (this.search: what Ctrl+F looks for)
+            if (this.search.Length > 0) found.RemoveAll(c => c.Tag == Filtered || (c.Parent != null && c.Parent.Tag == Filtered));   // (this.search: what Ctrl+F looks for)
             // the page ends under what's shown (the grid is the page's last part), but no higher than the bottom of
             // the view: a shorter page would scroll up by itself, out from under the search box and pills
-            int bottom = i == 0 ? none.Bottom + Theme.Px(12) : top + dy + ((i + across - 1) / across) * (ts.Height + gap);
+            int bottom = i == 0 ? none.Bottom + Theme.Px(12) : top + dy + ((i + across - 1) / across) * (ts.Height + gap) + extra;
             var end = panel.Controls["page:end"];
             if (end != null) end.Top = Math.Max(bottom, dy == 0 ? bottom : panel.ClientSize.Height - end.Height);
             return i;
@@ -2046,9 +2196,160 @@ partial class SettingsForm : Form
         }
         int shown = filter();
         gridBuilt = true;
+        if (strip != null && stripOpened && !indexing) { stripOpened = false; if (strip.Visible) ShowBand(strip); }
         var warmPage = panel;
         if (panel.IsHandleCreated) panel.BeginInvoke((MethodInvoker)delegate { Tile.Warm(warmPage); });
-        y = shown == 0 ? none.Bottom + Theme.Px(12) : top + ((shown + across - 1) / across) * (ts.Height + gap);
+        y = shown == 0 ? none.Bottom + Theme.Px(12) : top + ((shown + across - 1) / across) * (ts.Height + gap)
+            + (strip != null && strip.Visible ? strip.Height - strip.Notch + gap : 0);
+    }
+
+    // ---- a wallpaper's own options, in a strip under its tile: its colours, its speed when drawn live, rotation,
+    // Remove. Opened by clicking the wallpaper that's on (or Options in a tile's menu); one at a time. ----
+    static string stripFor;   // the wallpaper whose options are open (kept while the window is open)
+    Control gridStrip;        // the strip StyleGrid lays out with the tiles (BuildStyles makes it)
+    static bool stripOpened;  // just opened: scrolled into view once the page is up
+
+    // the wallpapers with options beyond rotation: colours or a live speed
+    bool HasOptions(string id) { return ColorStyles.Contains(id) || LiveStyles().Contains(id); }
+
+    StripPanel StyleStrip(string id, HashSet<string> ex)
+    {
+        var sp = new StripPanel { Style = id, Name = "strip:" + id, Width = width };
+        int pad = Theme.Px(Space.L), inner = width - 2 * pad, cy = sp.Notch + pad, gap = Theme.Px(Space.M);
+        var title = new Label { Text = StyleInfo.Pretty(id), Font = Theme.Head, ForeColor = Theme.Text, AutoSize = true, BackColor = Theme.Card, Location = new Point(pad, cy) };
+        sp.Controls.Add(title);
+        var close = new TextLink("Close", Theme.Body) { Name = "strip:close", AccessibleName = "Close " + StyleInfo.Pretty(id) + " options", BackColor = Theme.Card };
+        close.Location = new Point(width - pad - close.Width + Theme.Px(Space.XS) / 2, cy);
+        close.Click += delegate { stripFor = null; searchIndex = null; focusNext = "style:" + id; RebuildSoon(); };
+        sp.Controls.Add(close);
+        cy = title.Bottom + Theme.Px(Space.M);
+
+        // ---- colours: each option as a small tile, the custom ones too ----
+        if (ColorStyles.Contains(id))
+        {
+            var all = ColorOptions();
+            List<ColorOption> opts;
+            if (!all.TryGetValue(id, out opts)) opts = new List<ColorOption>();
+            string chosen;
+            if (!ColorChoice().TryGetValue(id, out chosen)) chosen = "original";
+            bool isCustom = chosen.StartsWith("custom-");
+            if (opts.Count == 0)
+            {
+                var wait = new Label { Text = "Its colours show once it has played", ForeColor = Theme.Sub, AutoSize = true, BackColor = Theme.Card, Location = new Point(pad, cy) };
+                sp.Controls.Add(wait);
+                cy = wait.Bottom + Theme.Px(Space.L);
+            }
+            else
+            {
+                var tiles = new List<Tile>();
+                int across = Math.Max(3, (inner + gap) / (Theme.Px(150) + gap));
+                int tw = (inner - (across - 1) * gap) / across, th = tw * 9 / 16 + Theme.Px(12) + Tile.TitleH;
+                foreach (var o in opts)
+                {
+                    var opt = o;
+                    var t = new Tile(tw, th)
+                    {
+                        Name = "scolor:" + o.Id, Title = o.Name, Swatches = o.Swatch, Selected = !isCustom && o.Id == chosen,
+                        ImagePath = Path.Combine(Files.Colors, id + "-" + o.Id + ".png")
+                    };
+                    t.Click += delegate { if (ChooseColor(id, opt.Id)) RebuildSoon(); };
+                    tiles.Add(t);
+                }
+                if (Custom.ContainsKey(id))
+                {
+                    var cols = CustomFor(id, opts);
+                    var sw = Custom[id].Swatch.Select(n => cols[n - 1]).ToArray();
+                    string full = Path.Combine(Files.Colors, id + "-" + CustomId(cols) + ".png");
+                    var t = new Tile(tw, th) { Name = "scolor:custom", Title = "Custom", Swatches = sw, Selected = isCustom, ImagePath = File.Exists(full) ? full : null };
+                    var c2 = cols;
+                    t.Click += delegate { if (ChooseCustom(id, c2)) RebuildSoon(); };
+                    tiles.Add(t);
+                }
+                for (int i = 0; i < tiles.Count; i++)
+                {
+                    tiles[i].Location = new Point(pad + (i % across) * (tw + gap), cy + (i / across) * (th + gap));
+                    sp.Controls.Add(tiles[i]);
+                }
+                cy += ((tiles.Count + across - 1) / across) * (th + gap) + Theme.Px(Space.XS);
+            }
+        }
+
+        // ---- speed, for one drawn live ----
+        if (LiveStyles().Contains(id))
+        {
+            var holder = SpeedControl(id, inner - Theme.Px(160));
+            var l = new Label { Text = "Speed", ForeColor = Theme.Text, AutoSize = true, BackColor = Theme.Card };
+            l.Location = new Point(pad, cy + (holder.Height - l.PreferredHeight) / 2);
+            holder.Location = new Point(width - pad - holder.Width, cy);
+            OnFill(holder, Theme.Card);
+            sp.Controls.Add(l); sp.Controls.Add(holder);
+            cy += holder.Height + Theme.Px(Space.L);
+        }
+
+        // ---- rotation, Remove ----
+        int bx = pad;
+        var buttons = new List<FlatButton>();
+        if (StyleInfo.Builtin(id))
+        {
+            bool left = ex.Contains(id);
+            var rot = Button(left ? "Put back in rotation" : "Leave out of rotation", delegate
+            {
+                var set = Excluded();
+                if (!set.Remove(id)) set.Add(id);
+                var list = new List<string>();
+                foreach (string s in StyleInfo.Day.Concat(StyleInfo.Night).Concat(new[] { "gradient" })) if (set.Contains(s)) list.Add(s);
+                Set("panel", "WallExclude", string.Join(",", list.ToArray()));
+                focusNext = "strip:rotation";
+                RebuildSoon();
+            });
+            rot.Name = "strip:rotation";
+            buttons.Add(rot);
+        }
+        if (ColorStyles.Contains(id) && Custom.ContainsKey(id))
+        {
+            var edit = Button("Edit custom colours", delegate { colorStyle = id; ShowPage("Colors"); });
+            edit.Name = "strip:colors";
+            buttons.Add(edit);
+        }
+        if (StyleInfo.Catalogue().Contains(id) && StyleInfo.OnDisk(id))
+        {
+            var rm = Button("Remove...", delegate { styleAskKind = "remove"; styleAskId = id; focusNext = "styleask:cancel"; RebuildSoon(); });
+            rm.Name = "strip:remove";
+            buttons.Add(rm);
+        }
+        foreach (var b in buttons)
+        {
+            if (bx > pad && bx + b.Width > width - pad) { bx = pad; cy += b.Height + Theme.Px(Space.S); }
+            b.Location = new Point(bx, cy);
+            b.OnCard = true;
+            sp.Controls.Add(b);
+            bx += b.Width + Theme.Px(Space.S);
+        }
+        if (buttons.Count > 0) cy += buttons[0].Height;
+        sp.Height = cy + pad;
+        return sp;
+    }
+
+    // The options strip: a card with a notch pointing up at its wallpaper's tile (NotchX, from the strip's left)
+    public class StripPanel : Panel
+    {
+        public string Style;
+        public int NotchX = -1;
+        public int Notch { get { return Theme.Px(10); } }
+        public StripPanel() { DoubleBuffered = true; BackColor = Theme.Card; TabStop = false; }
+        protected override void OnPaintBackground(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.Clear(Theme.Back);
+            Theme.Smooth(g);
+            int n = Notch;
+            using (var p = Theme.Round(new Rectangle(0, n, Width - 1, Height - 1 - n), Theme.Px(Radius.Card)))
+            using (var b = new SolidBrush(Theme.Card))
+            {
+                g.FillPath(b, p);
+                if (NotchX > 0) g.FillPolygon(b, new[] { new Point(NotchX - n - 1, n + 1), new Point(NotchX, 0), new Point(NotchX + n + 1, n + 1) });
+            }
+        }
     }
 
     // The question above the grid: download a style (Download, Download and play) or remove one
@@ -2145,8 +2446,19 @@ partial class SettingsForm : Form
                                 : ex.Contains(id) ? "Left out of rotation" : "In rotation";
         EventHandler pick = delegate
         {
-            if (id == WallMode()) return;
-            if (Set("panel", "WallpaperMode", id)) RebuildSoon();
+            if (id == WallMode())
+            {
+                if (!HasOptions(id) && !StyleInfo.Builtin(id) && !StyleInfo.Catalogue().Contains(id)) return;
+                stripFor = stripFor == id ? null : id; stripOpened = stripFor != null; searchIndex = null;
+                focusNext = stripFor != null ? "strip:close" : "style:" + id;
+                RebuildSoon();
+                return;
+            }
+            if (Set("panel", "WallpaperMode", id))
+            {
+                stripFor = HasOptions(id) ? id : null; stripOpened = stripFor != null; searchIndex = null;
+                RebuildSoon();
+            }
         };
         EventHandler ask = delegate
         {
@@ -2158,6 +2470,7 @@ partial class SettingsForm : Form
         if (here)
         {
             menu.Add("Play " + StyleInfo.Pretty(id), pick);
+            menu.Add("Options", delegate { stripFor = id; stripOpened = true; searchIndex = null; focusNext = "strip:close"; RebuildSoon(); });
             if (inRotation)
                 menu.Add(ex.Contains(id) ? "Put back in rotation" : "Leave out of rotation", delegate
                 {
@@ -2365,43 +2678,25 @@ partial class SettingsForm : Form
         if (!ColorChoice().TryGetValue(colorStyle, out chosen)) chosen = "original";
         bool isCustom = chosen.StartsWith("custom-");
 
-        Heading(StyleInfo.Pretty(colorStyle) + " colours");
-        if (opts.Count == 0) AddText("Play this wallpaper once to see its colours", Theme.Sub);
-        var tiles = new List<Tile>();
-        Size ts = TileSize(width >= Theme.Px(760) ? 4 : 3, false);
-        foreach (var o in opts)
-        {
-            var opt = o;
-            var t = new Tile(ts.Width, ts.Height)
-            {
-                Name = "color:" + o.Id, Title = o.Name, Swatches = o.Swatch, Selected = !isCustom && o.Id == chosen,
-                ImagePath = Path.Combine(Files.Colors, colorStyle + "-" + o.Id + ".png")
-            };
-            t.Click += delegate { if (ChooseColor(colorStyle, opt.Id)) RebuildSoon(); };
-            tiles.Add(t);
-        }
-        if (Custom.ContainsKey(colorStyle))
-        {
-            var cols = CustomFor(colorStyle, opts);
-            var sw = Custom[colorStyle].Swatch.Select(n => cols[n - 1]).ToArray();
-            string full = Path.Combine(Files.Colors, colorStyle + "-" + CustomId(cols) + ".png");
-            var t = new Tile(ts.Width, ts.Height)
-            {
-                Name = "color:custom", Title = "Custom", Swatches = sw, Selected = isCustom,
-                ImagePath = File.Exists(full) ? full : null
-            };
-            var c2 = cols;
-            t.Click += delegate { if (ChooseCustom(colorStyle, c2)) RebuildSoon(); };
-            tiles.Add(t);
-        }
-        Grid(tiles);
-
-        if (!isCustom || !Custom.ContainsKey(colorStyle)) { codeFor = NoCode; codeText = codeFrom = null; if (entryFor == "colorname") entryFor = entryText = entryFrom = null; return; }   // (no draft to come back to)
+        // (the preset colours are with each wallpaper's tile on the Wallpaper page: StyleStrip. This page makes your own.)
+        if (!Custom.ContainsKey(colorStyle)) { codeFor = NoCode; codeText = codeFrom = null; if (entryFor == "colorname") entryFor = entryText = entryFrom = null; return; }   // (no draft to come back to)
 
         // ---- the custom colours ----
         Heading("Your colours");
         var info = Custom[colorStyle];
         var colors = CustomFor(colorStyle, opts);
+        if (!isCustom)
+        {
+            // another option plays now: these show once they're used (or edited, which uses them)
+            string on = opts.Where(o => o.Id == chosen).Select(o => o.Name).FirstOrDefault() ?? "Original";
+            var cols0 = colors;
+            var use = Button("Use", delegate { if (ChooseCustom(colorStyle, cols0)) RebuildSoon(); });
+            use.Primary = true;
+            use.Name = "color:use";
+            Row("Not in use", on + " plays now", use, null);
+            use.Enabled = codeFor == NoCode;   // (typed or pasted codes open: Apply uses those)
+            y += Theme.Px(Space.M);
+        }
         AddText(info.Note, Theme.Sub);
         string inkNote = LightInkNote(colorStyle, colors);
         if (inkNote != null) AddText(inkNote, Theme.Warn);
@@ -2835,13 +3130,15 @@ partial class SettingsForm : Form
     {
         PageTitle("Playback");
         bool always = AlwaysAnimate() == "1";
-        Heading("Rotation");
-        Pick("WallRotateMinutes", "Change every", null,
-             new[] { "15", "15 minutes", "30", "30 minutes", "60", "1 hour", "120", "2 hours", "240", "4 hours" }, "60", null);
         // (sunset and the weather come from the weather widget's readings: with the widgets only)
         bool sun = widgets || Inc("WallNight", "fixed") == "sun";
-        Pick("WallNight", "Night wallpapers", null, sun ? new[] { "fixed", NightHours(), "sun", "Sunset to sunrise" } : new[] { "fixed", NightHours() }, "fixed", null);
-        if (widgets) Toggle("WallWeather", "Match weather", "Rainy wallpapers when it rains", "0", null);
+        Sentence("A new wallpaper every",
+                 PickWord("WallRotateMinutes", "Change every", new[] { "15", "15 minutes", "30", "30 minutes", "60", "hour", "120", "2 hours", "240", "4 hours" }, "60"),
+                 ", night wallpapers",
+                 PickWord("WallNight", "Night wallpapers", sun ? new[] { "fixed", NightHours(), "sun", "sunset to sunrise" } : new[] { "fixed", NightHours() }, "fixed"),
+                 ".");
+        groupStarted = false;
+        if (widgets) { Heading("Rotation"); Toggle("WallWeather", "Match weather", "Rainy wallpapers when it rains", "0", null); }
         Heading("Pausing");
         Pick("WallOnBattery", "On battery", null, new[] { "pause", "Pause", "play", "Keep playing", "static", "Still image" }, "pause",
              always ? "Never pause is on" : null);
@@ -2893,40 +3190,42 @@ partial class SettingsForm : Form
                 v => Settle(link.Send("save live " + v, true), "ini", "liveStyles", v), null);
         var styles = LiveStyles();
         if (styles.Count == 0) { AddText("No wallpaper on this PC can be drawn live yet.", Theme.Sub); return; }
-        foreach (string name in styles)
+        AddText("Speeds are in each wallpaper's options.", Theme.Sub);
+    }
+
+    // A live wallpaper's speed: a slider, the speed it gives, and Reset (room: the most width it may take)
+    Panel SpeedControl(string n, int room)
+    {
+        var bar = new Slider
         {
-            string n = name;
-            var bar = new Slider
-            {
-                Name = "speed:" + n, Minimum = MinSpeed, Maximum = MaxSpeed, SmallChange = 5, LargeChange = 25,
-                Width = Theme.Px(220), Height = Theme.Px(30), AccessibleName = StyleInfo.Pretty(n) + " speed"
-            };
-            bar.Value = Math.Max(MinSpeed, Math.Min(MaxSpeed, (int)Math.Round(Speed(n) * 100)));
-            var shown = new Label { Text = SpeedLabel(bar.Value), AutoSize = false, Width = Theme.Px(56), ForeColor = Theme.Text, TextAlign = ContentAlignment.MiddleRight };
-            var reset = Button("Reset", null);
-            reset.Name = "speedreset:" + n;
-            // a narrow window: a shorter slider, so the label beside it ("Halftone moon speed") still fits
-            bar.Width = Math.Max(Theme.Px(120), Math.Min(Theme.Px(220), width - Theme.Px(170) - shown.Width - reset.Width - Theme.Px(32)));
-            var holder = new Panel { Size = new Size(bar.Width + shown.Width + reset.Width + Theme.Px(16), Math.Max(bar.Height, reset.Height)), BackColor = Theme.Back };
-            bar.Location = new Point(0, (holder.Height - bar.Height) / 2);
-            shown.Location = new Point(bar.Right, 0); shown.Height = holder.Height;
-            reset.Location = new Point(shown.Right + Theme.Px(16), (holder.Height - reset.Height) / 2);
-            holder.Controls.Add(bar); holder.Controls.Add(shown); holder.Controls.Add(reset);
-            bar.Scroll += delegate
-            {
-                dragging = true;
-                shown.Text = SpeedLabel(bar.Value);
-                unsavedSpeeds[n] = bar;
-                if (!loopscapeAway) PreviewSpeed(n, SpeedValue(bar.Value));
-                // the mouse wheel and keys move it with no button to let go of: save once it has been still a moment
-                SpeedSaveSoon();
-            };
-            bar.Leave += delegate { SaveSpeed(n); dragging = unsavedSpeeds.Count > 0; };
-            bar.MouseUp += delegate { dragging = false; SaveSpeed(n); };
-            bar.KeyUp += delegate { dragging = false; SaveSpeed(n); };
-            reset.Click += delegate { bar.Value = 100; shown.Text = SpeedLabel(100); unsavedSpeeds[n] = bar; SaveSpeed(n); };
-            Row(StyleInfo.Pretty(n) + " speed", "1.00× is original speed", holder, null);
-        }
+            Name = "speed:" + n, Minimum = MinSpeed, Maximum = MaxSpeed, SmallChange = 5, LargeChange = 25,
+            Width = Theme.Px(220), Height = Theme.Px(30), AccessibleName = StyleInfo.Pretty(n) + " speed"
+        };
+        bar.Value = Math.Max(MinSpeed, Math.Min(MaxSpeed, (int)Math.Round(Speed(n) * 100)));
+        var shown = new Label { Text = SpeedLabel(bar.Value), AutoSize = false, Width = Theme.Px(56), ForeColor = Theme.Text, TextAlign = ContentAlignment.MiddleRight };
+        var reset = Button("Reset", null);
+        reset.Name = "speedreset:" + n;
+        // a narrow window: a shorter slider, so the label beside it ("Halftone moon speed") still fits
+        bar.Width = Math.Max(Theme.Px(120), Math.Min(Theme.Px(220), room - shown.Width - reset.Width - Theme.Px(16)));
+        var holder = new Panel { Size = new Size(bar.Width + shown.Width + reset.Width + Theme.Px(16), Math.Max(bar.Height, reset.Height)), BackColor = Theme.Back };
+        bar.Location = new Point(0, (holder.Height - bar.Height) / 2);
+        shown.Location = new Point(bar.Right, 0); shown.Height = holder.Height;
+        reset.Location = new Point(shown.Right + Theme.Px(16), (holder.Height - reset.Height) / 2);
+        holder.Controls.Add(bar); holder.Controls.Add(shown); holder.Controls.Add(reset);
+        bar.Scroll += delegate
+        {
+            dragging = true;
+            shown.Text = SpeedLabel(bar.Value);
+            unsavedSpeeds[n] = bar;
+            if (!loopscapeAway) PreviewSpeed(n, SpeedValue(bar.Value));
+            // the mouse wheel and keys move it with no button to let go of: save once it has been still a moment
+            SpeedSaveSoon();
+        };
+        bar.Leave += delegate { SaveSpeed(n); dragging = unsavedSpeeds.Count > 0; };
+        bar.MouseUp += delegate { dragging = false; SaveSpeed(n); };
+        bar.KeyUp += delegate { dragging = false; SaveSpeed(n); };
+        reset.Click += delegate { bar.Value = 100; shown.Text = SpeedLabel(100); unsavedSpeeds[n] = bar; SaveSpeed(n); };
+        return holder;
     }
 
     double Speed(string style)
