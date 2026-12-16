@@ -887,6 +887,7 @@ class CaptionButton : Drawn
 class FlatButton : Drawn
 {
     public bool Primary, Danger;
+    public bool OnCard;   // on a card (the card's own colour): a lighter grey, so it still shows as a button
     static readonly Color Red = Color.FromArgb(196, 43, 28), RedHot = Color.FromArgb(214, 58, 42);   // white on them: 5.6:1, 4.8:1
     public string Mark;   // a search: marked in its name (Marks)
     public FlatButton(string text)
@@ -904,6 +905,7 @@ class FlatButton : Drawn
         var r = new Rectangle(0, 0, Width - 1, Height - 1);
         Color fill = !Enabled ? Color.FromArgb(32, 34, 40) : Danger ? (hot ? RedHot : Red)
                    : Primary ? (hot ? ControlPaint.Light(Theme.Accent, 0.15f) : Theme.Accent)
+                   : OnCard ? (hot ? ControlPaint.Light(Theme.Hover, 0.25f) : Theme.Hover)
                    : hot ? Theme.Hover : Theme.Card;
         using (var p = Theme.Round(r, Theme.Px(6)))
         using (var b = new SolidBrush(fill)) g.FillPath(b, p);

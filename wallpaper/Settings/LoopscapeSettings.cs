@@ -233,28 +233,43 @@ partial class SettingsForm : Form
     {
         readonly System.Windows.Forms.Timer glide = new System.Windows.Forms.Timer { Interval = 10 };
         float pos;
-        int target;
+        int target, dragTo = -1;
+        [DllImport("user32.dll")] static extern bool RedrawWindow(IntPtr hwnd, IntPtr rect, IntPtr rgn, uint flags);
         public ScrollBox()
         {
             DoubleBuffered = true; AutoScroll = true;
             glide.Tick += delegate
             {
+                if (dragTo >= 0) { int to = dragTo; dragTo = -1; glide.Stop(); SetOffset(to); return; }
                 pos += (target - pos) * 0.22f;
                 if (Math.Abs(target - pos) < 0.75f) { pos = target; glide.Stop(); }
-                AutoScrollPosition = new Point(0, (int)Math.Round(pos));
+                SetOffset((int)Math.Round(pos));
             };
         }
+        // One step: the page moves, and everything it uncovers is drawn at once (each control drawing itself at its
+        // own moment, many steps a second, tears)
+        void SetOffset(int y)
+        {
+            y = Math.Max(0, Math.Min(Range, y));
+            if (y == Offset) return;
+            AutoScrollPosition = new Point(0, y);
+            if (IsHandleCreated) RedrawWindow(Handle, IntPtr.Zero, IntPtr.Zero, 0x100 | 0x80);   // UPDATENOW | ALLCHILDREN
+            if (Moved != null) Moved();
+        }
+        public event Action Moved;   // the page moved (the scroll bar follows at once)
         protected override Point ScrollToControl(Control c) { return DisplayRectangle.Location; }   // no jump when a control takes focus
         public int Offset { get { return -AutoScrollPosition.Y; } }
         public int Range { get { return Math.Max(0, DisplayRectangle.Height - ClientSize.Height); } }
         public void GlideTo(int y)
         {
+            dragTo = -1;
             if (!glide.Enabled) pos = Offset;
             target = Math.Max(0, Math.Min(Range, y));
             glide.Start();
         }
-        public void JumpTo(int y) { glide.Stop(); AutoScrollPosition = new Point(0, Math.Max(0, Math.Min(Range, y))); }
-        public void StopGlide() { glide.Stop(); }
+        // dragging the bar: the page goes where it's dragged, once per tick however often the mouse moves
+        public void JumpTo(int y) { dragTo = Math.Max(0, Math.Min(Range, y)); if (!glide.Enabled) glide.Start(); }
+        public void StopGlide() { glide.Stop(); dragTo = -1; }
         // a wheel turn: about 110 px a notch at the usual three lines, on from where a glide is heading
         public void Wheel(int delta)
         {
@@ -281,7 +296,7 @@ partial class SettingsForm : Form
     class SlimBar : Drawn
     {
         readonly ScrollBox box;
-        readonly System.Windows.Forms.Timer watch = new System.Windows.Forms.Timer { Interval = 16 };
+        readonly System.Windows.Forms.Timer watch = new System.Windows.Forms.Timer { Interval = 250 };
         string seen = "";
         int grab = -1;   // dragging: where on the thumb it was taken
         public SlimBar(ScrollBox box)
@@ -290,6 +305,7 @@ partial class SettingsForm : Form
             TabStop = false;
             Cursor = Cursors.Default;
             BackColor = Theme.Back;
+            box.Moved += () => { if (!IsDisposed) { Invalidate(); Update(); } };
             watch.Tick += delegate
             {
                 string now = box.Offset + "|" + box.Range + "|" + box.ClientSize.Height;
@@ -323,7 +339,7 @@ partial class SettingsForm : Form
         {
             var t = Thumb();
             if (t.IsEmpty || e.Button != MouseButtons.Left) return;
-            if (e.Y >= t.Top && e.Y < t.Bottom) { grab = e.Y - t.Top; Capture = true; Invalidate(); }
+            if (e.Y >= t.Top && e.Y < t.Bottom) { box.StopGlide(); grab = e.Y - t.Top; Capture = true; Invalidate(); }
             else box.GlideTo(box.Offset + (e.Y < t.Top ? -1 : 1) * (int)(box.ClientSize.Height * 0.9));
         }
         protected override void OnMouseMove(MouseEventArgs e)
@@ -365,8 +381,10 @@ partial class SettingsForm : Form
         FormBorderStyle = FormBorderStyle.Sizable;
         MaximizeBox = true;
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(Theme.Px(980), Theme.Px(700));
-        MinimumSize = new Size(Theme.Px(760), Theme.Px(660));   // (every page in the sidebar)
+        // (no bigger than the screen's free area: at a large text size the usual size can be more than it holds)
+        var work = Screen.FromPoint(Cursor.Position).WorkingArea;
+        MinimumSize = new Size(Math.Min(Theme.Px(760), work.Width), Math.Min(Theme.Px(660), work.Height));   // (every page in the sidebar)
+        ClientSize = new Size(Math.Min(Theme.Px(980), work.Width - Theme.Px(16)), Math.Min(Theme.Px(700), work.Height - Theme.Px(40)));
         KeyPreview = true;
         try { Icon = Icon.ExtractAssociatedIcon(Path.Combine(Files.ExeDir, "Loopscape.exe")); } catch { }
         try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
@@ -427,7 +445,11 @@ partial class SettingsForm : Form
         poll.Interval = 1000;
         poll.Tick += delegate { Poll(); };
         poll.Start();
-        Resize += delegate { maxButton.Invalidate(); if (WindowState != FormWindowState.Minimized && content.Width != builtWidth) RebuildSoon(); };
+        // the page is laid out again once the size settles (not for each step of dragging the window's edge)
+        var settle = new System.Windows.Forms.Timer { Interval = 120 };
+        settle.Tick += delegate { settle.Stop(); if (WindowState != FormWindowState.Minimized && content.Width != builtWidth) RebuildSoon(); };
+        Resize += delegate { maxButton.Invalidate(); if (WindowState != FormWindowState.Minimized && content.Width != builtWidth) { settle.Stop(); settle.Start(); } };
+        ResizeEnd += delegate { settle.Stop(); if (WindowState != FormWindowState.Minimized && content.Width != builtWidth) RebuildSoon(); };
         FormClosing += delegate { SaveSpeeds(); if (saveCityNow != null) saveCityNow(); poll.Stop(); link.Dispose(); };
         searchTimer.Tick += delegate
         {
@@ -636,7 +658,9 @@ partial class SettingsForm : Form
         if (modal > 0 || dragging) return;
         var f = ActiveControl as ComboBox;
         if (f != null && f.DroppedDown) return;
-        if (ActiveControl is TextBox) return;
+        // (typing in the page: later, as laying it out again would take the box away; the sidebar's search box
+        // stays put, so it doesn't hold changes up)
+        if (ActiveControl is TextBox && content.ContainsFocus) return;
         if (!RememberStamps(now)) return;
         Reload();
         UpdateAccent(now, true);   // (with the settings just read)
@@ -741,7 +765,25 @@ partial class SettingsForm : Form
     // tooltip); the button at its top switches, and the choice is kept (sidebar.txt)
     bool sideNarrow = Theme.Pref("sidebar.txt", "wide", "wide", "narrow") == "narrow";
     int SideWidth { get { return sideNarrow ? NarrowWidth : WideWidth; } }
-    readonly ToolTip sideTips = new ToolTip();
+    readonly ToolTip sideTips = DarkTips();
+    // The narrow sidebar's names, in the window's colours (Windows draws its own light)
+    static ToolTip DarkTips()
+    {
+        var t = new ToolTip { OwnerDraw = true, InitialDelay = 400 };
+        t.Popup += (s, e) =>
+        {
+            var sz = TextRenderer.MeasureText(t.GetToolTip(e.AssociatedControl), Theme.Body);
+            e.ToolTipSize = new Size(sz.Width + Theme.Px(16), sz.Height + Theme.Px(10));
+        };
+        t.Draw += (s, e) =>
+        {
+            using (var b = new SolidBrush(Theme.Card)) e.Graphics.FillRectangle(b, e.Bounds);
+            using (var p = new Pen(Theme.Stroke)) e.Graphics.DrawRectangle(p, 0, 0, e.Bounds.Width - 1, e.Bounds.Height - 1);
+            TextRenderer.DrawText(e.Graphics, e.ToolTipText, Theme.Body, e.Bounds, Theme.Text,
+                                  TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+        };
+        return t;
+    }
     static readonly Dictionary<string, string> PageIcons = new Dictionary<string, string> {
         { "Wallpaper", "photo" }, { "Colors", "palette" }, { "Playback", "player-play" }, { "Profiles", "user-circle" },
         { "Widgets", "apps" }, { "Look", "eye" }, { "Time & Weather", "sun" }, { "Placement", "arrows-move" },
@@ -1337,6 +1379,7 @@ partial class SettingsForm : Form
         if (!top) content.AutoScrollPosition = new Point(-scroll.X, -scroll.Y);
         // the counts beside the page names follow a change (read again after one: Reload, Remember)
         if (search.Length > 0 && searchIndex == null && !indexing) CountFound(false);
+        if (slimBar != null) slimBar.Invalidate();   // (the page's new length)
     }
 
     void BuildPage(string p)
@@ -1365,6 +1408,8 @@ partial class SettingsForm : Form
         {
             var l = c as Label;
             if (l != null) l.UseMnemonic = false;
+            var fb = c as FlatButton;
+            if (fb != null) fb.OnCard = parent is CardPanel;
             // names for screen readers (and UI tests): a tile by its title, a chip by its colour's name
             var t = c as Tile;
             if (t != null && t.AccessibleName == null) { t.AccessibleName = t.Text = t.Title; t.AccessibleRole = AccessibleRole.PushButton; }
@@ -1654,7 +1699,7 @@ partial class SettingsForm : Form
         // ---- what's playing ----
         int picW = Theme.Px(256), picH = picW * 9 / 16;
         var card = new CardPanel { Size = new Size(width, picH + Theme.Px(12)), Location = new Point(x0, y) };
-        var pic = new PictureFrame { ImagePath = playing.Length > 0 ? StillOf(playing) : null, Location = new Point(Theme.Px(6), Theme.Px(6)), Size = new Size(picW, picH) };
+        var pic = new PictureFrame { ImagePath = playing.Length > 0 ? StillOf(playing) : null, Style = playing.Length > 0 ? playing : null, Location = new Point(Theme.Px(6), Theme.Px(6)), Size = new Size(picW, picH) };
         card.Controls.Add(pic);
         int tx = pic.Right + Theme.Px(18);
         string name = st.ContainsKey("name") && st["name"].Length > 0 ? st["name"] : (playing.Length > 0 ? StyleInfo.Pretty(playing) : "Nothing yet");
@@ -1900,7 +1945,9 @@ partial class SettingsForm : Form
         // lays the grid out again for what's typed and the pills on (in place: the page isn't built again, so the
         // search box keeps the focus and the page its scroll)
         var panel = content;   // (the page this grid is on: a search's unseen page, too)
-        Func<int> filter = () =>
+        bool gridBuilt = false;
+        Func<int> filter = null;
+        Func<int> layOut = () =>
         {
             int i = 0;
             // (a control's place counts from what's in view: once the page is scrolled, top is that much higher)
@@ -1923,6 +1970,19 @@ partial class SettingsForm : Form
             if (end != null) end.Top = Math.Max(bottom, dy == 0 ? bottom : panel.ClientSize.Height - end.Height);
             return i;
         };
+        // (once the page is up: its drawing paused while the tiles move and hide, then drawn once)
+        filter = () =>
+        {
+            if (!gridBuilt) return layOut();
+            bool frozen = Freeze(panel);
+            panel.SuspendLayout();
+            try { return layOut(); }
+            finally
+            {
+                panel.ResumeLayout(false);
+                if (frozen) { SendMessage(panel.Handle, 0x000B, (IntPtr)1, IntPtr.Zero); Redraw(panel); }
+            }
+        };
         search.TextChanged += delegate { styleQuery = search.Text; filter(); };
         search.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) e.SuppressKeyPress = true; };   // (no beep)
         foreach (var p in pills)
@@ -1937,6 +1997,7 @@ partial class SettingsForm : Form
             };
         }
         int shown = filter();
+        gridBuilt = true;
         y = shown == 0 ? none.Bottom + Theme.Px(12) : top + ((shown + across - 1) / across) * (ts.Height + gap);
     }
 
@@ -2075,11 +2136,14 @@ partial class SettingsForm : Form
     class PictureFrame : Control
     {
         public string ImagePath;
+        public string Style;   // no still on this PC: the style's preview's first frame, as the tiles show
         public PictureFrame() { SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.SupportsTransparentBackColor, true); BackColor = Color.Transparent; }
         protected override void OnPaint(PaintEventArgs e)
         {
             Theme.Smooth(e.Graphics);
-            Thumbs.DrawCover(e.Graphics, Thumbs.Get(ImagePath), new Rectangle(0, 0, Width - 1, Height - 1), Theme.Px(6), 255);
+            Image img = Thumbs.Get(ImagePath);
+            if (img == null && Style != null && Previews.Has(Style)) img = Previews.First(Style);
+            Thumbs.DrawCover(e.Graphics, img, new Rectangle(0, 0, Width - 1, Height - 1), Theme.Px(6), 255);
         }
     }
 
@@ -2476,8 +2540,12 @@ partial class SettingsForm : Form
         BeginInvoke((Action)delegate
         {
             if (band.IsDisposed) return;
+            content.StopGlide();
+            int at = -content.AutoScrollPosition.Y;
             int below = band.Bottom + Theme.Px(12) - content.ClientSize.Height;
-            if (below > 0) content.AutoScrollPosition = new Point(0, -content.AutoScrollPosition.Y + below);
+            int above = band.Top - Theme.Px(12);   // (above the view: the page scrolls up to it)
+            if (above < 0) content.AutoScrollPosition = new Point(0, Math.Max(0, at + above));
+            else if (below > 0) content.AutoScrollPosition = new Point(0, at + below);
         });
     }
 
@@ -2811,7 +2879,7 @@ partial class SettingsForm : Form
                 dragging = true;
                 shown.Text = SpeedLabel(bar.Value);
                 unsavedSpeeds[n] = bar;
-                if (!loopscapeAway) link.Send("speed " + n + " " + SpeedValue(bar.Value), true);
+                if (!loopscapeAway) PreviewSpeed(n, SpeedValue(bar.Value));
                 // the mouse wheel and keys move it with no button to let go of: save once it has been still a moment
                 SpeedSaveSoon();
             };
@@ -2842,6 +2910,27 @@ partial class SettingsForm : Form
     Action saveCityNow;   // the Options page's city box, saved as the window closes (BuildOptions)
 
     void SaveSpeeds() { foreach (string n in new List<string>(unsavedSpeeds.Keys)) SaveSpeed(n); dragging = false; }
+
+    // The speed shown live while the slider moves: only the latest, at most 25 times a second (each waits for
+    // Loopscape's answer, so one per step of a fast drag would hold the window up)
+    System.Windows.Forms.Timer previewTimer;
+    string previewCmd;
+    void PreviewSpeed(string style, string value)
+    {
+        previewCmd = "speed " + style + " " + value;
+        if (previewTimer == null)
+        {
+            previewTimer = new System.Windows.Forms.Timer { Interval = 40 };
+            previewTimer.Tick += delegate
+            {
+                string c = previewCmd;
+                previewCmd = null;
+                if (c == null) { previewTimer.Stop(); return; }
+                if (!loopscapeAway) link.Send(c, true);
+            };
+        }
+        if (!previewTimer.Enabled) { string c = previewCmd; previewCmd = null; link.Send(c, true); previewTimer.Start(); }
+    }
 
     System.Windows.Forms.Timer speedTimer;
     void SpeedSaveSoon()

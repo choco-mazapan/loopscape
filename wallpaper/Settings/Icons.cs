@@ -27,6 +27,15 @@ static class Icons
     };
 
     // Draws the icon in the box (a square works best), in colour c
+    // each path's shapes, read once (an icon is drawn on every repaint of its row)
+    static readonly Dictionary<string, List<Sub>> parsed = new Dictionary<string, List<Sub>>();
+    static List<Sub> Parsed(string d)
+    {
+        List<Sub> l;
+        if (!parsed.TryGetValue(d, out l)) parsed[d] = l = new List<Sub>(Parse(d));
+        return l;
+    }
+
     public static void Draw(Graphics g, string name, RectangleF box, Color c)
     {
         string[] ds;
@@ -38,10 +47,10 @@ static class Icons
         using (var pen = new Pen(c, 2 * k) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
         using (var dot = new SolidBrush(c))
             foreach (string d in ds)
-                foreach (var sub in Parse(d))
+                foreach (var sub in Parsed(d))
                 {
-                    var pts = sub.Points;
-                    for (int i = 0; i < pts.Count; i++) pts[i] = new PointF(ox + pts[i].X * k, oy + pts[i].Y * k);
+                    var pts = new List<PointF>(sub.Points.Count);   // (the cached shape stays in its 24-unit grid)
+                    foreach (var p in sub.Points) pts.Add(new PointF(ox + p.X * k, oy + p.Y * k));
                     // a dot ("h.01"): a round end alone isn't drawn reliably for so short a line
                     if (sub.Extent < 0.1f)
                     {

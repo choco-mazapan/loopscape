@@ -35,8 +35,8 @@ partial class SettingsForm
         bool needRainmeter = Files.RainmeterExe() == null;
         var get = Button(gettingWidgets ? "Getting widgets..." : "Get widgets", delegate { GetWidgets(); });
         get.Name = "btn:Widgets:Get";
-        get.Enabled = !gettingWidgets;
         Row("Desktop widgets", needRainmeter ? "Installs Rainmeter too; Windows asks for permission" : "Seven small panels for your desktop", get, null);
+        get.Enabled = !gettingWidgets;   // (after Row, which turns its control on)
         if (!Directory.Exists(WidgetsSource)) { AddText("Reinstall Loopscape to get the widgets.", Theme.Warn); return; }
         y += Theme.Px(8);
 
@@ -44,7 +44,7 @@ partial class SettingsForm
         int picW = Theme.Px(190), picH = Theme.Px(98), pad = Theme.Px(12);
         foreach (var w in WidgetTour)
         {
-            var card = new Panel { BackColor = Theme.Card, Location = new Point(x0, y), Size = new Size(width, picH + 2 * pad) };
+            var card = new CardPanel { Location = new Point(x0, y), Size = new Size(width, picH + 2 * pad) };   // (rounded, as the other cards)
             card.AccessibleName = w[1] + ": " + w[2];
             var pic = new PictureBox { Location = new Point(pad, pad), Size = new Size(picW, picH), SizeMode = PictureBoxSizeMode.Zoom, BackColor = Theme.Card };
             try
@@ -57,11 +57,12 @@ partial class SettingsForm
             pic.Disposed += delegate { if (pic.Image != null) pic.Image.Dispose(); };
             card.Controls.Add(pic);
             int tx = pad + picW + Theme.Px(18), tw = width - tx - pad;
-            var name = new Label { Text = w[1], Font = Theme.Head, ForeColor = Theme.Text, AutoSize = true, Location = new Point(tx, pad + Theme.Px(10)) };
+            var name = new Label { Text = w[1], Font = Theme.Head, ForeColor = Theme.Text, BackColor = Theme.Card, AutoSize = true, Location = new Point(tx, pad + Theme.Px(10)) };
             card.Controls.Add(name);
-            var about = new Label { Text = w[2], Font = Theme.Body, ForeColor = Theme.Sub, Location = new Point(tx, name.Bottom + Theme.Px(6)) };
+            var about = new Label { Text = w[2], Font = Theme.Body, ForeColor = Theme.Sub, BackColor = Theme.Card, Location = new Point(tx, name.Bottom + Theme.Px(6)) };
             about.Size = new Size(tw, TextRenderer.MeasureText(w[2], about.Font, new Size(tw, 1000), TextFormatFlags.WordBreak).Height + Theme.Px(4));
             card.Controls.Add(about);
+            card.Height = Math.Max(card.Height, about.Bottom + pad);   // (a long description: the card grows, nothing cut)
             content.Controls.Add(card);
             y = card.Bottom + Theme.Px(8);
         }
