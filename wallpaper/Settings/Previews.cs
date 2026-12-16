@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -81,6 +81,11 @@ static class Previews
         return null;
     }
     // The first frame: a picture for a style whose still isn't on this PC. Kept once loaded.
+    // (only if it's here already: nothing is fetched)
+    public static Bitmap FirstIfHere(string style)
+    {
+        lock (gate) { Bitmap b; return firsts.TryGetValue(style, out b) ? b : null; }
+    }
     public static Bitmap First(string style)
     {
         lock (gate) { Bitmap b; if (firsts.TryGetValue(style, out b)) return b; }

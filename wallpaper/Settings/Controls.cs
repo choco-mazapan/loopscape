@@ -1056,7 +1056,7 @@ static class Thumbs
             }
             var o = Owner;
             if (small != null && o != null && o.IsHandleCreated && Interlocked.Exchange(ref redrawPending, 1) == 0)
-                try { o.BeginInvoke((MethodInvoker)delegate { redrawPending = 0; o.Invalidate(true); }); } catch { redrawPending = 0; }
+                try { o.BeginInvoke((MethodInvoker)delegate { redrawPending = 0; o.Invalidate(true); Tile.Warm(o); }); } catch { redrawPending = 0; }
         });
         return null;
     }
@@ -1111,7 +1111,7 @@ class Tile : Drawn
     public string[] Swatches;   // hex colours drawn as dots on the picture
     public bool Compact;        // one line: a small picture with the name beside it (a choice that leads to more below)
     public string Mark;         // a search: marked in the name and the note (Marks)
-    public string Preview;      // a style whose preview plays under the mouse (Previews), for one not downloaded yet
+    public string Preview;      // a style not downloaded yet, with no still: its preview's first frame (Previews)
     // the text keeps the lift's shift (TextRenderer ignores the Graphics transform unless told)
     const TextFormatFlags Keep = TextFormatFlags.PreserveGraphicsTranslateTransform;
     public Tile(int w, int h) { Size = new Size(w, h); Font = Theme.Body; TabStop = true; }
@@ -1120,9 +1120,63 @@ class Tile : Drawn
     public static int TitleH { get { return Theme.Px(28); } }
     public static int NoteH { get { return Theme.Px(18); } }
 
+    // At rest a tile is drawn once into a picture and that is shown again (scrolling a page of tiles redraws them all
+    // at every step, and scaling their pictures each time made it lag); under the mouse it's drawn as it is
+    Bitmap cache;
+    Image cacheImg;
+    string cacheKey;
+    bool Cached { get { return !hot && Parent != null && Parent.BackColor.A == 255; } }
+    Image Picture(bool fetch = true)
+    {
+        Image img = Thumbs.Get(ImagePath);
+        if (img == null && Preview != null) img = fetch ? Previews.First(Preview) : Previews.FirstIfHere(Preview);   // no still on this PC: the preview's first frame
+        return img;
+    }
+    protected override void OnPaintBackground(PaintEventArgs e) { if (!Cached) base.OnPaintBackground(e); }
     protected override void OnPaint(PaintEventArgs e)
     {
-        var g = e.Graphics;
+        Image img = Compact ? null : Picture();
+        if (!Cached) { PaintTile(e.Graphics, img); return; }
+        Ready(img);
+        e.Graphics.DrawImageUnscaled(cache, 0, 0);
+    }
+    // Every tile on a page drawn ahead (when the page is made and as pictures arrive), so one scrolled into view
+    // only shows its picture: drawing it from nothing as it came in left the rows below behind, torn
+    public static void Warm(Control page)
+    {
+        if (page == null || page.IsDisposed) return;
+        foreach (Control c in page.Controls)
+        {
+            var t = c as Tile;
+            if (t != null && t.Visible && t.Cached) t.Ready(t.Compact ? null : t.Picture(false));   // (a style's preview is fetched only once it shows)
+        }
+    }
+    void Ready(Image img)
+    {
+        string key = string.Join("|", new[] { Width + "x" + Height, ImagePath, Title, Note, Badge, Mark, Selected + "" + Faded + Struck + Playing + Compact,
+                                              (Focused && ShowFocusCues) + "", Enabled + "", Parent.BackColor.ToArgb() + "",
+                                              Swatches == null ? "" : string.Join(",", Swatches), Font.Name + Font.Size });
+        if (cache == null || key != cacheKey || !ReferenceEquals(img, cacheImg) || (Compact && cacheImg == null && Thumbs.Get(ImagePath) != null))
+        {
+            if (cache != null) cache.Dispose();
+            cache = new Bitmap(Math.Max(1, Width), Math.Max(1, Height), PixelFormat.Format24bppRgb);   // (opaque: GDI text draws on it)
+            using (var g = Graphics.FromImage(cache))
+            {
+                g.Clear(Parent.BackColor);
+                PaintTile(g, img);
+            }
+            cacheKey = key;
+            cacheImg = Compact ? Thumbs.Get(ImagePath) : img;
+        }
+    }
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing && cache != null) { cache.Dispose(); cache = null; }
+        base.Dispose(disposing);
+    }
+
+    void PaintTile(Graphics g, Image img)
+    {
         Theme.Smooth(g);
         int pad = Theme.Px(6), rad = Theme.Px(8);
         // Under the mouse a picture tile lifts a little: it's drawn lift pixels higher over a soft shadow (at rest it
@@ -1168,13 +1222,6 @@ class Tile : Drawn
         }
         int textH = TitleH + (Note != null ? NoteH : 0);
         var pic = new Rectangle(pad, pad, Width - 2 * pad, Height - 2 * pad - textH);
-        Image img = Thumbs.Get(ImagePath);
-        if (Preview != null)
-        {
-            Image frame = hot ? Previews.Frame(Preview, Previews.Now) : null;
-            if (frame != null) { img = frame; Previews.Again(this); }
-            else if (img == null) img = Previews.First(Preview);   // no still on this PC: the preview's first frame
-        }
         Thumbs.DrawCover(g, img, pic, Theme.Px(5), Struck ? 90 : Faded ? 120 : 255, Struck);
         if (Swatches != null && Swatches.Length > 0)
         {

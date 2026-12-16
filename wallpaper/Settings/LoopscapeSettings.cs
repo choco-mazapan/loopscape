@@ -235,6 +235,13 @@ partial class SettingsForm : Form
         float pos;
         int target, dragTo = -1;
         [DllImport("user32.dll")] static extern bool RedrawWindow(IntPtr hwnd, IntPtr rect, IntPtr rgn, uint flags);
+        [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam);
+        // The page and everything on it painted off screen and shown whole (WS_EX_COMPOSITED): scrolling showed the
+        // parts as each was drawn, a torn strip at the bottom
+        protected override CreateParams CreateParams
+        {
+            get { var cp = base.CreateParams; cp.ExStyle |= 0x02000000; return cp; }
+        }
         public ScrollBox()
         {
             DoubleBuffered = true; AutoScroll = true;
@@ -252,8 +259,14 @@ partial class SettingsForm : Form
         {
             y = Math.Max(0, Math.Min(Range, y));
             if (y == Offset) return;
-            AutoScrollPosition = new Point(0, y);
-            if (IsHandleCreated) RedrawWindow(Handle, IntPtr.Zero, IntPtr.Zero, 0x100 | 0x80);   // UPDATENOW | ALLCHILDREN
+            // The view is drawn again whole at each step rather than shifted by Windows and the gap filled after: shifted,
+            // the parts moved one by one and the gap showed what was there before, a torn strip at the bottom
+            // (the tiles draw from pictures made ahead, so a whole view is quick)
+            if (!IsHandleCreated) { AutoScrollPosition = new Point(0, y); return; }
+            SendMessage(Handle, 0x000B, IntPtr.Zero, IntPtr.Zero);   // WM_SETREDRAW off
+            try { AutoScrollPosition = new Point(0, y); }
+            finally { SendMessage(Handle, 0x000B, (IntPtr)1, IntPtr.Zero); }
+            RedrawWindow(Handle, IntPtr.Zero, IntPtr.Zero, 0x1 | 0x4 | 0x400 | 0x80 | 0x100);   // INVALIDATE | ERASE | FRAME | ALLCHILDREN | UPDATENOW
             if (Moved != null) Moved();
         }
         public event Action Moved;   // the page moved (the scroll bar follows at once)
@@ -1937,6 +1950,7 @@ partial class SettingsForm : Form
             var t = make(s, tagsOf[s], ts);
             content.Controls.Add(t);
             tiles.Add(new KeyValuePair<Tile, string>(t, s));
+            Thumbs.Get(t.ImagePath);   // (every picture starts loading now, not as it scrolls into view)
         }
         var none = new Label { Text = "No styles match", ForeColor = Theme.Sub, AutoSize = true, Location = new Point(x0, y), BackColor = Color.Transparent };
         content.Controls.Add(none);
@@ -1998,6 +2012,8 @@ partial class SettingsForm : Form
         }
         int shown = filter();
         gridBuilt = true;
+        var warmPage = panel;
+        if (panel.IsHandleCreated) panel.BeginInvoke((MethodInvoker)delegate { Tile.Warm(warmPage); });
         y = shown == 0 ? none.Bottom + Theme.Px(12) : top + ((shown + across - 1) / across) * (ts.Height + gap);
     }
 
