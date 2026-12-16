@@ -338,7 +338,7 @@ partial class SettingsForm
             else PlayPlaylist(int.Parse(v));
             RebuildSoon();
         };
-        Row("Playlist", "Right-click a style to skip it", c, null);
+        Row("Playlist", null, c, null);
         if (!File.Exists(Files.Inc)) return;   // (no widgets, no Settings.inc: nowhere to keep playlists)
         var open = Button("Edit", delegate { playlistEdit = 0; ForgetPlaylistAsks(); ShowPage("Playlists"); });
         open.Name = "btn:Wallpaper:Playlists";
