@@ -908,21 +908,18 @@ partial class SettingsForm : Form
         ToggleSide(delegate { if (searchBox != null) { searchBox.Focus(); searchBox.SelectAll(); } });
     }
 
-    // Narrow <-> wide: the sidebar slides (a fifth of a second, easing in and out). What moves is a picture: a cover
-    // over the window shows the wide sidebar cut at the moving edge and the page riding along with it, while the real
-    // controls are put in their new places underneath, out of sight; then the cover goes in one go. (Moving the real
-    // controls each frame tears: each draws itself at its own moment.) then: run after.
-    readonly System.Windows.Forms.Timer sideSlide = new System.Windows.Forms.Timer { Interval = 10 };
-    bool sliding;
+    // Narrow <-> wide, at once (a slide felt slow). A still picture of the window covers it while the sidebar and page
+    // are laid out again underneath, then goes: the change shows in one go, nothing drawn half done. then: run after.
+    bool switching;
     void ToggleSide() { ToggleSide(null); }
     void ToggleSide(Action then)
     {
-        if (sliding) return;
+        if (switching) return;
+        switching = true;
         bool toNarrow = !sideNarrow;
         Theme.SavePref("sidebar.txt", toNarrow ? "narrow" : "wide");
         content.StopGlide();
-        int from = side.Width, to = toNarrow ? NarrowWidth : WideWidth;
-        SlideCover cover = null;
+        StillCover cover = null;
         try
         {
             if (WindowState != FormWindowState.Minimized && Visible && ClientSize.Width > 0 && ClientSize.Height > 0)
@@ -930,8 +927,7 @@ partial class SettingsForm : Form
                 var shot = ClientShot();
                 if (shot != null)
                 {
-                    cover = new SlideCover(shot, pageHost.Top, pageHost.Bottom, from, ClientSize) { Bounds = ClientRectangle };
-                    cover.Side = cover.CutSide(from);   // (the sidebar as it is: shown until the wide one's picture is in)
+                    cover = new StillCover(shot) { Bounds = ClientRectangle };
                     Controls.Add(cover);
                     cover.BringToFront();
                     cover.Refresh();
@@ -939,58 +935,25 @@ partial class SettingsForm : Form
             }
         }
         catch { if (cover != null) { cover.Dispose(); cover = null; } }
-        // underneath: the sidebar and page in their new places
-        Action finish = null;
         try
         {
-            if (cover != null && !toNarrow)
-            {
-                // (the wide sidebar, drawn into a picture for the cover: before its drawing is paused)
-                sideNarrow = false;
-                side.Width = WideWidth;   // (first: the rows are laid out for the sidebar's width)
-                RedoSide();
-                try { var pic = SidePicture(); var was = cover.Side; cover.Side = pic; if (was != null) was.Dispose(); } catch { }
-            }
             Freeze(side); Freeze(pageHost);
             sideNarrow = toNarrow;
-            side.Width = to;
+            side.Width = toNarrow ? NarrowWidth : WideWidth;   // (first: the rows are laid out for the sidebar's width)
             RedoSide();
             PerformLayout();
             Rebuild();
         }
-        catch
+        finally
         {
-            // (whatever went wrong: the window is shown again as it now is, not left covered)
-            if (cover != null) cover.Side = null;
-        }
-        finish = () =>
-        {
-            sliding = false;
             SendMessage(side.Handle, 0x000B, (IntPtr)1, IntPtr.Zero);
             SendMessage(pageHost.Handle, 0x000B, (IntPtr)1, IntPtr.Zero);
             if (cover != null) { Controls.Remove(cover); cover.Dispose(); }
             Redraw(this);
-            if (sideToggle != null) sideToggle.Focus();
-            if (then != null) then();
-        };
-        if (cover == null || cover.Side == null) { finish(); return; }
-        var clock = Stopwatch.StartNew();
-        const double ms = 200;
-        sliding = true;
-        EventHandler tick = null;
-        tick = delegate
-        {
-            double t = Math.Min(1, clock.ElapsedMilliseconds / ms);
-            double e = t < 0.5 ? 4 * t * t * t : 1 - Math.Pow(-2 * t + 2, 3) / 2;   // ease in and out
-            cover.Edge = (int)Math.Round(from + (to - from) * e);
-            cover.Refresh();
-            if (t < 1) return;
-            sideSlide.Stop();
-            sideSlide.Tick -= tick;
-            finish();
-        };
-        sideSlide.Tick += tick;
-        sideSlide.Start();
+            switching = false;
+        }
+        if (sideToggle != null) sideToggle.Focus();
+        if (then != null) then();
     }
 
     // The window's inside as it is on screen, into a picture (PrintWindow: the client area, fully drawn)
@@ -1009,63 +972,20 @@ partial class SettingsForm : Form
         b.Dispose();
         return null;
     }
-    // The sidebar as it is now (laid out, not shown), into a picture
-    Bitmap SidePicture()
-    {
-        if (logo != null) logo.Refresh();
-        // (no see-through: Windows' text drawn into a picture that has it comes out invisible)
-        var b = new Bitmap(side.Width, side.Height, System.Drawing.Imaging.PixelFormat.Format24bppRgb);
-        side.DrawToBitmap(b, new Rectangle(Point.Empty, b.Size));
-        return b;
-    }
 
-    // Covers the window while the sidebar slides: the sidebar's picture up to the edge, the page's picture from the
-    // edge (its top bar and bottom line stay where they are, by the right)
-    class SlideCover : Control
+    // A picture over the whole window, for the moment it's laid out again
+    class StillCover : Control
     {
         readonly Bitmap shot;
-        readonly int pageTop, pageBottom, from;
-        public Bitmap Side;
-        public int Edge;
-        public SlideCover(Bitmap shot, int pageTop, int pageBottom, int from, Size size)
+        public StillCover(Bitmap shot)
         {
-            this.shot = shot; this.pageTop = pageTop; this.pageBottom = pageBottom; this.from = from; Edge = from;
+            this.shot = shot;
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.Opaque, true);
             SetStyle(ControlStyles.Selectable, false);
             TabStop = false;
         }
-        public Bitmap CutSide(int w)
-        {
-            var b = new Bitmap(w, shot.Height, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
-            using (var g = Graphics.FromImage(b)) g.DrawImage(shot, new Rectangle(0, 0, w, shot.Height), new Rectangle(0, 0, w, shot.Height), GraphicsUnit.Pixel);
-            return b;
-        }
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            var g = e.Graphics;
-            g.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceCopy;
-            g.InterpolationMode = InterpolationMode.NearestNeighbor;
-            using (var b = new SolidBrush(Theme.Back)) g.FillRectangle(b, ClientRectangle);
-            int rest = shot.Width - from;   // (the page's part of the picture)
-            // the top bar and the bottom line: by the right, as they're docked
-            int right = Width - rest;
-            if (pageTop > 0) g.DrawImage(shot, new Rectangle(right, 0, rest, pageTop), new Rectangle(from, 0, rest, pageTop), GraphicsUnit.Pixel);
-            if (pageBottom < shot.Height)
-                g.DrawImage(shot, new Rectangle(right, pageBottom, rest, shot.Height - pageBottom), new Rectangle(from, pageBottom, rest, shot.Height - pageBottom), GraphicsUnit.Pixel);
-            // the page, riding with the edge
-            g.DrawImage(shot, new Rectangle(Edge, pageTop, rest, pageBottom - pageTop), new Rectangle(from, pageTop, rest, pageBottom - pageTop), GraphicsUnit.Pixel);
-            if (Side != null)
-            {
-                int w = Math.Min(Edge, Side.Width);
-                g.DrawImage(Side, new Rectangle(0, 0, w, Math.Min(Height, Side.Height)), new Rectangle(0, 0, w, Math.Min(Height, Side.Height)), GraphicsUnit.Pixel);
-                if (Edge > w) using (var b = new SolidBrush(Theme.Side)) g.FillRectangle(b, w, 0, Edge - w, Height);
-            }
-        }
-        protected override void Dispose(bool disposing)
-        {
-            if (disposing) { shot.Dispose(); if (Side != null) Side.Dispose(); }
-            base.Dispose(disposing);
-        }
+        protected override void OnPaint(PaintEventArgs e) { e.Graphics.DrawImageUnscaled(shot, 0, 0); }
+        protected override void Dispose(bool disposing) { if (disposing) shot.Dispose(); base.Dispose(disposing); }
     }
 
     // ---- search: the box above the pages ----
