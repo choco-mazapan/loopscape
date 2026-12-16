@@ -26,7 +26,7 @@ static class Icons
         { "user-circle", new[] { "M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0", "M9 10a3 3 0 1 0 6 0a3 3 0 1 0 -6 0", "M6.168 18.849a4 4 0 0 1 3.832 -2.849h4a4 4 0 0 1 3.834 2.855" } },
     };
 
-    // Draws the icon in the box (a square works best), in colour c
+    // Draws the icon in the box (a square works best), in color c
     // each path's shapes, read once (an icon is drawn on every repaint of its row)
     static readonly Dictionary<string, List<Sub>> parsed = new Dictionary<string, List<Sub>>();
     static List<Sub> Parsed(string d)

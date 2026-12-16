@@ -140,7 +140,7 @@ Source: "{#Stage}\redist\Rainmeter-setup.exe"; DestDir: "{app}\redist"; Flags: i
 ; item. The update installer adds them too, for installs from before 1.3.0.
 [Icons]
 Name: "{autoprograms}\Loopscape"; Filename: "{app}\Loopscape.exe"; Comment: "Start the Loopscape wallpaper"
-Name: "{autoprograms}\Loopscape settings"; Filename: "{app}\LoopscapeSettings.exe"; Comment: "Change Loopscape's wallpaper, colours and widgets"
+Name: "{autoprograms}\Loopscape settings"; Filename: "{app}\LoopscapeSettings.exe"; Comment: "Change Loopscape's wallpaper, colors and widgets"
 
 [UninstallDelete]
 ; files the program writes next to itself

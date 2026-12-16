@@ -320,7 +320,7 @@ def fog_prepare(src, pad, opt):
     small_l = np.asarray(Image.fromarray(sharp, "F").resize((pw // 4, ph // 4), Image.BOX), np.float32)
     lum = np.asarray(Image.fromarray(_blur(small_l, 2.5 * _k()), "F").resize((pw, ph), Image.BICUBIC), np.float32)
     # Hazier means farther: the fog moves most in the hazy distance and little on the dark trees in front. Pure fog
-    # is left alone by fog_frame itself (it only moves colours towards or away from the fog's own colour).
+    # is left alone by fog_frame itself (it only moves colors towards or away from the fog's own color).
     lo, hi = np.percentile(lum, 8), np.percentile(lum, 97)
     span = max(hi - lo, 1e-3)
     t = np.clip((lum - lo) / span, 0, 1)
@@ -328,7 +328,7 @@ def fog_prepare(src, pad, opt):
     # the blurred map says how far away a place is; the sharp one keeps dark branches and trunks in front of pale
     # fog still, since the blur alone would let the fog wash over them
     # strongest on the mid-distance trees (where fog thickening or thinning changes the most); little on the dark
-    # trees in front and on open fog or sky, which are already fog-coloured (suggested by ChatGPT gpt-6.2-astra)
+    # trees in front and on open fog or sky, which are already fog-colored (suggested by ChatGPT gpt-6.2-astra)
     where = _smooth(0.06, 0.30, ts) * _smooth(0.10, 0.35, t) * (1 - 0.85 * _smooth(0.75, 0.97, t))
     if hi - lo < 0.05:              # one flat brightness: no near and far to tell apart, so no fog to move
         where = np.zeros_like(lum)
@@ -337,7 +337,7 @@ def fog_prepare(src, pad, opt):
     ys = np.arange(sh, dtype=np.float32)[:, None] * CLOUD_DOWN
     s = CLOUD_TILE / (0.9 * W) * opt["scale"]       # banks a bit under a screen wide: their fronts show
     # banks of fog: long and low (squashed 3:1), so they read as lying in the valley rather than as cloud overhead
-    # the fog's own colour: the median of bright, smooth places (open fog, not sky seen through branches or the
+    # the fog's own color: the median of bright, smooth places (open fog, not sky seen through branches or the
     # bright edge of a trunk); failing that, the brightest single pixel
     haze = (t > 0.8) & (np.abs(sharp - lum) < 0.03)
     color = (np.median(img[haze], axis=0) if haze.sum() > 100
@@ -364,12 +364,12 @@ def fog_frame(phase):
     d = np.asarray(im, np.float32)[:ph, :pw, None] * p["where"] * o["strength"]
     fog = p["color"]
     img = p["img"]
-    # thicker fog veils everything towards the fog's colour; thinner fog shows what's behind it more clearly (further
-    # from the fog's colour). Either way a patch of pure fog stays as it is, so the fog never leaves holes in itself.
+    # thicker fog veils everything towards the fog's color; thinner fog shows what's behind it more clearly (further
+    # from the fog's color). Either way a patch of pure fog stays as it is, so the fog never leaves holes in itself.
     thick = np.clip(d, 0, 1) * 0.7
     thin = np.clip(-d, 0, 1) * 0.8
     img = img + (fog - img) * thick
-    # stretch away from the fog colour only as far as every channel stays in 0..1, so detail and hue survive
+    # stretch away from the fog color only as far as every channel stays in 0..1, so detail and hue survive
     diff = img - fog
     with np.errstate(divide="ignore", invalid="ignore"):
         room = np.where(diff > 0, (1 - fog) / diff, np.where(diff < 0, -fog / diff, np.inf)).min(axis=-1)
@@ -980,10 +980,10 @@ def main():
     a.add_argument("--glyph-scale", type=float, help="ascii: how much of the height a character fills, 0.7-1 (default 0.85)")
     a.add_argument("--bg", help="black, white, soft or #hex")
     a.add_argument("--duo", nargs=2, metavar=("DARK", "LIGHT"))
-    a.add_argument("--grad", nargs="+", metavar="HEX", help="screenprint: gradient map colours, dark to light")
+    a.add_argument("--grad", nargs="+", metavar="HEX", help="screenprint: gradient map colors, dark to light")
     o = a.parse_args()
     if o.grad is not None and len(o.grad) < 2:
-        a.error("--grad needs at least two colours")
+        a.error("--grad needs at least two colors")
 
     if not os.path.isfile(o.input):
         fail(f"can't find {o.input}")
@@ -1058,7 +1058,7 @@ def main():
         if not (1 <= o.rain_laps <= 3 and 0 <= o.rain_strength <= 2 and o.rain_seed >= 0):
             fail("--rain-laps must be 1-3, --rain-strength 0-2 and --rain-seed 0 or more")
         if o.grad and len(o.grad) < 2:
-            fail("--grad needs at least two colours, darkest first")
+            fail("--grad needs at least two colors, darkest first")
         palette = (RAIN_PALETTE if not o.grad else
                    tuple((q / (len(o.grad) - 1), c) for q, c in enumerate(o.grad)))
         extra = ("coderain", dict(laps=o.rain_laps, strength=o.rain_strength, seed=o.rain_seed, palette=palette))
@@ -1134,7 +1134,7 @@ def main():
             return
 
         # one ffmpeg encodes every size from the same frames: split, each branch scaled to its size ("area" averages
-        # the dots down without moire) and converted to the video colours
+        # the dots down without moire) and converted to the video colors
         videos = {h: os.path.join(tmp, f"{o.name}-{h}.mp4") for h in sizes}
         branches = "".join(f"[s{h}]" for h in sizes)
         graph = f"[0:v]split={len(sizes)}{branches}" if len(sizes) > 1 else "[0:v]null[s%d]" % rh

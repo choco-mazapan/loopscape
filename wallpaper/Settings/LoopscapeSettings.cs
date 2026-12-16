@@ -14,7 +14,7 @@ using System.Windows.Forms;
 
 // LoopscapeSettings.exe: Loopscape's settings window. The tray icon, its menu and each widget's "Settings..." open it
 // (Loopscape.exe starts it: SettingsPipe.cs OpenSettingsWindow). It replaces the old Rainmeter settings window and holds
-// every setting: the wallpaper (any style on this PC, including your own, like the postcards), its colours, the
+// every setting: the wallpaper (any style on this PC, including your own, like the postcards), its colors, the
 // rotation, the live styles, the widgets and how they look, profiles, and updates.
 // It reads the settings files itself and sends each change to Loopscape (LoopscapeLink, Link.cs), which saves it and
 // passes it to the wallpaper and the widgets. Only while Loopscape isn't running does it write the files itself.
@@ -211,7 +211,7 @@ static class StyleInfo
     }
 }
 
-// One colour option of a style (colors.txt: style|option|Name|#swatch,...|#all,...)
+// One color option of a style (colors.txt: style|option|Name|#swatch,...|#all,...)
 class ColorOption
 {
     public string Id, Name;
@@ -328,7 +328,7 @@ partial class SettingsForm : Form
         }
     }
 
-    // The page's scroll bar: a slim rounded thumb on the page's colour, wider while you point at it. Drag it, or
+    // The page's scroll bar: a slim rounded thumb on the page's color, wider while you point at it. Drag it, or
     // click above or below it to go a page. Keeps up with the page by looking a few times a second when idle.
     class SlimBar : Drawn
     {
@@ -507,7 +507,7 @@ partial class SettingsForm : Form
                 e.Handled = e.SuppressKeyPress = true;
                 return;
             }
-            // Esc: a profile row, the colour code row or a typed answer stops asking (wherever the focus is, but the search box)
+            // Esc: a profile row, the color code row or a typed answer stops asking (wherever the focus is, but the search box)
             if (e.KeyCode == Keys.Escape && (askRow != 0 || codeFor != NoCode || entryFor != null || styleAskId != null) && ActiveControl != searchBox)
             {
                 if (askRow != 0) StopAsking();
@@ -630,7 +630,7 @@ partial class SettingsForm : Form
             Path.Combine(Files.Res, "Profile1.ini"), Path.Combine(Files.Res, "Profile2.ini"), Path.Combine(Files.Res, "Profile3.ini"),
             Path.Combine(Files.Dir, "ColorSets.txt"), Path.Combine(Files.Colors, "colors.txt"), Files.Wall, Files.Styles });
     }
-    // Each watched file's date, read once a second for both the page and the accent colour (Poll)
+    // Each watched file's date, read once a second for both the page and the accent color (Poll)
     Dictionary<string, long> ReadStamps()
     {
         var now = new Dictionary<string, long>();
@@ -651,7 +651,7 @@ partial class SettingsForm : Form
         return changed;
     }
 
-    // The accent colour follows the wallpaper on screen (Theme.SetAccentFrom), looked at every second: worked out again
+    // The accent color follows the wallpaper on screen (Theme.SetAccentFrom), looked at every second: worked out again
     // when a file that picks the picture changed (force: the settings were just read again), the picture itself
     // changed, or it's still loading
     string accentFor, accentWant, accentStamps, accentStill;
@@ -801,7 +801,7 @@ partial class SettingsForm : Form
     bool sideNarrow = Theme.Pref("sidebar.txt", "wide", "wide", "narrow") == "narrow";
     int SideWidth { get { return sideNarrow ? NarrowWidth : WideWidth; } }
     readonly ToolTip sideTips = DarkTips();
-    // The narrow sidebar's names, in the window's colours (Windows draws its own light)
+    // The narrow sidebar's names, in the window's colors (Windows draws its own light)
     static ToolTip DarkTips()
     {
         var t = new ToolTip { OwnerDraw = true, InitialDelay = 400 };
@@ -1297,7 +1297,7 @@ partial class SettingsForm : Form
             }
             TextRenderer.DrawText(g, Text, Current ? Theme.Bold : Font, new Rectangle(tx, 0, Width - tx, Height),
                                   ink, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
-            if (Found > 0)   // the count, in the highlighter's colours
+            if (Found > 0)   // the count, in the highlighter's colors
             {
                 string n = Found > 99 ? "99+" : Found.ToString(CultureInfo.InvariantCulture);
                 var sz = TextRenderer.MeasureText(n, Theme.Small, Size.Empty, TextFormatFlags.NoPadding);
@@ -1444,11 +1444,11 @@ partial class SettingsForm : Form
             if (l != null) l.UseMnemonic = false;
             var fb = c as FlatButton;
             if (fb != null) fb.OnCard = parent is CardPanel || parent is RowPanel || parent is StripPanel || (parent != null && (parent.Parent is RowPanel || parent.Parent is StripPanel));
-            // names for screen readers (and UI tests): a tile by its title, a chip by its colour's name
+            // names for screen readers (and UI tests): a tile by its title, a chip by its color's name
             var t = c as Tile;
             if (t != null && t.AccessibleName == null) { t.AccessibleName = t.Text = t.Title; t.AccessibleRole = AccessibleRole.PushButton; }
             var ch = c as Chip;
-            if (ch != null && ch.AccessibleName == null) { ch.AccessibleName = ch.Text = "Colour " + ch.Caption; ch.AccessibleRole = AccessibleRole.PushButton; }
+            if (ch != null && ch.AccessibleName == null) { ch.AccessibleName = ch.Text = "Color " + ch.Caption; ch.AccessibleRole = AccessibleRole.PushButton; }
             if (c is Switch) c.AccessibleRole = AccessibleRole.CheckButton;
             if (c.HasChildren) NoMnemonics(c);
         }
@@ -1583,7 +1583,7 @@ partial class SettingsForm : Form
     // A row: label and hint on the left, the control on the right. hint may be null (the label says it all).
     // dimWhy: the row does nothing now, and why (shown in place of the hint).
     // Rows that follow each other make one card (a RowPanel each: the first rounds its top, the last its bottom, a
-    // hairline between). A question with its answers (AskBand first) is a card of its own in the hover colour.
+    // hairline between). A question with its answers (AskBand first) is a card of its own in the hover color.
     RowPanel lastRow;
     bool nextRowAsk;
     RowPanel Row(string label, string hint, Control control, string dimWhy)
@@ -1624,8 +1624,8 @@ partial class SettingsForm : Form
         if (ask) y += Theme.Px(Space.S);
         return rp;
     }
-    // A control put on a card: what had the page's colour (a strip holding buttons, a text box's surround) takes the
-    // card's, so no page-coloured patches show on it
+    // A control put on a card: what had the page's color (a strip holding buttons, a text box's surround) takes the
+    // card's, so no page-colored patches show on it
     static void OnFill(Control c, Color fill)
     {
         if (c.BackColor == Theme.Back) c.BackColor = fill;
@@ -1811,7 +1811,7 @@ partial class SettingsForm : Form
 
     // ================= Wallpaper =================
 
-    // The picture of a style as it plays now: in its chosen colours, else its own still
+    // The picture of a style as it plays now: in its chosen colors, else its own still
     string StillOf(string style)
     {
         if (style == "gradient") return Files.ResFile("gradient.png");
@@ -2203,13 +2203,13 @@ partial class SettingsForm : Form
             + (strip != null && strip.Visible ? strip.Height - strip.Notch + gap : 0);
     }
 
-    // ---- a wallpaper's own options, in a strip under its tile: its colours, its speed when drawn live, rotation,
+    // ---- a wallpaper's own options, in a strip under its tile: its colors, its speed when drawn live, rotation,
     // Remove. Opened by clicking the wallpaper that's on (or Options in a tile's menu); one at a time. ----
     static string stripFor;   // the wallpaper whose options are open (kept while the window is open)
     Control gridStrip;        // the strip StyleGrid lays out with the tiles (BuildStyles makes it)
     static bool stripOpened;  // just opened: scrolled into view once the page is up
 
-    // the wallpapers with options beyond rotation: colours or a live speed
+    // the wallpapers with options beyond rotation: colors or a live speed
     bool HasOptions(string id) { return ColorStyles.Contains(id) || LiveStyles().Contains(id); }
 
     StripPanel StyleStrip(string id, HashSet<string> ex)
@@ -2224,7 +2224,7 @@ partial class SettingsForm : Form
         sp.Controls.Add(close);
         cy = title.Bottom + Theme.Px(Space.M);
 
-        // ---- colours: each option as a small tile, the custom ones too ----
+        // ---- colors: each option as a small tile, the custom ones too ----
         if (ColorStyles.Contains(id))
         {
             var all = ColorOptions();
@@ -2235,7 +2235,7 @@ partial class SettingsForm : Form
             bool isCustom = chosen.StartsWith("custom-");
             if (opts.Count == 0)
             {
-                var wait = new Label { Text = "Its colours show once it has played", ForeColor = Theme.Sub, AutoSize = true, BackColor = Theme.Card, Location = new Point(pad, cy) };
+                var wait = new Label { Text = "Its colors show once it has played", ForeColor = Theme.Sub, AutoSize = true, BackColor = Theme.Card, Location = new Point(pad, cy) };
                 sp.Controls.Add(wait);
                 cy = wait.Bottom + Theme.Px(Space.L);
             }
@@ -2307,7 +2307,7 @@ partial class SettingsForm : Form
         }
         if (ColorStyles.Contains(id) && Custom.ContainsKey(id))
         {
-            var edit = Button("Edit custom colours", delegate { colorStyle = id; ShowPage("Colors"); });
+            var edit = Button("Edit custom colors", delegate { colorStyle = id; ShowPage("Colors"); });
             edit.Name = "strip:colors";
             buttons.Add(edit);
         }
@@ -2507,11 +2507,11 @@ partial class SettingsForm : Form
     }
 
     // ================= Colors =================
-    // Loopscape (ColorVariants.cs) lists each style's colour options in colors\colors.txt and makes a preview of each
+    // Loopscape (ColorVariants.cs) lists each style's color options in colors\colors.txt and makes a preview of each
     // (<style>-<option>.png). The choice is WallColors ("halftone:ember,riso:original,..."): every style is written, so
-    // it always wins over colors= in Loopscape.ini. Custom colours are in the option's name, as hex codes in
+    // it always wins over colors= in Loopscape.ini. Custom colors are in the option's name, as hex codes in
     // ColorVariants.cs's order ("moon:custom-070402-6b3f1a-ffe3a8"); WallCustomColors keeps each style's last custom
-    // colours, so picking a preset doesn't lose them. Saved colour sets are in the data folder's ColorSets.txt.
+    // colors, so picking a preset doesn't lose them. Saved color sets are in the data folder's ColorSets.txt.
 
     static readonly string[] ColorStyles = { "halftone", "riso", "moon", "code-rain" };
     class CustomInfo { public string[] Names; public int[] Swatch; public string Note; public string[] Original; }
@@ -2525,8 +2525,8 @@ partial class SettingsForm : Form
         { "code-rain", new CustomInfo { Names = new[] { "Back", "1", "2", "3", "4", "5" }, Swatch = new[] { 3, 4, 6 }, Note = "Background, then letters from dim (1) to bright (5)",
                                        Original = new[] { "05090a", "05090a", "254d40", "44846b", "78bb97", "cbe8cc" } } },
     };
-    // Ready-made gradients for the custom colours: name, then Halftone's, Riso mountains', Halftone moon's and (when it
-    // differs from Halftone's) Code rain's colours. As in the old panel (settings.lua GRADIENTS): Riso mountains' inks only
+    // Ready-made gradients for the custom colors: name, then Halftone's, Riso mountains', Halftone moon's and (when it
+    // differs from Halftone's) Code rain's colors. As in the old panel (settings.lua GRADIENTS): Riso mountains' inks only
     // darken the paper, so no ink is lighter than its paper (Synthwave's inks are on pale lilac paper); Halftone's
     // Pastel dots go from peach to lavender, darker toward the bright corner; Halftone moon's ramp brightens all the way.
     static readonly string[][] Gradients = {
@@ -2574,7 +2574,7 @@ partial class SettingsForm : Form
         return d;
     }
 
-    // The colours of custom option id of style ("custom-rrggbb-..."), or null if it isn't one, or has the wrong count
+    // The colors of custom option id of style ("custom-rrggbb-..."), or null if it isn't one, or has the wrong count
     static string[] CustomColors(string style, string id)
     {
         CustomInfo c;
@@ -2609,7 +2609,7 @@ partial class SettingsForm : Form
         return new Dictionary<string, string>(choice, StringComparer.OrdinalIgnoreCase);
     }
 
-    // A style's custom colours: the chosen ones, else its last ones (WallCustomColors), else the option it uses now
+    // A style's custom colors: the chosen ones, else its last ones (WallCustomColors), else the option it uses now
     string[] CustomFor(string style, List<ColorOption> opts)
     {
         var c = Custom[style];
@@ -2622,7 +2622,7 @@ partial class SettingsForm : Form
         foreach (string want in new[] { chosen ?? "original", "original" })
             foreach (var o in opts ?? new List<ColorOption>())
                 if (o.Id == want && o.All.Length == c.Names.Length) return o.All;
-        // (no colors.txt yet: the original colours. Grey steps gave Riso mountains black paper, which no ink shows on.)
+        // (no colors.txt yet: the original colors. Grey steps gave Riso mountains black paper, which no ink shows on.)
         return (string[])c.Original.Clone();
     }
 
@@ -2653,12 +2653,12 @@ partial class SettingsForm : Form
         var styles = ColorStyles.Where(s => all.ContainsKey(s) || StyleInfo.OnDisk(s)).ToList();
         if (styles.Count == 0)
         {
-            AddText("No colour options yet: play Halftone ripples, Riso mountains, Halftone moon or Code rain once", Theme.Sub);
+            AddText("No color options yet: play Halftone ripples, Riso mountains, Halftone moon or Code rain once", Theme.Sub);
             return;
         }
         if (!styles.Contains(colorStyle)) colorStyle = styles[0];
 
-        // the styles, as one row of small choices showing each in its chosen colours (what's below is for the one picked)
+        // the styles, as one row of small choices showing each in its chosen colors (what's below is for the one picked)
         Heading("Wallpaper");
         var styleTiles = new List<Tile>();
         int across = Math.Max(4, styles.Count), gap = Theme.Px(12);
@@ -2678,11 +2678,11 @@ partial class SettingsForm : Form
         if (!ColorChoice().TryGetValue(colorStyle, out chosen)) chosen = "original";
         bool isCustom = chosen.StartsWith("custom-");
 
-        // (the preset colours are with each wallpaper's tile on the Wallpaper page: StyleStrip. This page makes your own.)
+        // (the preset colors are with each wallpaper's tile on the Wallpaper page: StyleStrip. This page makes your own.)
         if (!Custom.ContainsKey(colorStyle)) { codeFor = NoCode; codeText = codeFrom = null; if (entryFor == "colorname") entryFor = entryText = entryFrom = null; return; }   // (no draft to come back to)
 
-        // ---- the custom colours ----
-        Heading("Your colours");
+        // ---- the custom colors ----
+        Heading("Your colors");
         var info = Custom[colorStyle];
         var colors = CustomFor(colorStyle, opts);
         if (!isCustom)
@@ -2708,7 +2708,7 @@ partial class SettingsForm : Form
             var chip = chips[i] = new Chip { Name = "chip:" + i, Color = Theme.Parse(colors[i]), Caption = info.Names[i], Location = new Point(cx, y) };
             chip.Click += delegate { EditChip(colors, k); };
             var menu = new DarkMenu();
-            menu.Add("Pick a colour...", delegate { EditChip(colors, k); });
+            menu.Add("Pick a color...", delegate { EditChip(colors, k); });
             menu.Add("Type a code...", delegate { StartCode(k, "chip:" + k); });
             menu.Opening += delegate { modal++; };
             menu.Closed += delegate { modal--; };
@@ -2720,21 +2720,21 @@ partial class SettingsForm : Form
 
         if (codeFor != NoCode && codeStyle != colorStyle) { codeFor = NoCode; codeText = codeFrom = null; }   // (another style since)
         if (codeFor != NoCode && codeFor < colors.Length && !indexing) CodeRow(colors, chips);
-        // (another style, or other colours, since it was asked: the name was for those)
+        // (another style, or other colors, since it was asked: the name was for those)
         if (entryFor == "colorname" && (entryStyle != colorStyle || entryColors != CustomId(colors))) { entryFor = entryText = entryFrom = null; }
-        if (entryFor == "colorname" && !indexing) EntryRow("Name these colours", "", 32, 200, "Save", name => SaveSet(colors, name));
+        if (entryFor == "colorname" && !indexing) EntryRow("Name these colors", "", 32, 200, "Save", name => SaveSet(colors, name));
 
         int bx = x0;
-        // All the colours at once go by the clipboard, not typing: Copy codes gives "#05070d #0b1b3a ...", and Paste
-        // codes reads any text with that many codes in it (to share colours, or bring them from a palette site)
+        // All the colors at once go by the clipboard, not typing: Copy codes gives "#05070d #0b1b3a ...", and Paste
+        // codes reads any text with that many codes in it (to share colors, or bring them from a palette site)
         var copy = Button("Copy codes", delegate
         {
-            try { Clipboard.SetText(string.Join(" ", colors.Select(c => "#" + c).ToArray())); Say("Copied " + colors.Length + " colour codes", false); }
+            try { Clipboard.SetText(string.Join(" ", colors.Select(c => "#" + c).ToArray())); Say("Copied " + colors.Length + " color codes", false); }
             catch { Say("Couldn't copy", true); }
         });
         var paste = Button("Paste codes", delegate { PasteCodes(colors); });
         var grad = Button("Gradients  ▾", null);
-        var sets = Button("Saved colours  ▾", null);
+        var sets = Button("Saved colors  ▾", null);
         grad.Click += delegate { ShowMenu(GradientMenu(), grad); };
         sets.Click += delegate { ShowMenu(SetsMenu(colors), sets); };
         foreach (var b in new[] { copy, paste, grad, sets }) { b.Location = new Point(bx, y); content.Controls.Add(b); bx += b.Width + Theme.Px(8); }
@@ -2786,9 +2786,9 @@ partial class SettingsForm : Form
         }
     }
 
-    // ---- a typed colour code, or pasted ones, asked in the page under the colours (as the Profiles page asks in
+    // ---- a typed color code, or pasted ones, asked in the page under the colors (as the Profiles page asks in
     // its rows) ----
-    // codeFor: which colour (0..) is typed, Pasted for all of them from the clipboard, NoCode when not asking.
+    // codeFor: which color (0..) is typed, Pasted for all of them from the clipboard, NoCode when not asking.
     // codeText keeps what was typed (or the pasted text) across a rebuild; codeFrom is the control that asked,
     // focused again afterwards; codeOpened: the row was just opened (scroll it into view).
     const int NoCode = -2, Pasted = -1;
@@ -2804,7 +2804,7 @@ partial class SettingsForm : Form
         RebuildSoon();
     }
 
-    // ---- a short typed answer asked in the page (a custom height, a name for saved colours), like CodeRow ----
+    // ---- a short typed answer asked in the page (a custom height, a name for saved colors), like CodeRow ----
     // entryFor: what is asked ("height:<key>", "colorname"), null when nothing; entryText keeps what was typed across
     // a rebuild; entryFrom is the control that asked, focused again afterwards; entryOpened: scroll it into view.
     string entryFor, entryText, entryFrom, entryStyle, entryColors;
@@ -2886,7 +2886,7 @@ partial class SettingsForm : Form
         });
     }
 
-    // Paste codes: the clipboard's codes are shown on the colours, to apply or not (nothing is typed)
+    // Paste codes: the clipboard's codes are shown on the colors, to apply or not (nothing is typed)
     void PasteCodes(string[] colors)
     {
         string text = null;
@@ -2895,8 +2895,8 @@ partial class SettingsForm : Form
         {
             // (how many are missing: all of them, or the rest when only some were copied)
             int found = text == null || text.Length > 2000 ? 0 : Regex.Matches(text, @"#?[0-9a-fA-F]{6}\b").Count;
-            Say(found > colors.Length ? "Only " + colors.Length + " colour codes fit, the clipboard has " + found
-                : "Missing " + (colors.Length - found) + " colour code" + (colors.Length - found == 1 ? "" : "s") + " from the clipboard", true);
+            Say(found > colors.Length ? "Only " + colors.Length + " color codes fit, the clipboard has " + found
+                : "Missing " + (colors.Length - found) + " color code" + (colors.Length - found == 1 ? "" : "s") + " from the clipboard", true);
             return;
         }
         StopEntry();
@@ -2913,7 +2913,7 @@ partial class SettingsForm : Form
         RebuildSoon();
     }
 
-    // The typed text as colours: one code for one colour, or all of them in order (null if it isn't that)
+    // The typed text as colors: one code for one color, or all of them in order (null if it isn't that)
     static string[] ReadCodes(string text, string[] colors, int k)
     {
         if (k >= 0)
@@ -2928,15 +2928,15 @@ partial class SettingsForm : Form
         return parts.Length == colors.Length ? parts : null;
     }
 
-    // The row: what to type, the box, Apply and Cancel, on the lighter band. The colours above show what's typed as
-    // soon as it reads as a colour, so it can be seen before it's applied.
+    // The row: what to type, the box, Apply and Cancel, on the lighter band. The colors above show what's typed as
+    // soon as it reads as a color, so it can be seen before it's applied.
     void CodeRow(string[] colors, Chip[] chips)
     {
         var info = Custom[colorStyle];
         int k = codeFor;
         bool pasted = k == Pasted;
-        string what = k >= 0 ? (info.Names[k].Length <= 1 ? "colour " + info.Names[k] : info.Names[k]) : null;
-        string label = pasted ? "Use the pasted colours?" : "Colour code for " + what;
+        string what = k >= 0 ? (info.Names[k].Length <= 1 ? "color " + info.Names[k] : info.Names[k]) : null;
+        string label = pasted ? "Use the pasted colors?" : "Color code for " + what;
         string hint = null;
         var box = new Panel { BackColor = Theme.Back, Height = Theme.Px(32) };
         // (pasted: no box, the codes stay as they were copied)
@@ -2951,7 +2951,7 @@ partial class SettingsForm : Form
         Func<string> typed = () => pasted ? codeText ?? "" : tb.Text;
         Action preview = () =>
         {
-            var shown = ReadCodes(typed(), colors, k) ?? colors;   // (back to the colours in use while it isn't one)
+            var shown = ReadCodes(typed(), colors, k) ?? colors;   // (back to the colors in use while it isn't one)
             for (int i = 0; i < chips.Length; i++)
             {
                 var c = Theme.Parse(shown[i]);
@@ -2963,7 +2963,7 @@ partial class SettingsForm : Form
         Action apply = () =>
         {
             var list = ReadCodes(typed(), colors, k);
-            if (list == null) { Say("Not a colour code", true); tb.Focus(); return; }
+            if (list == null) { Say("Not a color code", true); tb.Focus(); return; }
             codeFor = NoCode; codeText = null; focusNext = codeFrom; codeFrom = null;
             if (!list.SequenceEqual(colors)) ChooseCustom(colorStyle, list);
             RebuildSoon();
@@ -2980,7 +2980,7 @@ partial class SettingsForm : Form
         var ok = Button("Apply", delegate { apply(); });
         ok.Primary = true;
         ok.Name = "color:code:apply";
-        ok.AccessibleName = pasted ? "Use the pasted colours" : "Apply the code for " + what;
+        ok.AccessibleName = pasted ? "Use the pasted colors" : "Apply the code for " + what;
         var no = Button("Cancel", delegate { StopCode(); });
         no.Name = "color:code:cancel";
         // (in a narrow window the box gives way, so the label keeps at least 150 px)
@@ -3024,7 +3024,7 @@ partial class SettingsForm : Form
         return m;
     }
 
-    // ---- saved colour sets: ColorSets.txt in the data folder, style|custom-...|name ----
+    // ---- saved color sets: ColorSets.txt in the data folder, style|custom-...|name ----
     // (not Settings.inc, so loading a profile keeps them; the window is the only one that writes this file)
     // (in the data folder, so they work without the widgets; they used to be in @Resources: copied over once)
     string SetsPath
@@ -3065,10 +3065,10 @@ partial class SettingsForm : Form
             RememberStamps();
             return true;
         }
-        catch (Exception e) { Say("Colours not saved: " + e.Message, true); return false; }
+        catch (Exception e) { Say("Colors not saved: " + e.Message, true); return false; }
     }
 
-    // Saves the colours in use under a name (the same colours saved again only get the new name). False: keep asking.
+    // Saves the colors in use under a name (the same colors saved again only get the new name). False: keep asking.
     bool SaveSet(string[] colors, string name)
     {
         name = Regex.Replace(name ?? "", @"[,:;|\x00-\x1f]", " ").Trim();
@@ -3093,13 +3093,13 @@ partial class SettingsForm : Form
             var item = m.Add(s[2], delegate { if (ChooseCustom(colorStyle, cols)) RebuildSoon(); });
             item.Image = DarkMenu.Dots(cols);
         }
-        if (sets.Count == 0) { var none = m.Add("No saved colours yet", null); none.Enabled = false; }
+        if (sets.Count == 0) { var none = m.Add("No saved colors yet", null); none.Enabled = false; }
         m.Items.Add(new ToolStripSeparator());
-        var save = m.Add("Save these colours...", delegate
+        var save = m.Add("Save these colors...", delegate
         {
             if (ReadSets().Count(s => s[0] == colorStyle) >= SetsMax && !ReadSets().Any(s => s[0] == colorStyle && s[1] == CustomId(colors)))
             { Say("Up to " + SetsMax + " per wallpaper: delete one first", true); return; }
-            StartEntry("colorname", "btn:Colors:Saved colours  ▾");
+            StartEntry("colorname", "btn:Colors:Saved colors  ▾");
             entryColors = CustomId(colors);
         });
         if (sets.Count > 0)
@@ -3513,7 +3513,7 @@ partial class SettingsForm : Form
         Heading("Readability");
         Pick("PanelAlpha", "Dark box behind widgets", null, new[] { "0", "Off", "110", "Light", "150", "Medium", "200", "Dark" }, "0", null);
         Toggle("TextPills", "Dark pill behind text", null, "0", panel ? "Off while dark box is on" : null);
-        Setting("TextColorMode", "Text colour follows wallpaper", null, new[] { "smooth", "On", "off", "Off" },
+        Setting("TextColorMode", "Text color follows wallpaper", null, new[] { "smooth", "On", "off", "Off" },
                 () => Inc("TextColorMode", "off") == "off" ? "off" : "smooth", null, panel ? "Off while dark box is on" : null);
         Pick("TextBoost", "Text boost", null, new[] {
             "0", "Off", "1", "Soft shadow", "2", "Drop shadow", "3", "Halo", "4", "Outline + halo", "5", "Bold + outline", "6", "Strongest" }, "0", null);
@@ -3689,7 +3689,7 @@ partial class SettingsForm : Form
     void AskBand(bool hint) { nextRowAsk = true; }
 
     // One row of a card (Row): its part of the card's surface, rounded where the card begins and ends, a hairline
-    // above it when a row comes before. Its children draw on its colour (a see-through control shows its parent's).
+    // above it when a row comes before. Its children draw on its color (a see-through control shows its parent's).
     public class RowPanel : Panel
     {
         public bool First = true, Last = true, Ask;

@@ -2,7 +2,7 @@
 
 Runs the style maker's own code-rain code (make_style.rain_prepare / rain_frame) at 1080p and saves:
   - the data the renderer loads: brightness per cell, the photo's and the stream's letter per cell, the letter atlas,
-    the streams, the colour table (raw little-endian binaries described in meta.json);
+    the streams, the color table (raw little-endian binaries described in meta.json);
   - lossless frames at 12 moments of the 40 s loop (frame-NNN.png), including the loop point.
 Then it rebuilds every frame from the saved data alone, with plain numpy written the way the shader will work, and
 checks that it matches the style maker exactly. If it does, the export holds everything the renderer needs.
@@ -66,7 +66,7 @@ def rebuild(R, pad, i):
     floor = 0.06 + 0.62 * p
     b = floor + (1 - floor) * r ** 1.3 * (0.75 + 0.25 * p)
     b = b + (1 - b) * 0.85 * head
-    colour = R["lut"][np.clip(b * 255 + 0.5, 0, 255).astype(np.uint8)]
+    color = R["lut"][np.clip(b * 255 + 0.5, 0, 255).astype(np.uint8)]
     w = np.clip(r / 0.35, 0, 1)
     atlas = R["atlas"]
     up = lambda a: np.repeat(np.repeat(a, ch, 0), cw, 1)  # noqa: E731
@@ -74,7 +74,7 @@ def rebuild(R, pad, i):
     a0, a1 = glyph(R["photo_idx"]), glyph(R["code_idx"])
     alpha = (a0 + (a1 - a0) * up(w[..., None])[..., 0])[..., None]
     bg = R["lut"][0]
-    out = bg + (up(colour) - bg) * alpha
+    out = bg + (up(color) - bg) * alpha
     x, y = (pad[0] - W) // 2, (pad[1] - H) // 2
     return (out[y:y + H, x:x + W] * 255 + 0.5).astype(np.uint8)
 

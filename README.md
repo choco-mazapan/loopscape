@@ -65,13 +65,13 @@ Bouncing logo is also a night style.
 
 ### Colors
 
-Halftone ripples, Riso mountains and Halftone moon come in other colours too. Pick one in **Settings → Colors**: hover a colour tile to preview it, click it to use it. The video is recoloured while it plays, so there's nothing extra to download.
+Halftone ripples, Riso mountains and Halftone moon come in other colors too. Pick one in **Settings → Colors**: hover a color tile to preview it, click it to use it. The video is recolored while it plays, so there's nothing extra to download.
 
-To use your own colours, click **Custom**, then click one of the colour chips under *Your colours*. The Windows colour picker opens: pick a shade and click **OK**. To enter a code such as `#FF8800`, right-click a chip and choose *Type a code*, or click **Type a code...** to enter all of them at once. Loopscape remembers your custom colours when you switch to another option.
+To use your own colors, click **Custom**, then click one of the color chips under *Your colors*. The Windows color picker opens: pick a shade and click **OK**. To enter a code such as `#FF8800`, right-click a chip and choose *Type a code*, or click **Type a code...** to enter all of them at once. Loopscape remembers your custom colors when you switch to another option.
 
-**Gradients** fills every chip at once from a ready-made gradient, such as Sunset, Ocean, Viridis or Vaporwave. **Saved colours** keeps the colours you like as a named set: choose *Save these colours...* to save them, click a set to load it again, or use its *Delete* item to remove it.
+**Gradients** fills every chip at once from a ready-made gradient, such as Sunset, Ocean, Viridis or Vaporwave. **Saved colors** keeps the colors you like as a named set: choose *Save these colors...* to save them, click a set to load it again, or use its *Delete* item to remove it.
 
-![The settings window's Colors page: a style picked at the top, and its colour options below](screenshots/colors-tab.png)
+![The settings window's Colors page: a style picked at the top, and its color options below](screenshots/colors-tab.png)
 
 ## Widgets
 
@@ -95,7 +95,7 @@ Every weather icon, shown here at 3× size:
 
 ![All twelve animated weather icons: clear, hot, cool, clear night, partly cloudy by day and night, overcast, fog, drizzle, rain, snow and thunder](screenshots/weather-icons.gif)
 
-The sun icon also changes colour with the temperature: red-orange from 29 °C, amber in between and pale below 13 °C. The overcast icon is the only one that stays still.
+The sun icon also changes color with the temperature: red-orange from 29 °C, amber in between and pale below 13 °C. The overcast icon is the only one that stays still.
 
 #### Weather location and DNS filters
 
@@ -159,7 +159,7 @@ This month with today circled. Scroll over it to see other months. The week star
 
 **Views.** Middle-click a widget, or right-click it, to pick a view. Every widget has Full and Simple; the Clock also has Compact and Time only, and Network has Speeds.
 
-**Readability.** Settings → Look controls how the text stands out from the wallpaper. *Dark box behind widgets* does what it says. With the box off, *Dark pill behind text* puts a pill behind each line, and *Text colour follows wallpaper* turns the text light or dark to suit the wallpaper. *Text boost* adds anything from a soft shadow to a bold outline.
+**Readability.** Settings → Look controls how the text stands out from the wallpaper. *Dark box behind widgets* does what it says. With the box off, *Dark pill behind text* puts a pill behind each line, and *Text color follows wallpaper* turns the text light or dark to suit the wallpaper. *Text boost* adds anything from a soft shadow to a bold outline.
 
 **Size.** Settings → Look → *Widget size* makes the widgets bigger. On *Auto* they grow with the screen: 100% up to 1080p, 125% at 1440p, 200% at 4K. You can also pick a fixed size from 100% to 250%.
 
@@ -191,8 +191,8 @@ To find a setting, type in the **Search settings** box above the pages (or press
 - **Weather location:** Settings → Options → *Weather*. Type a city and press Enter, or use Windows location.
 - **Clock format, date format and temperature unit:** Settings → Options.
 - **The settings window's font:** Settings → Options → *Window* → *Font*. Choose *Readable (Atkinson)*, the default, or *Retro (Departure Mono)*, with pixel text and dotted Doto headings.
-- **The settings window's logo:** Settings → Options → *Window* → *Logo*. When the window opens, the name in the sidebar arrives as falling pixels that settle into the letters, then fades into the look you choose: *Wallpaper ink* (the default) fills it with the playing wallpaper's colours, *Sky window* shows a little sky through it that follows the time of day, and *Still* stays plain. After that, it moves only while the window is in front.
-- **Live styles (off by default):** Settings → Playback → *Live-drawn styles* lets styles that support it be drawn live by the graphics chip instead of played from their video: sharp at any size, and the loop never shows a seam. Each live style has a speed slider that changes it as you drag. Its colour options work as they do for the video.
+- **The settings window's logo:** Settings → Options → *Window* → *Logo*. When the window opens, the name in the sidebar arrives as falling pixels that settle into the letters, then fades into the look you choose: *Wallpaper ink* (the default) fills it with the playing wallpaper's colors, *Sky window* shows a little sky through it that follows the time of day, and *Still* stays plain. After that, it moves only while the window is in front.
+- **Live styles (off by default):** Settings → Playback → *Live-drawn styles* lets styles that support it be drawn live by the graphics chip instead of played from their video: sharp at any size, and the loop never shows a seam. Each live style has a speed slider that changes it as you drag. Its color options work as they do for the video.
 - **Start with Windows:** a checkbox in the tray menu (also in Task Manager → Startup apps).
 - **Start menu:** *Loopscape* starts the wallpaper again after you quit it from the tray, and *Loopscape settings* opens the settings window.
 - **Advanced settings:** `%USERPROFILE%\Loopscape\Loopscape.ini`. It's commented, and changes apply on their own.

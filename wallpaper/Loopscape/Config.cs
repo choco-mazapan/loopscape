@@ -32,7 +32,7 @@ static partial class Loopscape
     public static readonly string Res = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), @"Rainmeter\Skins\Loopscape\@Resources");
     // Files shared with the widgets while we run, rewritten often: wallstyle.txt / wallstatus.txt (what we play),
     // wallnext.txt (touched to skip to the next style), wallcmd.txt (widget buttons), bgtheme.txt, moveto.txt and
-    // lines-*.txt (adaptive text colour), weathernow.txt (written by WeatherFetch.exe). They live in %LOCALAPPDATA%,
+    // lines-*.txt (adaptive text color), weathernow.txt (written by WeatherFetch.exe). They live in %LOCALAPPDATA%,
     // not in Documents, which OneDrive may sync: it would upload every change.
     public static readonly string State = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Loopscape");
     // Earlier versions kept those files in @Resources: delete the leftovers
@@ -101,11 +101,11 @@ static partial class Loopscape
         ForgetStyleLists();   // the lists and the left-out styles may have changed
     }
 
-    // The colours picked per style ("colors" parsed once per LoadConfig: the players ask on every pass)
+    // The colors picked per style ("colors" parsed once per LoadConfig: the players ask on every pass)
     static volatile Dictionary<string, string> ColorPicks = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
     static readonly string StylesDirFull = Path.GetFullPath(Path.Combine(Dir, "styles"));
 
-    // The colour option picked for a video (ColorVariants), or null: only the styles in our styles folder have them
+    // The color option picked for a video (ColorVariants), or null: only the styles in our styles folder have them
     static string ColorOption(string video)
     {
         if (string.IsNullOrEmpty(video)) return null;
@@ -118,7 +118,7 @@ static partial class Loopscape
         return ColorPicks.TryGetValue(StyleName(video), out id) ? id : null;
     }
 
-    // The colour table mpv should use for a video: a full path, or "" for the video's own colours (also while the
+    // The color table mpv should use for a video: a full path, or "" for the video's own colors (also while the
     // table is still being made; the player picks it up once it is there)
     static string LutFor(string video)
     {

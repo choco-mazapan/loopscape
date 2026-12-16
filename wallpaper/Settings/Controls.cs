@@ -26,10 +26,10 @@ static class Size2
     public const int Row = 48, RowHint = 60, Control = 32, ControlWidth = 230;
 }
 
-// The settings window's look: its colours, and the few controls drawn by hand (tiles, switches, buttons, colour chips)
+// The settings window's look: its colors, and the few controls drawn by hand (tiles, switches, buttons, color chips)
 // so the window is dark all through and reads as one piece with the widgets.
-// Colour roles: Back the page, Side the sidebar, Card a raised surface (a group of rows), Hover a control on one or
-// under the mouse, Line a hairline between rows, Text / Sub / Faint the three text levels, Accent the one colour, Warn
+// Color roles: Back the page, Side the sidebar, Card a raised surface (a group of rows), Hover a control on one or
+// under the mouse, Line a hairline between rows, Text / Sub / Faint the three text levels, Accent the one color, Warn
 // a problem. Text styles: Title (a page's name), Head (a section, a card's name), Body, Small (a hint).
 static class Theme
 {
@@ -37,8 +37,8 @@ static class Theme
     public static readonly Color Side = Color.FromArgb(20, 22, 26);
     public static readonly Color Card = Color.FromArgb(37, 40, 47);
     public static readonly Color Hover = Color.FromArgb(48, 52, 61);
-    // The accent follows the wallpaper (SetAccentFrom): the button, switch and selection colour. Blue until a picture
-    // gives one, and for a picture without a clear colour. Selected is a card tinted with it.
+    // The accent follows the wallpaper (SetAccentFrom): the button, switch and selection color. Blue until a picture
+    // gives one, and for a picture without a clear color. Selected is a card tinted with it.
     public static readonly Color DefaultAccent = Color.FromArgb(96, 146, 255);
     public static Color Accent = DefaultAccent;
     public static Color Selected = Mix(Card, DefaultAccent, 0.2f);
@@ -50,7 +50,7 @@ static class Theme
     // the edge of a field or an off switch: 3:1 on the page and on a card (WCAG's minimum for a control's outline)
     public static readonly Color Stroke = Color.FromArgb(106, 114, 128);
     public static readonly Color StrokeHot = Color.FromArgb(121, 131, 145);
-    // text on the accent colour (6:1; white on it is under 3:1), and a hint on a selected tile (5.9:1)
+    // text on the accent color (6:1; white on it is under 3:1), and a hint on a selected tile (5.9:1)
     public static readonly Color OnAccent = Color.FromArgb(20, 22, 26);
     public static readonly Color SubOnSelected = Color.FromArgb(188, 195, 207);
 
@@ -59,8 +59,8 @@ static class Theme
         return Color.FromArgb((int)(a.R + (b.R - a.R) * k), (int)(a.G + (b.G - a.G) * k), (int)(a.B + (b.B - a.B) * k));
     }
 
-    // The wallpaper's most colourful hue, made light enough for dark text on it (OnAccent at 6:1 or more) and for a
-    // ring on the dark cards. Null if the picture has no clear colour (then the blue stays). Returns whether it changed.
+    // The wallpaper's most colorful hue, made light enough for dark text on it (OnAccent at 6:1 or more) and for a
+    // ring on the dark cards. Null if the picture has no clear color (then the blue stays). Returns whether it changed.
     public static bool SetAccentFrom(Bitmap img)
     {
         Color c = DefaultAccent;
@@ -77,7 +77,7 @@ static class Theme
     }
     static Color? PickAccent(Bitmap img)
     {
-        // 12 hue buckets, each pixel weighted by how colourful it is (saturated, neither near black nor near white)
+        // 12 hue buckets, each pixel weighted by how colorful it is (saturated, neither near black nor near white)
         var weight = new float[12]; var r = new float[12]; var gr = new float[12]; var b = new float[12];
         float total = 0;
         const int nx = 16, ny = 9;
@@ -96,7 +96,7 @@ static class Theme
         if (total < 4 || weight[best] < 2) return null;   // a grey or nearly grey picture
         var avg = Color.FromArgb((int)(r[best] / weight[best]), (int)(gr[best] / weight[best]), (int)(b[best] / weight[best]));
         float h = avg.GetHue(), sat = Math.Max(0.45f, Math.Min(0.85f, avg.GetSaturation()));
-        // the lightest needed for 6:1 against OnAccent, no lighter than that unless the picture's own colour is
+        // the lightest needed for 6:1 against OnAccent, no lighter than that unless the picture's own color is
         for (float lt = Math.Max(0.55f, avg.GetBrightness()); lt <= 0.86f; lt += 0.01f)
         {
             var c = FromHsl(h, sat, lt);
@@ -514,7 +514,7 @@ class TopLabel : Label
 
 // The sidebar's "Loopscape", drawn moving (Options > Window > Logo). It arrives as pixel rain: pixels fall and pile
 // up into the letters, which then turn into the chosen look (once, when the window opens). Wallpaper ink fills the letters with the
-// playing wallpaper's colours, left to right as they are on screen, drifting slowly. Sky window shows a small sky
+// playing wallpaper's colors, left to right as they are on screen, drifting slowly. Sky window shows a small sky
 // through them that follows the clock: dawn, day, dusk and night, clouds by day and stars by night. Still is plain
 // text. It moves only while the window is in front (30 frames a second, this small box only); otherwise it holds
 // still. Clicks and drags go through to the window, as on the title bar.
@@ -684,7 +684,7 @@ class AnimatedLogo : Control
         int a = (int)(255 * (1 - into));
         if (into > 0)
         {
-            // the look comes up from the sidebar colour, so it doesn't pop into the gaps between the pixels
+            // the look comes up from the sidebar color, so it doesn't pop into the gaps between the pixels
             PaintLook(g, p, t);
             if (a > 0)
                 using (var veil = new SolidBrush(Color.FromArgb(a, BackColor)))
@@ -738,7 +738,7 @@ class AnimatedLogo : Control
     }
     void StopRetry() { if (retry != null) { retry.Dispose(); retry = null; } }
 
-    // Five colours across the picture, left to right, lifted to read on the dark sidebar
+    // Five colors across the picture, left to right, lifted to read on the dark sidebar
     static Color[] Sample(Bitmap img)
     {
         const int n = 5;
@@ -927,11 +927,11 @@ class CaptionButton : Drawn
     }
 }
 
-// A rounded button: Text, and Primary for the accent colour (Danger: red, for a delete)
+// A rounded button: Text, and Primary for the accent color (Danger: red, for a delete)
 class FlatButton : Drawn
 {
     public bool Primary, Danger;
-    public bool OnCard;   // on a card (the card's own colour): a lighter grey, so it still shows as a button
+    public bool OnCard;   // on a card (the card's own color): a lighter grey, so it still shows as a button
     static readonly Color Red = Color.FromArgb(196, 43, 28), RedHot = Color.FromArgb(214, 58, 42);   // white on them: 5.6:1, 4.8:1
     public string Mark;   // a search: marked in its name (Marks)
     public FlatButton(string text)
@@ -1002,7 +1002,7 @@ class Switch : Drawn
     {
         var g = e.Graphics;
         Theme.Smooth(g);
-        // As Windows 11 draws it: off, an outline with a grey knob; on, the accent colour with a dark knob
+        // As Windows 11 draws it: off, an outline with a grey knob; on, the accent color with a dark knob
         int f = Theme.Px(2);
         var r = new Rectangle(f, f, Width - 1 - 2 * f, Height - 1 - 2 * f);
         if (on)
@@ -1142,15 +1142,15 @@ static class Thumbs
     }
 }
 
-// A picture tile with a name under it: a wallpaper style, a colour option, a widget
+// A picture tile with a name under it: a wallpaper style, a color option, a widget
 class Tile : Drawn
 {
     public string ImagePath;
     public string Title, Note;
     public bool Selected, Faded, Struck;   // Struck: a style left out of the rotation (its picture in grey)
-    public bool Playing;        // the style on screen now: a "Playing" label in the accent colour
+    public bool Playing;        // the style on screen now: a "Playing" label in the accent color
     public string Badge;        // else a label of its own in that corner (a playlist's "Day", "Night", "Any time")
-    public string[] Swatches;   // hex colours drawn as dots on the picture
+    public string[] Swatches;   // hex colors drawn as dots on the picture
     public bool Compact;        // one line: a small picture with the name beside it (a choice that leads to more below)
     public string Mark;         // a search: marked in the name and the note (Marks)
     public string Preview;      // a style not downloaded yet, with no still: its preview's first frame (Previews)
@@ -1237,7 +1237,7 @@ class Tile : Drawn
         if (Selected)
             using (var p = Theme.Round(new Rectangle(1, 1, Width - 3, Height - 3), rad))
             using (var pen = new Pen(Theme.Accent, Theme.Px(2))) g.DrawPath(pen, p);
-        else if (up)   // a thin edge in the accent colour
+        else if (up)   // a thin edge in the accent color
             using (var p = Theme.Round(new Rectangle(0, 0, Width - 1, Height - 1), rad))
             using (var pen = new Pen(Color.FromArgb(150, Theme.Accent), Theme.Px(1))) g.DrawPath(pen, p);
         // focus: its own ring inside, so it shows on the selected tile too
@@ -1309,7 +1309,7 @@ class Tile : Drawn
     }
 }
 
-// A colour chip (one of a style's custom colours) with its name under it
+// A color chip (one of a style's custom colors) with its name under it
 class Chip : Drawn
 {
     public Color Color = Color.Gray;
@@ -1335,7 +1335,7 @@ class Chip : Drawn
     protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
 }
 
-// A tag to filter by (the Wallpaper page): a small rounded pill, in the accent colour while On
+// A tag to filter by (the Wallpaper page): a small rounded pill, in the accent color while On
 class TagPill : Drawn
 {
     public bool On;
@@ -1371,10 +1371,10 @@ class TagPill : Drawn
     protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
 }
 
-// A drop-down list in the dark colours
+// A drop-down list in the dark colors
 // A one-line text box as tall as the dropdowns, its text (and the grey hint in an empty box) in the middle: a plain
 // TextBox is only as tall as its font, which puts this font's letters near its top. The extra room is the box's
-// frame (WM_NCCALCSIZE), drawn in its colour with a thin border, so the box is otherwise an ordinary TextBox.
+// frame (WM_NCCALCSIZE), drawn in its color with a thin border, so the box is otherwise an ordinary TextBox.
 class PadBox : TextBox
 {
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr GetWindowDC(IntPtr hwnd);
@@ -1490,8 +1490,8 @@ class Choice : ComboBox
         }
     }
 
-    // Windows draws a flat list's frame and arrow box in light colours: draw them again over it, dark, with a
-    // chevron, an outline that shows where the field is (3:1), and the accent colour while it has the focus
+    // Windows draws a flat list's frame and arrow box in light colors: draw them again over it, dark, with a
+    // chevron, an outline that shows where the field is (3:1), and the accent color while it has the focus
     bool over;
     protected override void OnMouseEnter(EventArgs e) { over = true; Invalidate(); base.OnMouseEnter(e); }
     protected override void OnMouseLeave(EventArgs e) { over = false; Invalidate(); base.OnMouseLeave(e); }
@@ -1609,7 +1609,7 @@ class Choice : ComboBox
     }
 }
 
-// A slider in the window's colours: a thin rail filled in the accent colour up to the knob. Drag or click it, turn
+// A slider in the window's colors: a thin rail filled in the accent color up to the knob. Drag or click it, turn
 // the mouse wheel over it, or use the arrow keys, Page Up/Down, Home and End. Scroll fires on each change.
 class Slider : Drawn
 {
@@ -1724,7 +1724,7 @@ class Slider : Drawn
     }
 }
 
-// A menu in the dark colours
+// A menu in the dark colors
 class DarkMenu : ContextMenuStrip
 {
     public DarkMenu()
@@ -1755,7 +1755,7 @@ class DarkMenu : ContextMenuStrip
         public override Color SeparatorDark { get { return Theme.Line; } }
         public override Color SeparatorLight { get { return Theme.Card; } }
     }
-    // A small image of colour dots, for a menu item
+    // A small image of color dots, for a menu item
     public static Image Dots(string[] hex)
     {
         int d = Theme.Px(12);
@@ -1886,7 +1886,7 @@ class Words : Control
     }
 }
 
-// A link in the accent colour (underlined under the mouse) that does something on this page
+// A link in the accent color (underlined under the mouse) that does something on this page
 class TextLink : Drawn
 {
     public TextLink(string text, Font font)
@@ -1921,7 +1921,7 @@ class TextLink : Drawn
     protected override void OnKeyUp(KeyEventArgs e) { if ((e.KeyCode == Keys.Enter || e.KeyCode == Keys.Space) && keyDown) OnClick(EventArgs.Empty); keyDown = false; base.OnKeyUp(e); }
 }
 
-// A choice inside a sentence (Sentence): the value in the accent colour with a small ▾; a click, Enter, Space or
+// A choice inside a sentence (Sentence): the value in the accent color with a small ▾; a click, Enter, Space or
 // Alt+Down opens the choices (the page shows the menu: Click). Read by screen readers as "<setting>: <value>".
 class LinkPick : Drawn
 {

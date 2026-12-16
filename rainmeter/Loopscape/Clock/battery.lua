@@ -35,8 +35,8 @@ local function wantLine(hasBattery)
 end
 
 local function setColor(c)
-  -- colours can change at runtime (adaptive text), so re-read them
-  -- (ColorBattery is this line's own colour in per-line mode, set by snap.lua)
+  -- colors can change at runtime (adaptive text), so re-read them
+  -- (ColorBattery is this line's own color in per-line mode, set by snap.lua)
   if c == colSub then c = SKIN:GetVariable('ColorBattery', SKIN:GetVariable('ColorSub')) elseif c == colWarn then c = SKIN:GetVariable('ColorWarn') end
   if c ~= lastCol then
     SKIN:Bang('!SetOption', 'MeterBattery', 'FontColor', c)

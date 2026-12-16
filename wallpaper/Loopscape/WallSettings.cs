@@ -7,7 +7,7 @@ using System.Threading;
 
 // ---------------- the wallpaper's own settings file ----------------
 // Wallpaper.ini in the data folder holds what the settings window and the tray set for the wallpaper (the style or
-// playlist, rotation, colours, pausing), so it works without the widgets. They used to live in the widgets'
+// playlist, rotation, colors, pausing), so it works without the widgets. They used to live in the widgets'
 // Settings.inc: at start the ones there are copied over once (MigrateWallSettings), each key on its own, and left in
 // Settings.inc as they were (an older Loopscape still finds them). From then on Wallpaper.ini wins: readers take
 // Settings.inc, then Wallpaper.ini over it (ReadPanel).

@@ -8,11 +8,11 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 
-// ---------------- Colour options for the simple styles ----------------
-// Halftone ripples, Riso mountains and Halftone moon are drawn from a handful of flat colours (see styles\Render.cs). Each colour
-// option swaps those colours for others while the video plays, so nothing is rendered again:
-//   - Every option is a 3D colour lookup table (an Adobe .cube file in %USERPROFILE%\Loopscape\colors) that maps each
-//     colour of the original video to its new colour. It is worked out from how Render.cs mixes that style's colours,
+// ---------------- Color options for the simple styles ----------------
+// Halftone ripples, Riso mountains and Halftone moon are drawn from a handful of flat colors (see styles\Render.cs). Each color
+// option swaps those colors for others while the video plays, so nothing is rendered again:
+//   - Every option is a 3D color lookup table (an Adobe .cube file in %USERPROFILE%\Loopscape\colors) that maps each
+//     color of the original video to its new color. It is worked out from how Render.cs mixes that style's colors,
 //     so dot edges, overlaps and paper grain keep their look instead of a plain hue shift.
 //   - mpv applies the table on the graphics chip as it draws each frame (--image-lut, Mpv.cs): no CPU cost while
 //     playing.
@@ -20,20 +20,20 @@ using System.Threading;
 //   - The settings window's Colors tab shows previews made with the same tables (colors\<style>-<option>.png), and
 //     colors\colors.txt lists the options for it.
 // The choice is WallColors in the panel's Settings.inc (or colors= in Loopscape.ini): "halftone:ember,riso:mint".
-// Besides the presets, each style takes colours of the user's own: "custom-" and the style's colours as hex codes, in its
-// Model's order, joined by "-" (moon:custom-070402-6b3f1a-ffe3a8). The colours are in the option's name, so the files of
-// a new choice get new names and mpv loads them afresh; files of custom colours no longer chosen are deleted.
+// Besides the presets, each style takes colors of the user's own: "custom-" and the style's colors as hex codes, in its
+// Model's order, joined by "-" (moon:custom-070402-6b3f1a-ffe3a8). The colors are in the option's name, so the files of
+// a new choice get new names and mpv loads them afresh; files of custom colors no longer chosen are deleted.
 static class ColorVariants
 {
-    // How a style mixes its colours, and so how a pixel of it is taken apart and put together again in other colours
+    // How a style mixes its colors, and so how a pixel of it is taken apart and put together again in other colors
     internal abstract class Model
     {
-        // the colour option's colours, as Render.cs would have used them
+        // the color option's colors, as Render.cs would have used them
         public abstract void Map(double r, double g, double b, double[][] to, out double R, out double G, out double B);
     }
 
-    // Dots of one colour on a background (halftone, moon): each dot's colour comes from a gradient, and its anti-aliased
-    // edge mixes it with the background. Colours: [0] background, [1..] gradient stops at even steps from dark to light.
+    // Dots of one color on a background (halftone, moon): each dot's color comes from a gradient, and its anti-aliased
+    // edge mixes it with the background. Colors: [0] background, [1..] gradient stops at even steps from dark to light.
     // A pixel is taken apart into (place on the gradient, dot coverage) by trying every place on the gradient.
     class Dots : Model
     {
@@ -52,7 +52,7 @@ static class ColorVariants
                 double len = dx * dx + dy * dy + dz * dz;
                 double cov = len < 1e-9 ? 1 : Clamp(((r - bg[0]) * dx + (g - bg[1]) * dy + (b - bg[2]) * dz) / len);
                 double er = bg[0] + cov * dx - r, eg = bg[1] + cov * dy - g, eb = bg[2] + cov * dz - b;
-                // a whole dot is likelier than a dot edge of a brighter colour (most pixels are inside dots)
+                // a whole dot is likelier than a dot edge of a brighter color (most pixels are inside dots)
                 double e = er * er + eg * eg + eb * eb + 0.0004 * (1 - cov) * (1 - cov);
                 if (e < best) { best = e; bestT = t; bestCov = cov; }
             }
@@ -72,7 +72,7 @@ static class ColorVariants
     }
 
     // Two inks printed over paper and multiplied (riso): pixel = grain * paper * mix(1, ink1, a) * mix(1, ink2, b), where
-    // ink1 and ink2 are what each ink does to the paper's colour (the ink as printed divided by the paper). Colours:
+    // ink1 and ink2 are what each ink does to the paper's color (the ink as printed divided by the paper). Colors:
     // [0] paper, [1] first ink, [2] second ink, each as it looks printed on that paper.
     class Inks : Model
     {
@@ -141,11 +141,11 @@ static class ColorVariants
         internal Model Model;
         public double[][] Original;
         public List<Option> Options = new List<Option>();
-        // the colours a Settings tile shows for an option: indexes into its Colors
+        // the colors a Settings tile shows for an option: indexes into its Colors
         public int[] Swatch;
     }
 
-    // The styles with colour options. The original colours are the ones Render.cs draws with; keep them in step.
+    // The styles with color options. The original colors are the ones Render.cs draws with; keep them in step.
     public static readonly List<Style> Styles = BuildStyles();
     static List<Style> BuildStyles()
     {
@@ -167,7 +167,7 @@ static class ColorVariants
         list.Add(halftone);
 
         // Render.cs "riso" in Frame: paper (0.96, 0.93, 0.86), orange ink (1, 0.42, 0.20) and blue ink (0.18, 0.33, 0.72)
-        // of the paper's colour
+        // of the paper's color
         var riso = new Style { Name = "riso", Swatch = new[] { 0, 1, 2 } };
         riso.Original = new[] {
             new[] { 0.96, 0.93, 0.86 }, new[] { 0.96 * 1.00, 0.93 * 0.42, 0.86 * 0.20 }, new[] { 0.96 * 0.18, 0.93 * 0.33, 0.86 * 0.72 } };
@@ -179,7 +179,7 @@ static class ColorVariants
         riso.Options.Add(new Option("mono", "Mono", Hexes("#F2F0EA", "#A0A0A0", "#2B2B2B")));
         list.Add(riso);
 
-        // Render.cs "moon": dot colour from (0.30, 0.36, 0.56) to (0.95, 0.94, 0.86) by brightness, on (0.01, 0.015, 0.03)
+        // Render.cs "moon": dot color from (0.30, 0.36, 0.56) to (0.95, 0.94, 0.86) by brightness, on (0.01, 0.015, 0.03)
         var moon = new Style { Name = "moon", Swatch = new[] { 0, 1, 2 } };
         moon.Original = new[] { new[] { 0.01, 0.015, 0.03 }, new[] { 0.30, 0.36, 0.56 }, new[] { 0.95, 0.94, 0.86 } };
         moon.Model = new Dots(moon.Original);
@@ -190,8 +190,8 @@ static class ColorVariants
         list.Add(moon);
 
         // make_style.py RAIN_PALETTE (as loopscape-live draws it too): letters on (0.020, 0.035, 0.039), from dim to
-        // bright, its colours at 0, 1/4, 1/2, 3/4 and all the way. Each letter's edge (and its fading trail, drawn as
-        // less coverage) mixes its colour with the background, as Dots expects.
+        // bright, its colors at 0, 1/4, 1/2, 3/4 and all the way. Each letter's edge (and its fading trail, drawn as
+        // less coverage) mixes its color with the background, as Dots expects.
         var rain = new Style { Name = "code-rain", Swatch = new[] { 2, 3, 5 } };
         rain.Original = Hexes("#05090A", "#05090A", "#254D40", "#44846B", "#78BB97", "#CBE8CC");
         rain.Model = new Dots(rain.Original);
@@ -219,7 +219,7 @@ static class ColorVariants
         return Custom(s, id);
     }
 
-    // "custom-rrggbb-rrggbb-..." with exactly as many colours as the style has: the user's own colours, else null
+    // "custom-rrggbb-rrggbb-..." with exactly as many colors as the style has: the user's own colors, else null
     const string CustomPrefix = "custom-";
     static Option Custom(Style s, string id)
     {
@@ -237,8 +237,8 @@ static class ColorVariants
     }
     static bool IsCustom(string id) { return id != null && id.StartsWith(CustomPrefix, StringComparison.OrdinalIgnoreCase); }
 
-    // "halftone:ember, riso:mint" -> { halftone: ember, riso: mint }. Unknown styles and options, and custom colours
-    // that don't read as the style's number of hex codes, are left out (the style then plays in its own colours).
+    // "halftone:ember, riso:mint" -> { halftone: ember, riso: mint }. Unknown styles and options, and custom colors
+    // that don't read as the style's number of hex codes, are left out (the style then plays in its own colors).
     public static Dictionary<string, string> Parse(string setting)
     {
         var d = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -411,7 +411,7 @@ static class ColorVariants
         catch { return null; }
     }
 
-    // The colours picked in the settings window ("halftone:ember,..."), set by Loopscape: Prepare also makes their
+    // The colors picked in the settings window ("halftone:ember,..."), set by Loopscape: Prepare also makes their
     // full-size stills, so a crossfade or the battery still never has to wait for one
     public static volatile string Selected = "";
 
@@ -457,7 +457,7 @@ static class ColorVariants
                 foreach (var s in Styles)
                 {
                     string png = Path.Combine(Loopscape.DataDir, "styles", s.Name + ".png");
-                    // the presets, and the style's custom colours while they are chosen
+                    // the presets, and the style's custom colors while they are chosen
                     string pick;
                     var custom = selected.TryGetValue(s.Name, out pick) && IsCustom(pick) ? FindOption(s.Name, pick) : null;
                     DeleteOldCustom(s, custom);
@@ -481,7 +481,7 @@ static class ColorVariants
                         {
                             if (t == null) t = ReadCube(cube);
                             if (t == null) continue;
-                            // recolour at full size, then scale down: the dots' edges mix as they do on screen
+                            // recolor at full size, then scale down: the dots' edges mix as they do on screen
                             using (var src = LoadBitmap(png))
                             {
                                 ApplyTable(src, t);
@@ -490,7 +490,7 @@ static class ColorVariants
                             made = true;
                         }
                     }
-                    // the original colours' preview: the first frame, scaled the same way
+                    // the original colors' preview: the first frame, scaled the same way
                     string orig = PreviewPath(s.Name, "original");
                     if (File.Exists(png) && (!File.Exists(orig) || File.GetLastWriteTimeUtc(orig) < File.GetLastWriteTimeUtc(png)))
                     {
@@ -505,9 +505,9 @@ static class ColorVariants
         }
     }
 
-    // Deletes the files of a style's custom colours, except those of `keep` (the chosen ones, or null). Each new pick of
-    // custom colours has files of its own, so without this they would pile up. Files from the last few minutes stay:
-    // the player keeps the colours on screen until the new table is made, and a crossfade starting meanwhile reads
+    // Deletes the files of a style's custom colors, except those of `keep` (the chosen ones, or null). Each new pick of
+    // custom colors has files of its own, so without this they would pile up. Files from the last few minutes stay:
+    // the player keeps the colors on screen until the new table is made, and a crossfade starting meanwhile reads
     // that older table again (Mpv.cs). They go on a later round.
     static void DeleteOldCustom(Style s, Option keep)
     {
@@ -522,7 +522,7 @@ static class ColorVariants
         }
     }
 
-    // A full-size first frame in the option's colours (for the widgets' colours during a crossfade, and the battery
+    // A full-size first frame in the option's colors (for the widgets' colors during a crossfade, and the battery
     // still), made when first asked for. Null if the style has no first frame on this PC.
     public static string Still(string style, string id)
     {
@@ -563,12 +563,12 @@ static class ColorVariants
     }
 
     // colors\colors.txt, read by the settings window's Colors tab: one line per option,
-    //   <style>|<option>|<label>|<swatch colours>|<all its colours, in its Model's order>
-    // with "original" first for each style. The panel starts custom colours from all the colours of an option.
+    //   <style>|<option>|<label>|<swatch colors>|<all its colors, in its Model's order>
+    // with "original" first for each style. The panel starts custom colors from all the colors of an option.
     // Returns true if the file changed.
     static bool WriteList()
     {
-        var sb = new StringBuilder("; Colour options for the settings window's Colors tab, written by Loopscape (ColorVariants.cs)\r\n");
+        var sb = new StringBuilder("; Color options for the settings window's Colors tab, written by Loopscape (ColorVariants.cs)\r\n");
         foreach (var s in Styles)
         {
             sb.Append(s.Name).Append("|original|Original|").Append(SwatchText(s, s.Original)).Append('|').Append(AllText(s.Original)).Append("\r\n");

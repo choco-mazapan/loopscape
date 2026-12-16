@@ -1,9 +1,9 @@
--- Adaptive text colour: the widgets read the colours Loopscape writes to bgtheme.txt
+-- Adaptive text color: the widgets read the colors Loopscape writes to bgtheme.txt
 
 local function writeFile(path, text) local f = assert(io.open(path, 'wb')); f:write(text); f:close() end
 
--- Whether a bang since bang number `from` set a colour that starts with `rgb`
-local function setColour(skin, from, rgb)
+-- Whether a bang since bang number `from` set a color that starts with `rgb`
+local function setColor(skin, from, rgb)
   for i = from + 1, #skin.bangs do
     local b = skin.bangs[i]
     if (b[1] or ''):lower() == '!setoption' and tostring(b[4] or ''):find(rgb, 1, true) == 1 then return true end
@@ -12,7 +12,7 @@ local function setColour(skin, from, rgb)
 end
 
 return {
-  { 'a widget applies new colours from bgtheme.txt, and the same file again changes nothing', function(t)
+  { 'a widget applies new colors from bgtheme.txt, and the same file again changes nothing', function(t)
     local skin = t.load('Clock')
     local theme = t.skins .. '../../Local/Loopscape/bgtheme.txt'
     local function write(rgb)
@@ -21,15 +21,15 @@ return {
     write('11,22,33')
     local from = #skin.bangs
     skin:runCode(skin.scripts.measuresnap, 'ThemeNow()')
-    t.check(setColour(skin, from, '11,22,33'), 'the colours in bgtheme.txt should be applied')
+    t.check(setColor(skin, from, '11,22,33'), 'the colors in bgtheme.txt should be applied')
 
     from = #skin.bangs
     skin:runCode(skin.scripts.measuresnap, 'ThemeNow()')
-    t.check(not setColour(skin, from, '11,22,33'), 'reading the same bgtheme.txt again should not apply the colours again')
+    t.check(not setColor(skin, from, '11,22,33'), 'reading the same bgtheme.txt again should not apply the colors again')
 
     write('44,55,66')
     from = #skin.bangs
     skin:runCode(skin.scripts.measuresnap, 'ThemeNow()')
-    t.check(setColour(skin, from, '44,55,66'), 'changed colours in bgtheme.txt should be applied')
+    t.check(setColor(skin, from, '44,55,66'), 'changed colors in bgtheme.txt should be applied')
   end },
 }

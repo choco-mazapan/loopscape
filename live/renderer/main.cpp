@@ -16,7 +16,7 @@
 //            --hang-after S (test only: freeze S seconds in, to test the tray app's fallback)
 //            --lose-device-after S (test only: end S seconds in as if the graphics device were lost, exit code 5)
 //            --no-frames-after S (test only: S seconds in, stop showing frames but keep answering the tray app)
-//            --lut FILE.cube (recolour through a colour table, as mpv's --image-lut; Loopscape's colour options)
+//            --lut FILE.cube (recolor through a color table, as mpv's --image-lut; Loopscape's color options)
 //            --fade-from IMAGE (start showing that picture over the rain, until a "fade" command fades it away: the
 //              tray app passes a still of what the window showed before, so a switch to live is a crossfade)
 //   loopscape-live.exe --style DIR --capture OUT --frames 0,1,960
@@ -84,7 +84,7 @@ struct Options {
     double hangAfter = -1;      // test only: stop drawing and answering S seconds in, as a frozen renderer would
     double loseAfter = -1;      // test only: end S seconds in as a lost graphics device would (exit 5)
     double noFramesAfter = -1;  // test only: S seconds in, stop showing frames but keep answering (a screen gone stale)
-    std::wstring lut;           // colour table (.cube)
+    std::wstring lut;           // color table (.cube)
     std::wstring fadeFrom;      // a picture shown over the rain until it is faded away
 };
 
@@ -304,7 +304,7 @@ struct Renderer {
 
     // code-rain (only when a style is loaded)
     const Style* style = nullptr;
-    ID3D11ShaderResourceView* srv[8] = {};   // 6: colour table (or none), 7: cover picture (or none)
+    ID3D11ShaderResourceView* srv[8] = {};   // 6: color table (or none), 7: cover picture (or none)
     ID3D11SamplerState* sampler = nullptr;
     float cover = 0;                          // how much of the cover picture shows, 1..0
     ID3D11Buffer* streamBuf = nullptr;
@@ -345,9 +345,9 @@ struct Renderer {
         return 0;
     }
 
-    // A colour table in the .cube format ColorVariants.cs writes (and most tools do): LUT_3D_SIZE N, then N^3 lines of
+    // A color table in the .cube format ColorVariants.cs writes (and most tools do): LUT_3D_SIZE N, then N^3 lines of
     // "r g b", red changing fastest. An empty path drops the table. false: no such file or not a table (the old one
-    // is dropped either way, so a failure shows the style's own colours rather than stale ones).
+    // is dropped either way, so a failure shows the style's own colors rather than stale ones).
     bool LoadLut(const std::wstring& path)
     {
         Release(srv[6]);
@@ -565,7 +565,7 @@ struct Renderer {
     {
         D3D11_MAPPED_SUBRESOURCE m;
         if (style) {
-            // the same from frame to frame unless the size, colour table or fade changes: upload only then
+            // the same from frame to frame unless the size, color table or fade changes: upload only then
             const Style& s = *style;
             RainConstants k = {};
             k.scale = std::max(float(tw) / s.width, float(th) / s.height);
@@ -600,7 +600,7 @@ struct Renderer {
     }
 
     // Saves the frame just drawn into the window (before it is shown) as a 24-bit BMP. Loopscape will need the same
-    // to take stills of a live wallpaper, for widget colours.
+    // to take stills of a live wallpaper, for widget colors.
     bool Snapshot(const std::wstring& path)
     {
         ID3D11Texture2D* back = nullptr; ID3D11Texture2D* staging = nullptr;
@@ -943,7 +943,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
     int rc = r.CreateDevice(o.require);
     if (rc) return rc;
     if (!o.style.empty() && !r.LoadStyle(style)) { fprintf(stderr, "could not upload the style data\n"); return 6; }
-    if (!o.lut.empty() && !r.LoadLut(o.lut)) fprintf(stderr, "could not read the colour table; drawing in the style's own colours\n");
+    if (!o.lut.empty() && !r.LoadLut(o.lut)) fprintf(stderr, "could not read the color table; drawing in the style's own colors\n");
     if (!o.fadeFrom.empty()) {
         CoInitializeEx(nullptr, COINIT_MULTITHREADED);
         if (!r.LoadCover(o.fadeFrom)) fprintf(stderr, "could not read the picture to fade from\n");
@@ -1020,11 +1020,11 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
                     auto value = JsonWord(c->line, "value");
                     std::wstring path = value ? Wide(*value) : L"";
                     if (!value || (!value->empty() && path.empty()))
-                        Control::Answer(c, head + "\"ok\":false,\"error\":\"invalid colour table path\"}");
+                        Control::Answer(c, head + "\"ok\":false,\"error\":\"invalid color table path\"}");
                     else {
                         bool ok = r.LoadLut(path);
                         if (ok) redraw = true;
-                        Control::Answer(c, head + (ok ? "\"ok\":true}" : "\"ok\":false,\"error\":\"could not read the colour table\"}"));
+                        Control::Answer(c, head + (ok ? "\"ok\":true}" : "\"ok\":false,\"error\":\"could not read the color table\"}"));
                     }
                 } else Control::Answer(c, head + "\"ok\":false,\"error\":\"unknown setting or value out of range\"}");
             } else if (cmd == "fade") {

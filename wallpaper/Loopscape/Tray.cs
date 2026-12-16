@@ -166,7 +166,7 @@ static partial class Loopscape
 
         var settings = new System.Windows.Forms.ToolStripMenuItem("Settings...");
         settings.Font = new System.Drawing.Font(settings.Font, System.Drawing.FontStyle.Bold);
-        settings.ToolTipText = "Wallpaper, colours, rotation, widgets and profiles";
+        settings.ToolTipText = "Wallpaper, colors, rotation, widgets and profiles";
         settings.Click += delegate { OpenSettingsWindow(); };
         menu.Items.Add(settings);
         var next = new System.Windows.Forms.ToolStripMenuItem("Next wallpaper");

@@ -98,7 +98,7 @@ static partial class Loopscape
         return displaysChanged && displayClock.ElapsedMilliseconds - Interlocked.Read(ref displaysChangedAt) >= 1500;
     }
 
-    // The main surface's rectangle (screen px), for WidgetThemes: during a crossfade it reads widget colours from the
+    // The main surface's rectangle (screen px), for WidgetThemes: during a crossfade it reads widget colors from the
     // incoming style's first frame, laid out the way mpv shows it on this rectangle
     static volatile int[] mainBounds;   // { left, top, width, height }; null until the first surface exists
     internal static int[] MainBounds { get { return mainBounds; } }

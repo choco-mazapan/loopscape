@@ -118,7 +118,7 @@ static class Render
     }
 
     // ---------- styles ----------
-    // Each style: cell size, per-cell colour (+ size for halftone), and how a cell is drawn.
+    // Each style: cell size, per-cell color (+ size for halftone), and how a cell is drawn.
     static string Style, FrameStyle;
     static double[] Paper = { 0.96, 0.93, 0.86 }, Ink1 = { 1, 0.42, 0.20 }, Ink2 = { 0.18, 0.33, 0.72 };
     static int Cell;
@@ -146,7 +146,7 @@ static class Render
          0.85, 0.100, 0.380, 0.950,
          1.70, 0.140, 0.060, 0.420,
          3.20, 0.000, 0.000, 0.020 };
-    // aurora colour by height above the curtain's lower edge (in curtain heights)
+    // aurora color by height above the curtain's lower edge (in curtain heights)
     static readonly double[] AuroraPal = {
         -0.20, 0.55, 1.00, 0.75,
          0.00, 0.15, 0.95, 0.45,
@@ -434,7 +434,7 @@ static class Render
         r = Lerp(skyR, clR, a); g = Lerp(skyG, clG, a); b = Lerp(skyB, clB, a);
     }
 
-    // ---------- bounce: a logo bouncing around the screen, new colour on every wall hit ----------
+    // ---------- bounce: a logo bouncing around the screen, new color on every wall hit ----------
     // Text of the logo (two lines: big word, small word in a pill)
     const string BounceTop = "DVD", BounceBottom = "PLAYER";
     // wall-to-wall trips per loop (x, y): integers keep the loop seamless. Wider than 16:9 (a panorama over two
@@ -611,7 +611,7 @@ static class Render
             case "spectrum":
             {
                 // the curved edge of a planet seen from orbit: a thin bright rim of air with sunrise travelling along it,
-                // stars above, the dark night side below; colour-dithered
+                // stars above, the dark night side below; color-dithered
                 double ax = X * W / H, cxp = 0.5 * W / H, cyp = 2.30, R = 1.78;
                 double dx = ax - cxp, dy = Yn - cyp, dist = Math.Sqrt(dx * dx + dy * dy);
                 double ang = Math.Atan2(dx, -dy);   // 0 at the top of the arc
@@ -695,7 +695,7 @@ static class Render
             }
             case "aurora":
             {
-                // green-to-magenta curtains over a speckled night sky and a black ridge, colour-dithered like spectrum
+                // green-to-magenta curtains over a speckled night sky and a black ridge, color-dithered like spectrum
                 double nr = nA.Sample(X * 1.4 + 0.37, 0.9), nr2 = nB.Sample(X * 3.0 + 0.11, 0.9);
                 double ridge = 0.90 - 0.13 * Smooth(0.30, 0.70, nr) - 0.05 * Smooth(0.35, 0.75, nr2) - 0.025 * Math.Abs(Math.Sin(TAU * (X * 2.0 + 0.1)));
                 if (Yn > ridge) { r = 0.0; g = 0.004; b = 0.012; break; }
@@ -729,7 +729,7 @@ static class Render
             }
             case "nebula":
             {
-                // LED panel: fixed round dots, each lit with the gas colour; stars are single bright LEDs
+                // LED panel: fixed round dots, each lit with the gas color; stars are single bright LEDs
                 double gas = NebulaGas(X, Yn, t);
                 Palette(NebulaPal, gas, out r, out g, out b);
                 if (gas < 0.15 && Hash(cx, cy, 11) < 0.010)
@@ -901,7 +901,7 @@ static class Render
                         double tau = k * 2.6 * P / 36;
                         if (ShoreEdge(t - tau, q) > s) { since = tau / P; break; }
                     }
-                // --- sand: dry colour with grains, faint wind ripples ---
+                // --- sand: dry color with grains, faint wind ripples ---
                 double grain = Hash(cx, cy, 51), grain2 = Hash(cx >> 1, cy >> 1, 52);
                 double rip = Math.Sin(TAU * (s * 14 + 2.2 * nB.Sample(U, V)));
                 double R = 0.93, G = 0.84, B = 0.69;
@@ -984,7 +984,7 @@ static class Render
             }
             case "pastel":
             {
-                // aurora curtains in pastel inks on warm paper, colour-dithered
+                // aurora curtains in pastel inks on warm paper, color-dithered
                 double n = nA.Sample(X * 0.7 + t, 0.3);
                 double rays = nB.Sample(X * 2.5 - t, Yn * 0.12);
                 double y0 = 0.64 + 0.07 * Math.Sin(TAU * (X * 1.1 + t)) + 0.035 * Math.Sin(TAU * (X * 2.6 - 2 * t + 0.4)) + 0.08 * (n - 0.5);
@@ -1012,7 +1012,7 @@ static class Render
             }
             case "crt":
             {
-                // TV test card: colour bars, castellations and a grey ramp, with a slow rolling bright band (phosphors in Frame)
+                // TV test card: color bars, castellations and a grey ramp, with a slow rolling bright band (phosphors in Frame)
                 double R, G, B;
                 if (Yn < 0.66)
                 {
@@ -1030,7 +1030,7 @@ static class Render
                 {
                     double ramp = Math.Floor(X * 12) / 11;
                     R = G = B = ramp * 0.85;
-                    if (Yn > 0.90) { double hue = 0.5 - 0.5 * Math.Cos(TAU * (X + 2 * t)); double hr, hg, hb; Palette(SpectrumBand, Lerp(-1.6, 1.3, hue), out hr, out hg, out hb); R = hr * 0.8; G = hg * 0.8; B = hb * 0.8; }   // (colours there and back: no seam)
+                    if (Yn > 0.90) { double hue = 0.5 - 0.5 * Math.Cos(TAU * (X + 2 * t)); double hr, hg, hb; Palette(SpectrumBand, Lerp(-1.6, 1.3, hue), out hr, out hg, out hb); R = hr * 0.8; G = hg * 0.8; B = hb * 0.8; }   // (colors there and back: no seam)
                 }
                 // the bright band rolls down the screen three times a loop, with a fainter dark one after it
                 double d = Frac(Yn - 3 * t);
@@ -1102,7 +1102,7 @@ static class Render
                     }
                 }
                 const int L = 8;
-                double ht = Hash(cx, cy, 0);   // one threshold for all channels: no colour speckle in the dark
+                double ht = Hash(cx, cy, 0);   // one threshold for all channels: no color speckle in the dark
                 r = Clamp(Math.Floor(Clamp(R) * (L - 1) + ht) / (L - 1));
                 g = Clamp(Math.Floor(Clamp(G) * (L - 1) + ht) / (L - 1));
                 b = Clamp(Math.Floor(Clamp(B) * (L - 1) + ht) / (L - 1));
@@ -1188,7 +1188,7 @@ static class Render
             }
             case "bounce":
             {
-                // logo bouncing off the screen edges; colour changes on every hit, white flash on the corner hits
+                // logo bouncing off the screen edges; color changes on every hit, white flash on the corner hits
                 double lx0 = (W - LW) * Tri(BounceNX * t), ly0 = (H - LH) * Tri(BounceNY * t);
                 int hits = (int)Math.Floor(2 * BounceNX * t) + (int)Math.Floor(2 * BounceNY * t);   // 26 per loop
                 double lr, lg, lb; Hue(hits * 5.0 / 13 + 0.03, out lr, out lg, out lb);
@@ -1297,7 +1297,7 @@ static class Render
             }
             case "rings":
             {
-                // a ringed planet, lit from the left, its rings shimmering as they turn; colour-dithered
+                // a ringed planet, lit from the left, its rings shimmering as they turn; color-dithered
                 double ax = X * W / H, dx = ax - 1.18, dy = Yn - 0.50, R = 0.25;
                 double dist = Math.Sqrt(dx * dx + dy * dy);
                 double ca = Math.Cos(-0.38), sa = Math.Sin(-0.38);
@@ -1695,7 +1695,7 @@ static class Render
                         double tdx = ox - tcx * Cell - c0, tdy = oy - tcy * Cell - c0;
                         double tc = Clamp(Cell * 0.62 * Math.Sqrt(tq) - Math.Sqrt(tdx * tdx + tdy * tdy) + 0.5);
                         double grain = 0.975 + 0.025 * Hash(x, y, 3);
-                        // orange ink (1, 0.42, 0.20) and blue ink (0.18, 0.33, 0.72) of the paper's colour (ColorVariants.cs: keep in step)
+                        // orange ink (1, 0.42, 0.20) and blue ink (0.18, 0.33, 0.72) of the paper's color (ColorVariants.cs: keep in step)
                         r = Paper[0] * grain * Lerp(1, Ink1[0], pc) * Lerp(1, Ink2[0], tc);
                         g = Paper[1] * grain * Lerp(1, Ink1[1], pc) * Lerp(1, Ink2[1], tc);
                         b = Paper[2] * grain * Lerp(1, Ink1[2], pc) * Lerp(1, Ink2[2], tc);
@@ -1719,7 +1719,7 @@ static class Render
                         r = Lerp(0.01, r, cov); g = Lerp(0.015, g, cov); b = Lerp(0.03, b, cov);
                         break;
                     }
-                    case "nebula":      // LED panel: fixed round dot (80% of the cell), faint glow of its colour around it
+                    case "nebula":      // LED panel: fixed round dot (80% of the cell), faint glow of its color around it
                     {
                         double c0 = (Cell - 1) / 2.0, dx = lx - c0, dy = ly - c0;
                         double cov = Clamp(Cell * 0.40 - Math.Sqrt(dx * dx + dy * dy) + 0.5);
