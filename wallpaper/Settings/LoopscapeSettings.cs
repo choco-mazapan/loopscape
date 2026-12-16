@@ -371,7 +371,7 @@ partial class SettingsForm : Form
         {
             try { RedrawWindow(Handle, IntPtr.Zero, IntPtr.Zero, 0x1 | 0x80 | 0x100); }   // RDW_INVALIDATE | ALLCHILDREN | UPDATENOW
             catch { }
-            finally { Theme.Cloak(this, false); if (logo != null) logo.Replay(); }
+            finally { Theme.Cloak(this, false); if (logo != null) logo.Replay(); AnimatedLogo.Opened = true; }
         };
         Theme.DarkScrollBars(content);
         AutoScaleMode = AutoScaleMode.None;

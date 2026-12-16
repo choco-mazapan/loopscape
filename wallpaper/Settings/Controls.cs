@@ -471,8 +471,7 @@ class TopLabel : Label
 }
 
 // The sidebar's "Loopscape", drawn moving (Options > Window > Logo). It arrives as pixel rain: pixels fall and pile
-// up into the letters, which then turn into the chosen look (when the window opens, and again when the look or the
-// font changes). Wallpaper ink fills the letters with the
+// up into the letters, which then turn into the chosen look (once, when the window opens). Wallpaper ink fills the letters with the
 // playing wallpaper's colours, left to right as they are on screen, drifting slowly. Sky window shows a small sky
 // through them that follows the clock: dawn, day, dusk and night, clouds by day and stars by night. Still is plain
 // text. It moves only while the window is in front (30 frames a second, this small box only); otherwise it holds
@@ -613,9 +612,12 @@ class AnimatedLogo : Control
     List<float[]> drops;   // each: x, y where it lands, when it starts to fall, the height it falls from
     float dropSize;
 
-    void StartIntro() { introOn = true; intro.Reset(); }
+    // The rain plays once, as the window first opens: not when the sidebar is expanded later (a new logo) or the look
+    // changes. Opened with the sidebar narrow, there's no logo then, so none at all.
+    public static bool Opened;
+    void StartIntro() { if (Opened) return; introOn = true; intro.Reset(); }
     // From the start again (the window shows only once it is drawn: the rain starts as it comes on screen)
-    public void Replay() { StartIntro(); Run(); }
+    public void Replay() { StartIntro(); Opened = true; Run(); }
 
     List<float[]> Drops(GraphicsPath p)
     {
