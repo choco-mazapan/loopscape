@@ -414,6 +414,15 @@ static partial class Loopscape
         if (err != null) Log("could not update " + path + ": " + err);
     }
 
+    // A key=value line for this key, read as the readers read it (spaces around the key, a BOM before it)
+    static bool IsKeyLine(string line, string key)
+    {
+        string l = line.TrimStart('\uFEFF').Trim();
+        int eq = l.IndexOf('=');
+        return eq > 0 && !l.StartsWith(";") && !l.StartsWith("#") && !l.StartsWith("[") &&
+               string.Equals(l.Substring(0, eq).Trim(), key, StringComparison.OrdinalIgnoreCase);
+    }
+
     // Every change to Loopscape.ini and Settings.inc goes through here, one at a time (the main loop, the tray menu
     // and the settings pipe all write them), so two changes can't undo each other. The file is written whole to a
     // temporary file first and then swapped in, so a reader (or a crash) never sees half of it. Null when done, else why not.
@@ -428,7 +437,7 @@ static partial class Loopscape
                 var lines = new List<string>(File.ReadAllLines(path));
                 bool done = false;
                 for (int i = 0; i < lines.Count; i++)
-                    if (lines[i].TrimStart('\uFEFF').StartsWith(key + "=", StringComparison.OrdinalIgnoreCase)) { lines[i] = key + "=" + value; done = true; }
+                    if (IsKeyLine(lines[i], key)) { lines[i] = key + "=" + value; done = true; }
                 if (!done) lines.Add(key + "=" + value);
                 WriteWhole(path, string.Join("\r\n", lines.ToArray()) + "\r\n", new UTF8Encoding(bom));
                 return null;

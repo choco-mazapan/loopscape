@@ -336,21 +336,25 @@ static class Marks
     public static void Draw(Graphics g, string text, string q, Font font, Rectangle box, TextFormatFlags flags)
     {
         if (!Has(text, q) || box.Width <= 0 || box.Height <= 0) return;
-        var state = g.Save();
         try
         {
             foreach (Rectangle r in Spans(text, q, font, box, flags))
             {
                 var r2 = Rectangle.Intersect(r, box);
                 if (r2.Width <= 0 || r2.Height <= 0) continue;
-                g.SetClip(r2, CombineMode.Intersect);   // (within what's being painted)
-                using (var b = new SolidBrush(Back)) g.FillRectangle(b, r2);
-                // (TextRenderer ignores the clip unless told to keep it)
-                TextRenderer.DrawText(g, text, font, box, Fore, flags | TextFormatFlags.PreserveGraphicsClipping);
+                // (each within what's being painted, set afresh for each: narrowed to one, the next would be cut away)
+                var state = g.Save();
+                try
+                {
+                    g.SetClip(r2, CombineMode.Intersect);
+                    using (var b = new SolidBrush(Back)) g.FillRectangle(b, r2);
+                    // (TextRenderer ignores the clip unless told to keep it)
+                    TextRenderer.DrawText(g, text, font, box, Fore, flags | TextFormatFlags.PreserveGraphicsClipping);
+                }
+                finally { g.Restore(state); }
             }
         }
         catch { }
-        finally { g.Restore(state); }
     }
 
     // Where each q is, laid out as DrawText lays out text (near enough: the box is a little wider than the word)
@@ -947,9 +951,11 @@ class FlatButton : Drawn
         var g = e.Graphics;
         Theme.Smooth(g);
         var r = new Rectangle(0, 0, Width - 1, Height - 1);
+        // (on a question's card, which is the Hover grey itself: a step lighter, or it would vanish into it)
+        Color grey = Parent != null && Parent.BackColor.ToArgb() == Theme.Hover.ToArgb() ? ControlPaint.Light(Theme.Hover, 0.3f) : Theme.Hover;
         Color fill = !Enabled ? Color.FromArgb(32, 34, 40) : Danger ? (hot ? RedHot : Red)
                    : Primary ? (hot ? ControlPaint.Light(Theme.Accent, 0.15f) : Theme.Accent)
-                   : OnCard ? (hot ? ControlPaint.Light(Theme.Hover, 0.25f) : Theme.Hover)
+                   : OnCard ? (hot ? ControlPaint.Light(grey, 0.25f) : grey)
                    : hot ? Theme.Hover : Theme.Card;
         using (var p = Theme.Round(r, Theme.Px(6)))
         using (var b = new SolidBrush(fill)) g.FillPath(b, p);
@@ -1017,7 +1023,7 @@ class Switch : Drawn
             using (var pen = new Pen(!Enabled ? Theme.Line : hot ? Theme.StrokeHot : Theme.Stroke, Theme.Px(1)))
             { g.FillPath(b, p); g.DrawPath(pen, p); }
         if (Focused && ShowFocusCues)
-            using (var p = Theme.Round(new Rectangle(0, 0, Width - 1, Height - 1), (Height - 1) / 2))
+            using (var p = Theme.Round(new Rectangle(Theme.Px(1), Theme.Px(1), Width - 1 - Theme.Px(2), Height - 1 - Theme.Px(2)), (Height - 1 - Theme.Px(2)) / 2))   // (inset: a pen on the edge is half cut off)
             using (var pen = new Pen(Color.White, Theme.Px(1.5f))) g.DrawPath(pen, p);
         int k = r.Height - Theme.Px(hot && Enabled ? 8 : 10);
         int inset = (r.Height - k) / 2;
@@ -1034,6 +1040,7 @@ static class Thumbs
     static readonly Dictionary<string, Image> done = new Dictionary<string, Image>(StringComparer.OrdinalIgnoreCase);
     static readonly Dictionary<string, string> newest = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);   // path -> key
     static readonly HashSet<string> queued = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    static readonly Dictionary<string, int> failed = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);   // key -> when (tried again after a while: the file may have been busy)
     static readonly Dictionary<string, KeyValuePair<int, string>> dated = new Dictionary<string, KeyValuePair<int, string>>(StringComparer.OrdinalIgnoreCase);
     public static Control Owner;   // told to redraw when one is ready
     public static Size Max = new Size(320, 180);
@@ -1061,6 +1068,8 @@ static class Thumbs
         {
             Image img;
             if (done.TryGetValue(key, out img)) return img;
+            int when;
+            if (failed.TryGetValue(key, out when) && unchecked(t - when) < 5000) return null;
             if (!queued.Add(key)) return null;
             newest[path] = key;
         }
@@ -1089,7 +1098,9 @@ static class Thumbs
             {
                 queued.Remove(key);
                 string latest;
-                if (!newest.TryGetValue(path, out latest) || latest != key) return;   // a newer version was asked for meanwhile
+                if (!newest.TryGetValue(path, out latest) || latest != key) { if (small != null) small.Dispose(); return; }   // a newer version was asked for meanwhile
+                if (small == null) { failed[key] = Environment.TickCount; return; }   // (not kept: asked again later)
+                failed.Remove(key);
                 // drop the older versions (whoever still draws one keeps it until it lets go)
                 var old = new List<string>();
                 foreach (string k in done.Keys) if (k != key && k.StartsWith(path + "|", StringComparison.OrdinalIgnoreCase)) old.Add(k);
@@ -1197,8 +1208,10 @@ class Tile : Drawn
     {
         string key = string.Join("|", new[] { Width + "x" + Height, ImagePath, Title, Note, Badge, Mark, Selected + "" + Faded + Struck + Playing + Compact,
                                               (Focused && ShowFocusCues) + "", Enabled + "", Parent.BackColor.ToArgb() + "",
-                                              Swatches == null ? "" : string.Join(",", Swatches), Font.Name + Font.Size });
-        if (cache == null || key != cacheKey || !ReferenceEquals(img, cacheImg) || (Compact && cacheImg == null && Thumbs.Get(ImagePath) != null))
+                                              Swatches == null ? "" : string.Join(",", Swatches), Font.Name + Font.Size,
+                                              Theme.Accent.ToArgb() + "/" + Theme.Selected.ToArgb() });   // (the accent follows the wallpaper)
+        // (a compact tile draws its small picture itself: that's the one to compare)
+        if (cache == null || key != cacheKey || !ReferenceEquals(Compact ? Thumbs.Get(ImagePath) : img, cacheImg))
         {
             if (cache != null) cache.Dispose();
             cache = new Bitmap(Math.Max(1, Width), Math.Max(1, Height), PixelFormat.Format24bppRgb);   // (opaque: GDI text draws on it)
@@ -1304,8 +1317,21 @@ class Tile : Drawn
     protected override void OnKeyUp(KeyEventArgs e)
     {
         if (e.KeyCode == Keys.Enter || e.KeyCode == Keys.Space) OnClick(EventArgs.Empty);
-        else if (e.KeyCode == Keys.Apps && ContextMenuStrip != null) ContextMenuStrip.Show(this, new Point(Width / 2, Height / 2));
+        else if (e.KeyCode == Keys.Apps && EnsureMenu() != null) ContextMenuStrip.Show(this, new Point(Width / 2, Height / 2));
         base.OnKeyUp(e);
+    }
+    // The right-click menu, made when it's first opened: a page of tiles made each one's menu ahead, ~1 ms a tile,
+    // and seldom opened any
+    public Func<ContextMenuStrip> MenuMaker;
+    ContextMenuStrip EnsureMenu()
+    {
+        if (ContextMenuStrip == null && MenuMaker != null) { var make = MenuMaker; MenuMaker = null; ContextMenuStrip = make(); }
+        return ContextMenuStrip;
+    }
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == 0x007B) EnsureMenu();   // WM_CONTEXTMENU (a right-click, Shift+F10)
+        base.WndProc(ref m);
     }
 }
 
@@ -1766,7 +1792,26 @@ class DarkMenu : ContextMenuStrip
             for (int i = 0; i < hex.Length; i++)
                 using (var b = new SolidBrush(Theme.Parse(hex[i]))) g.FillEllipse(b, i * (d + 2), 1, d, d);
         }
+        lock (made) made.Add(bmp);
         return bmp;
+    }
+    static readonly HashSet<Image> made = new HashSet<Image>();   // Dots' pictures: freed with the menu that shows them
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) FreeDots(Items);
+        base.Dispose(disposing);
+    }
+    static void FreeDots(ToolStripItemCollection items)
+    {
+        foreach (ToolStripItem i in items)
+        {
+            var mi = i as ToolStripMenuItem;
+            if (mi != null && mi.HasDropDownItems) FreeDots(mi.DropDownItems);
+            var img = i.Image;
+            bool mine;
+            lock (made) mine = img != null && made.Remove(img);
+            if (mine) { i.Image = null; img.Dispose(); }
+        }
     }
 }
 
@@ -1907,7 +1952,7 @@ class TextLink : Drawn
         if (Focused && ShowFocusCues)
         {
             Theme.Smooth(g);
-            using (var p = Theme.Round(new Rectangle(0, 0, Width - 1, Height - 1), Theme.Px(Radius.Control)))
+            using (var p = Theme.Round(new Rectangle(Theme.Px(1), Theme.Px(1), Width - 1 - Theme.Px(2), Height - 1 - Theme.Px(2)), Theme.Px(Radius.Control)))   // (inset: a pen on the edge is half cut off)
             using (var pen = new Pen(Theme.Accent, Theme.Px(1.5f))) g.DrawPath(pen, p);
         }
     }
@@ -1964,7 +2009,7 @@ class LinkPick : Drawn
         if (Focused && ShowFocusCues)
         {
             Theme.Smooth(g);
-            using (var p = Theme.Round(new Rectangle(0, 0, Width - 1, Height - 1), Theme.Px(Radius.Control)))
+            using (var p = Theme.Round(new Rectangle(Theme.Px(1), Theme.Px(1), Width - 1 - Theme.Px(2), Height - 1 - Theme.Px(2)), Theme.Px(Radius.Control)))   // (inset: a pen on the edge is half cut off)
             using (var pen = new Pen(Theme.Accent, Theme.Px(1.5f))) g.DrawPath(pen, p);
         }
     }

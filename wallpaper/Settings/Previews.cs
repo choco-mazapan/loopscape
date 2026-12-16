@@ -77,7 +77,7 @@ static class Previews
                 return f[((i % Frames) + Frames) % Frames];
             }
         }
-        Load(style);
+        Load(style, true);
         return null;
     }
     // The first frame: a picture for a style whose still isn't on this PC. Kept once loaded.
@@ -89,13 +89,13 @@ static class Previews
     public static Bitmap First(string style)
     {
         lock (gate) { Bitmap b; if (firsts.TryGetValue(style, out b)) return b; }
-        Load(style);
+        Load(style, false);   // (only the first frame is cut from the sheet: a still needs no more)
         return null;
     }
     // the frame to show now: every preview plays on the same clock, so one doesn't restart when the page is drawn again
     public static int Now { get { return (int)(((uint)Environment.TickCount / (1000 / Fps)) % Frames); } }
 
-    static void Load(string style)
+    static void Load(string style, bool all)
     {
         Entry e;
         if (!List().TryGetValue(style, out e)) return;
@@ -103,7 +103,7 @@ static class Previews
         {
             DateTime t;
             if (failedAt.TryGetValue(style, out t) && DateTime.Now - t < TimeSpan.FromMinutes(5)) return;
-            if (frames.ContainsKey(style) || !busy.Add(style)) return;   // (loaded meanwhile, or loading)
+            if ((all ? frames.ContainsKey(style) : firsts.ContainsKey(style)) || !busy.Add(style)) return;   // (loaded meanwhile, or loading)
         }
         ThreadPool.QueueUserWorkItem(delegate
         {
@@ -113,18 +113,32 @@ static class Previews
             {
                 string path = Path.Combine(Folder, style + "-" + e.Sha256.Substring(0, 16) + ".jpg");
                 if (!File.Exists(path) || new FileInfo(path).Length != e.Size) Fetch(e, path);
-                got = Split(path);
-                first = new Bitmap(got[0]);
+                try
+                {
+                    if (all) { got = Split(path, Frames); first = new Bitmap(got[0]); }
+                    else first = Split(path, 1)[0];
+                }
+                catch
+                {
+                    // (a sheet of the right size that won't open: fetched again next time)
+                    try { File.Delete(path); } catch { }
+                    throw;
+                }
             }
-            catch { if (got != null) foreach (var b in got) if (b != null) b.Dispose(); got = null; }
+            catch
+            {
+                if (got != null) foreach (var b in got) if (b != null) b.Dispose();
+                if (first != null) first.Dispose();
+                got = null; first = null;
+            }
             var drop = new List<Bitmap[]>();
             lock (gate)
             {
                 busy.Remove(style);
-                if (got == null) { failedAt[style] = DateTime.Now; return; }
-                frames[style] = got;
+                if (first == null) { failedAt[style] = DateTime.Now; return; }
+                if (got != null) frames[style] = got;
                 if (!firsts.ContainsKey(style)) firsts[style] = first; else first.Dispose();
-                recent.Remove(style); recent.Add(style);
+                if (got != null) { recent.Remove(style); recent.Add(style); }
                 while (recent.Count > 6)
                 {
                     Bitmap[] old;
@@ -185,15 +199,15 @@ static class Previews
         File.Move(part, path);
     }
 
-    static Bitmap[] Split(string path)
+    static Bitmap[] Split(string path, int count)
     {
         using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
         using (var sheet = Image.FromStream(fs))
         {
             int w = sheet.Width / Across, h = sheet.Height / Down;
             if (w < 16 || h < 9) throw new Exception("not a preview sheet");
-            var all = new Bitmap[Frames];
-            for (int i = 0; i < Frames; i++)
+            var all = new Bitmap[count];
+            for (int i = 0; i < count; i++)
             {
                 var b = new Bitmap(w, h);
                 using (var g = Graphics.FromImage(b))

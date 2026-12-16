@@ -132,7 +132,7 @@ class LoopscapeLink : IDisposable
         }
     }
 
-    static bool LoopscapeRunning()
+    public static bool LoopscapeRunning()
     {
         int session = Process.GetCurrentProcess().SessionId;
         Process[] all = Process.GetProcessesByName("Loopscape");
@@ -255,6 +255,15 @@ static class Files
         try { return File.Exists(path) ? File.GetLastWriteTimeUtc(path).Ticks : 0; } catch { return 0; }
     }
 
+    // A key=value line for this key, read as the readers read it (spaces around the key, a BOM before it)
+    static bool IsKeyLine(string line, string key)
+    {
+        string l = line.TrimStart('\uFEFF').Trim();
+        int eq = l.IndexOf('=');
+        return eq > 0 && !l.StartsWith(";") && !l.StartsWith("#") && !l.StartsWith("[") &&
+               string.Equals(l.Substring(0, eq).Trim(), key, StringComparison.OrdinalIgnoreCase);
+    }
+
     // key=value in a settings file, as Loopscape writes it (Rotation.cs SetLineChecked): CRLF, written whole to a
     // temporary file and swapped in. Only used while Loopscape isn't running. Null when done, else why not.
     public static string SetLine(string path, string key, string value, bool bom)
@@ -267,7 +276,7 @@ static class Files
             var lines = File.Exists(path) ? new List<string>(File.ReadAllLines(path)) : new List<string> { "; Loopscape's wallpaper settings" };
             bool done = false;
             for (int i = 0; i < lines.Count; i++)
-                if (lines[i].TrimStart('\uFEFF').StartsWith(key + "=", StringComparison.OrdinalIgnoreCase)) { lines[i] = key + "=" + value; done = true; }
+                if (IsKeyLine(lines[i], key)) { lines[i] = key + "=" + value; done = true; }
             if (!done) lines.Add(key + "=" + value);
             WriteWhole(path, string.Join("\r\n", lines.ToArray()) + "\r\n", new UTF8Encoding(bom));
             return null;

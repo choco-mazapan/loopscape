@@ -32,9 +32,19 @@ partial class SettingsForm
 
     // The picture of a style's panorama for monitors this size together, or null: the smallest that fills them, else
     // the largest (as Loopscape picks: Mpv.cs PickHeight); none for a surface not wide enough (2.5:1)
+    // (looked up once a build: a page's tiles, its map and hovering over them all ask, each a look through the folders)
+    static readonly Dictionary<string, string> panoramaSeen = new Dictionary<string, string>();
+    static int panoramaSeenAt;
     static string PanoramaStill(string style, int sw, int sh)
     {
         if (sh <= 0 || sw < 2.5 * sh || WholeEach.Contains(style)) return null;
+        if (unchecked(Environment.TickCount - panoramaSeenAt) > 2000) { panoramaSeen.Clear(); panoramaSeenAt = Environment.TickCount; }
+        string key = style + "|" + sw + "x" + sh, seen;
+        if (panoramaSeen.TryGetValue(key, out seen)) return seen;
+        return panoramaSeen[key] = FindPanoramaStill(style, sw, sh);
+    }
+    static string FindPanoramaStill(string style, int sw, int sh)
+    {
         var found = new SortedDictionary<int, string>();
         try
         {
@@ -228,7 +238,7 @@ partial class SettingsForm
             parts = new Rectangle[items.Length];
             for (int i = 0; i < items.Length; i++)
             {
-                int w = TextRenderer.MeasureText(items[i], Theme.Body).Width + 2 * pad;
+                int w = Theme.Measure(items[i], Theme.Body, TextFormatFlags.NoPrefix).Width + 2 * pad;   // (measured as drawn: without a surface, bundled fonts measure wide)
                 parts[i] = new Rectangle(x, Theme.Px(3), w, Theme.Px(28));
                 x += w + gap;
             }

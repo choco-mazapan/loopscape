@@ -70,7 +70,7 @@ static partial class Loopscape
                     if (!IsWallKey(kv.Key)) return "not a wallpaper setting: " + kv.Key;
                     bool done = false;
                     for (int i = 0; i < lines.Count; i++)
-                        if (lines[i].TrimStart('\uFEFF').StartsWith(kv.Key + "=", StringComparison.OrdinalIgnoreCase)) { lines[i] = kv.Key + "=" + kv.Value; done = true; }
+                        if (IsKeyLine(lines[i], kv.Key)) { lines[i] = kv.Key + "=" + kv.Value; done = true; }
                     if (!done) lines.Add(kv.Key + "=" + kv.Value);
                 }
                 WriteWhole(WallFile, string.Join("\r\n", lines.ToArray()) + "\r\n", new UTF8Encoding(false));

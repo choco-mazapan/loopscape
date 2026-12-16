@@ -235,6 +235,7 @@ partial class SettingsForm : Form
     string page = "Wallpaper";
     int modal;          // a dialog or menu is open: don't rebuild the page under it
     bool loopscapeAway; // the last command found Loopscape not running
+    int awayChecks;
 
     // The pages, in groups: the wallpaper's, the widgets' (with the widgets installed; else one page to get them), the
     // app's. Profiles keep the widgets' layouts too, so they come with the widgets.
@@ -332,20 +333,30 @@ partial class SettingsForm : Form
     // click above or below it to go a page. Keeps up with the page by looking a few times a second when idle.
     class SlimBar : Drawn
     {
-        readonly ScrollBox box;
+        ScrollBox box;
+        // the page now shown (each page has its own box: RebuildPage); the one before let go of
+        public void Follow(ScrollBox b)
+        {
+            if (box == b) return;
+            if (box != null) box.Moved -= OnMoved;
+            box = b;
+            box.Moved += OnMoved;
+            seen = "";
+            Invalidate();
+        }
+        void OnMoved() { if (!IsDisposed) { Invalidate(); Update(); } }
         readonly System.Windows.Forms.Timer watch = new System.Windows.Forms.Timer { Interval = 250 };
         string seen = "";
         int grab = -1;   // dragging: where on the thumb it was taken
         public SlimBar(ScrollBox box)
         {
-            this.box = box;
             TabStop = false;
             Cursor = Cursors.Default;
             BackColor = Theme.Back;
-            box.Moved += () => { if (!IsDisposed) { Invalidate(); Update(); } };
+            Follow(box);
             watch.Tick += delegate
             {
-                string now = box.Offset + "|" + box.Range + "|" + box.ClientSize.Height;
+                string now = this.box.Offset + "|" + this.box.Range + "|" + this.box.ClientSize.Height;   // (the page shown now)
                 if (now != seen) { seen = now; Invalidate(); }
             };
             watch.Start();
@@ -441,7 +452,7 @@ partial class SettingsForm : Form
         pageHost.Controls.Add(content);
         Action fit = () =>
         {
-            content.Bounds = new Rectangle(0, 0, pageHost.ClientSize.Width + SystemInformation.VerticalScrollBarWidth, pageHost.ClientSize.Height);
+            foreach (Control c in pageHost.Controls) if (c is ScrollBox) c.Bounds = PageBounds();
             slimBar.Bounds = new Rectangle(pageHost.ClientSize.Width - Theme.Px(14), 0, Theme.Px(14), pageHost.ClientSize.Height);
             slimBar.BringToFront();
         };
@@ -613,9 +624,11 @@ partial class SettingsForm : Form
 
     // ================= reading and saving =================
 
+    HashSet<string> wallHas = new HashSet<string>(StringComparer.OrdinalIgnoreCase);   // keys Wallpaper.ini holds, even empty
     void Reload()
     {
         inc = Files.ReadPanel();   // (the wallpaper settings from Wallpaper.ini)
+        wallHas = new HashSet<string>(Files.ReadPairs(Files.Wall).Keys, StringComparer.OrdinalIgnoreCase);
         ini = Files.ReadPairs(Files.Ini);
         searchIndex = null;   // (pages may read differently now)
     }
@@ -687,6 +700,13 @@ partial class SettingsForm : Form
         if (!Visible || WindowState == FormWindowState.Minimized) return;
         var now = ReadStamps();
         UpdateAccent(now, false);   // (also while typing or in a menu: it only repaints)
+        // Loopscape started since a command found it away: said no longer (looked at every few seconds)
+        if (loopscapeAway && ++awayChecks % 3 == 0 && LoopscapeLink.LoopscapeRunning())
+        {
+            loopscapeAway = false;
+            pageStamp++;   // (kept pages say it isn't running)
+            if (page == "Wallpaper") RebuildSoon();
+        }
         if (modal > 0 || dragging) return;
         var f = ActiveControl as ComboBox;
         if (f != null && f.DroppedDown) return;
@@ -776,9 +796,15 @@ partial class SettingsForm : Form
     void Remember(string where, string key, string value)
     {
         if (key == null) return;
-        if (where == "panel") inc[key] = value; else ini[key] = value;
+        // a change to another file since the last look (the player, a widget) is read now: taking in this file's new
+        // time alone would mark that one seen too, and it would never be read
+        var now = ReadStamps();
+        var mine = new[] { where != "panel" ? Files.Ini : Files.IsWallKey(key) ? Files.Wall : Files.Inc };   // (the one file written)
+        bool other = now.Any(kv => { long old; return Array.IndexOf(mine, kv.Key) < 0 && (!stamps.TryGetValue(kv.Key, out old) || old != kv.Value); });
+        if (other) { Reload(); pageStamp++; }   // (kept pages show the old)
+        if (where == "panel") { inc[key] = value; if (Files.IsWallKey(key)) wallHas.Add(key); } else ini[key] = value;
         searchIndex = null;
-        RememberStamps();
+        RememberStamps(now);
     }
 
     // A command that does something (next wallpaper, update, a profile): never written to a file, never sent twice
@@ -934,7 +960,7 @@ partial class SettingsForm : Form
             {
                 string name = p, icon;
                 PageIcons.TryGetValue(p, out icon);
-                var b = new NavButton(name) { IconName = icon, IconOnly = sideNarrow, Sub = SubPages.Contains(p) };
+                var b = new NavButton(name) { IconName = icon, IconOnly = sideNarrow, Sub = SubPages.Contains(p), AccessibleName = name };   // (named outright: "&" kept)
                 b.Click += delegate { ShowPage(name); };
                 if (sideNarrow) sideTips.SetToolTip(b, name);
                 side.Controls.Add(b);
@@ -1128,6 +1154,16 @@ partial class SettingsForm : Form
         string keepColors = colorStyle;
         int keepX = x0, keepY = y, keepW = width;
         bool keepGroup = groupStarted;
+        // (the builders also let go of drafts and questions that don't fit what they find: none of that is real here)
+        int keepCode = codeFor, keepAskRow = askRow, keepAskAt = askAt, keepAskSel = askSel;
+        string keepCodeText = codeText, keepCodeFrom = codeFrom, keepCodeStyle = codeStyle,
+               keepEntryFor = entryFor, keepEntryText = entryText, keepEntryFrom = entryFrom, keepEntryStyle = entryStyle, keepEntryColors = entryColors,
+               keepAskKind = styleAskKind, keepAskId = styleAskId, keepStrip = stripFor, keepFocus = focusNext,
+               keepAsk = askKind, keepAskText = askText, keepAskFrom = askFrom;
+        bool keepEntryOpened = entryOpened, keepStripOpened = stripOpened, keepNextAsk = nextRowAsk;
+        var keepLastRow = lastRow;
+        var keepGridStrip = gridStrip;
+        var keepTags = new HashSet<string>(styleTags);
         var index = new Dictionary<string, List<string>>();
         try
         {
@@ -1153,6 +1189,12 @@ partial class SettingsForm : Form
             saveCityNow = keepCity;   // (the scratch Options page set it to its own city box)
             colorStyle = keepColors;
             x0 = keepX; y = keepY; width = keepW; groupStarted = keepGroup;
+            codeFor = keepCode; codeText = keepCodeText; codeFrom = keepCodeFrom; codeStyle = keepCodeStyle;
+            entryFor = keepEntryFor; entryText = keepEntryText; entryFrom = keepEntryFrom; entryStyle = keepEntryStyle; entryColors = keepEntryColors; entryOpened = keepEntryOpened;
+            styleAskKind = keepAskKind; styleAskId = keepAskId; stripFor = keepStrip; stripOpened = keepStripOpened; focusNext = keepFocus;
+            askRow = keepAskRow; askAt = keepAskAt; askSel = keepAskSel; askKind = keepAsk; askText = keepAskText; askFrom = keepAskFrom;
+            nextRowAsk = keepNextAsk; lastRow = keepLastRow; gridStrip = keepGridStrip;
+            styleTags.Clear(); styleTags.UnionWith(keepTags);
             indexing = false;
         }
     }
@@ -1227,6 +1269,16 @@ partial class SettingsForm : Form
                 if (wd != null) { wd.Mark = search; wd.Invalidate(); }
             }
             if (c.HasChildren) MarkFound(c);
+        }
+    }
+
+    // A part shown again after a filter hid it: its matches counted again (they were marked when it was made)
+    void CountAgain(Control parent)
+    {
+        foreach (Control c in parent.Controls)
+        {
+            if (c.Tag != Filtered && !found.Contains(c) && Marks.Has(WordsOf(c), search)) found.Add(c);
+            if (c.HasChildren) CountAgain(c);
         }
     }
 
@@ -1318,6 +1370,8 @@ partial class SettingsForm : Form
     static string NavOf(string name) { return name == "Playlists" || name == "Monitors" ? "Wallpaper" : name == "Notices" ? "About" : name; }
     void ShowPage(string name)
     {
+        // (a question or a typed draft open on the page being left: it isn't kept, as it's dropped below)
+        if (page != name && (askRow != 0 || codeFor != NoCode || entryFor != null || styleAskId != null)) noKeep = true;
         if (page != name) { SaveSpeeds(); askRow = 0; askKind = askText = null; codeFor = NoCode; codeText = codeFrom = null; entryFor = entryText = entryFrom = null; styleAskKind = styleAskId = null; }
         bool other = page != name;
         page = name;
@@ -1340,11 +1394,14 @@ partial class SettingsForm : Form
         // Nothing is drawn while the page is taken down and laid out again: it changes on screen in one go
         // (else it flickers: blank, then scrolled to the top, then back)
         string focus = ActiveControl != null && content.ContainsFocus ? ActiveControl.Name : null;
+        var was = content;
         bool frozen = Freeze(content);
         try { RebuildPage(top); }
         finally
         {
-            if (frozen) SendMessage(content.Handle, 0x000B, (IntPtr)1, IntPtr.Zero);   // WM_SETREDRAW on
+            if (frozen && !was.IsDisposed) SendMessage(was.Handle, 0x000B, (IntPtr)1, IntPtr.Zero);   // WM_SETREDRAW on
+            if (content != was) frozen = false;   // (the new box draws as it's shown)
+            SwapIn(was);
             // (once drawing is back on: a window that isn't drawn can't take the focus; before the redraw, so
             // the page shows up with its focus in one go)
             if (focusNext != null) { focus = focusNext; focusNext = null; }   // (a control the page asked for)
@@ -1379,23 +1436,101 @@ partial class SettingsForm : Form
     [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr hwnd, int index);
     [DllImport("user32.dll")] static extern int SetWindowLong(IntPtr hwnd, int index, int value);
     int builtWidth = -1;   // the page's width when it was last laid out
+
+    // A page's box: the frame's size and a scroll bar's width more, so Windows' bar is out of sight (the slim one
+    // goes over that edge)
+    Rectangle PageBounds() { return new Rectangle(0, 0, pageHost.ClientSize.Width + SystemInformation.VerticalScrollBarWidth, pageHost.ClientSize.Height); }
+    // A new box to build a page in, unseen until it's done (Rebuild shows it)
+    ScrollBox NewPageBox()
+    {
+        var b = new ScrollBox { BackColor = Theme.Back, Bounds = PageBounds(), Visible = false };
+        Theme.DarkScrollBars(b);
+        pageHost.Controls.Add(b);
+        return b;
+    }
+    // The page just built (or brought back) shown in place of the one before: the new box over the old one, then the
+    // old one hidden, so there's no moment with neither. RebuildPage leaves the old one up for this.
+    ScrollBox retiring;   // the old box, when it isn't kept
+    void SwapIn(ScrollBox was)
+    {
+        if (content != was)
+        {
+            content.Visible = true;
+            content.BringToFront();
+            slimBar.BringToFront();
+            slimBar.Follow(content);
+            Thumbs.Owner = Previews.Owner = content;
+            if (!was.IsDisposed) was.Visible = false;
+        }
+        if (retiring != null && retiring != content) RetireBox(retiring);
+        retiring = null;
+    }
+    // A box no longer shown, freed once the click or tick that replaced it is over (it may be one of its own controls')
+    void RetireBox(ScrollBox b)
+    {
+        if (b == null || b.IsDisposed) return;
+        b.Visible = false;
+        if (IsHandleCreated) BeginInvoke((MethodInvoker)delegate { if (!b.IsDisposed) { DisposeAll(b); } });
+        else DisposeAll(b);
+    }
+
+    // ---- pages kept for going back to: each page is built in a box of its own. One left for another page is put
+    // aside as it is, and comes back without being built again, as long as nothing has changed since (a rebuild of
+    // any page, a change read from the files: pageStamp) and the window is as wide. Building a page makes a window for
+    // each part, and so does taking them down one by one, which was most of a page switch (the Wallpaper page's ~80
+    // parts: ~150 ms to build, ~70 to take down; a whole box hidden or shown: ~2 ms). ----
+    class KeptPage { public ScrollBox Box; public int Stamp, Width; public string Sig; }
+    // What a page shows besides the settings: which wallpaper's colors, which playlist or monitor is open, a question.
+    // A kept page made for other than this is made again.
+    string PageSig() { return colorStyle + "|" + playlistEdit + "|" + setupMonitor + "|" + stripFor + "|" + styleAskKind + "|" + styleAskId + "|" + askRow + "|" + askKind; }
+    readonly Dictionary<string, KeptPage> kept = new Dictionary<string, KeptPage>();
+    int pageStamp;          // goes up with every change: a kept page from before it is built again
+    string builtPage;       // the page that's in content now
+    string builtSig;        // and what it was made for (PageSig)
+    bool noKeep;            // the page being left had a draft or question open (ShowPage drops those): not kept
+
+    void ForgetKept()
+    {
+        foreach (var k in kept.Values) RetireBox(k.Box);
+        kept.Clear();
+    }
+
     void RebuildPage(bool top)
     {
-        builtWidth = content.Width;
+        bool switching = top && builtPage != null && builtPage != page;
+        if (!switching) { pageStamp++; ForgetKept(); }   // (the same page again: something changed)
         if (unsavedSpeeds.Count > 0) SaveSpeeds();   // (their sliders go with the page)
-        if (top) content.StopGlide();   // (another page: the last one's glide ends)
+        content.StopGlide();
         Point scroll = content.AutoScrollPosition;
+        var leaving = content;
+        if (switching && !noKeep && search.Length == 0 && leaving.Controls.Count > 0)
+        {
+            KeptPage had;
+            if (kept.TryGetValue(builtPage, out had)) RetireBox(had.Box);
+            kept[builtPage] = new KeptPage { Box = leaving, Stamp = pageStamp, Width = builtWidth, Sig = builtSig };   // (as it was laid out)
+        }
+        else retiring = leaving;   // (freed once the new one is up: SwapIn)
+        noKeep = false;
+        builtPage = page;
+        KeptPage back;
+        if (switching && kept.TryGetValue(page, out back))
+        {
+            kept.Remove(page);
+            if (back.Stamp == pageStamp && back.Width == pageHost.ClientSize.Width + SystemInformation.VerticalScrollBarWidth && search.Length == 0 && !back.Box.IsDisposed
+                && back.Sig == PageSig())
+            {
+                builtSig = back.Sig;
+                content = back.Box;
+                content.AutoScrollPosition = Point.Empty;   // (a page opens at its top)
+                builtWidth = content.Width;
+                found.Clear();
+                return;
+            }
+            RetireBox(back.Box);
+        }
+        content = NewPageBox();
+        builtWidth = content.Width;
         content.SuspendLayout();
-        var old = new List<Control>();
-        foreach (Control c in content.Controls) old.Add(c);
-        // right-click menus aren't child controls, so disposing the page doesn't free them. Afterwards, not now: this
-        // rebuild may run from one of their own clicks.
-        var menus = new List<ContextMenuStrip>();
-        CollectMenus(content, menus);
-        if (menus.Count > 0 && IsHandleCreated) BeginInvoke((MethodInvoker)delegate { foreach (var m in menus) m.Dispose(); });
-        content.Controls.Clear();
-        foreach (Control c in old) c.Dispose();
-        content.AutoScrollPosition = Point.Empty;
         x0 = Theme.Px(32);
         // (from the panel's whole width, so the layout doesn't shift when the scroll bar comes or goes)
         width = Math.Max(Theme.Px(480), content.Width - 2 * x0 - SystemInformation.VerticalScrollBarWidth);
@@ -1403,6 +1538,7 @@ partial class SettingsForm : Form
         groupStarted = false;
         try { BuildPage(page); }
         catch (Exception e) { AddText("Something went wrong drawing this page: " + e.Message, Theme.Warn); }
+        builtSig = PageSig();   // (after: building may settle it, a monitor that's gone, a strip no longer there)
         // room at the bottom
         var end = new Panel { Name = "page:end", Location = new Point(0, y), Size = new Size(1, Theme.Px(24)), BackColor = Theme.Back };
         content.Controls.Add(end);
@@ -1410,6 +1546,8 @@ partial class SettingsForm : Form
         found.Clear();
         if (search.Length > 0) MarkFound(content);
         content.ResumeLayout(true);
+        // shown under the old box (still on top till Rebuild swaps them), so it can take the old one's scroll
+        content.Visible = true;
         if (!top) content.AutoScrollPosition = new Point(-scroll.X, -scroll.Y);
         // the counts beside the page names follow a change (read again after one: Reload, Remember)
         if (search.Length > 0 && searchIndex == null && !indexing) CountFound(false);
@@ -1450,6 +1588,8 @@ partial class SettingsForm : Form
             var ch = c as Chip;
             if (ch != null && ch.AccessibleName == null) { ch.AccessibleName = ch.Text = "Color " + ch.Caption; ch.AccessibleRole = AccessibleRole.PushButton; }
             if (c is Switch) c.AccessibleRole = AccessibleRole.CheckButton;
+            // (Windows reads a name's "&" as a shortcut mark and drops it: "Day & night" was read "Day night")
+            if (c.AccessibleName == null && c.Text.IndexOf('&') >= 0) c.AccessibleName = c.Text;
             if (c.HasChildren) NoMnemonics(c);
         }
     }
@@ -1461,7 +1601,8 @@ partial class SettingsForm : Form
     // The page's name, alone: what each setting does is said beside it
     void PageTitle(string title)
     {
-        var t = new Label { Text = title, Font = Theme.Title, ForeColor = Theme.Text, AutoSize = true, Location = new Point(x0 - Theme.Px(2), y) };
+        // (a long name, a playlist's, wraps within the page rather than running off it)
+        var t = new Label { Text = title, Font = Theme.Title, ForeColor = Theme.Text, AutoSize = true, MaximumSize = new Size(width, 0), Location = new Point(x0 - Theme.Px(2), y) };
         content.Controls.Add(t);
         y = t.Bottom + Theme.Px(Space.XL);
     }
@@ -1566,8 +1707,7 @@ partial class SettingsForm : Form
                 });
                 item.Checked = k == p.Index;
             }
-            m.Closed += delegate { if (IsHandleCreated) BeginInvoke((MethodInvoker)delegate { m.Dispose(); }); };
-            ShowMenu(m, p);
+            ShowMenu(m, p);   // (freed once closed)
         };
         return p;
     }
@@ -1593,16 +1733,22 @@ partial class SettingsForm : Form
         bool dim = dimWhy != null;
         string under = dim ? dimWhy : hint;
         int h = Theme.Px(under != null ? Size2.RowHint : Size2.Row);
+        int pad = Theme.Px(Space.L);
+        // too little room for the name beside the control (a narrow window, a wide font, a question's buttons): the
+        // control goes under the words, and the row grows to hold it
+        bool stack = control != null && control.Width + 2 * pad <= width &&
+                     Theme.Measure(label ?? "", Theme.Body, TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine).Width > width - 3 * pad - control.Width;
+        int textH = h;
+        if (stack) h += control.Height + Theme.Px(Space.M) - (under != null ? 0 : Theme.Px(Space.M));
         bool joins = !ask && lastRow != null && !lastRow.IsDisposed && !lastRow.Ask && lastRow.Parent == content && lastRow.Bottom == y;
         var rp = new RowPanel { Location = new Point(x0, y), Size = new Size(width, h), First = !joins, Ask = ask };
         if (ask) rp.Margin = Padding.Empty;
         if (joins) { lastRow.Last = false; lastRow.Invalidate(); }
         Color fill = rp.Fill;
-        int pad = Theme.Px(Space.L);
         // the words stop short of the control, and shorten with "..." rather than run into it
-        int room = width - 2 * pad - (control != null ? control.Width + Theme.Px(Space.L) : 0);
+        int room = width - 2 * pad - (control != null && !stack ? control.Width + Theme.Px(Space.L) : 0);
         var l = new Label { Text = label, ForeColor = dim ? Theme.Faint : Theme.Text, BackColor = fill, AutoSize = false, AutoEllipsis = true, Width = room, Height = Theme.Px(22) };
-        l.Location = new Point(pad, under != null ? Theme.Px(10) : (h - l.Height) / 2);
+        l.Location = new Point(pad, under != null || stack ? Theme.Px(10) : (h - l.Height) / 2);
         rp.Controls.Add(l);
         if (under != null)
         {
@@ -1613,7 +1759,8 @@ partial class SettingsForm : Form
         {
             if (control.AccessibleName == null && !(control is FlatButton)) control.AccessibleName = label;
             if (control is Switch) control.Text = label;   // (UI Automation names a hand-drawn control by its text)
-            control.Location = new Point(width - pad - control.Width, (h - control.Height) / 2);
+            control.Location = stack ? new Point(pad, (under != null ? textH : l.Bottom) + Theme.Px(Space.XS))
+                                     : new Point(width - pad - control.Width, (h - control.Height) / 2);
             control.Enabled = !dim;
             OnFill(control, fill);
             rp.Controls.Add(control);
@@ -1696,8 +1843,7 @@ partial class SettingsForm : Form
                 if (!int.TryParse(typed.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out n) || n < 0 || n > 400)
                 { Say("Enter a number from 0 to 400", true); return false; }
                 string nv = n.ToString(CultureInfo.InvariantCulture);
-                if (nv != cur) write(nv);
-                return true;
+                return nv == cur || write(nv);   // (not saved: the number stays typed, to try again)
             });
     }
 
@@ -1825,8 +1971,15 @@ partial class SettingsForm : Form
     HashSet<string> Excluded()
     {
         var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (string s in Inc("WallExclude", "").Split(new[] { ',', ' ' }, StringSplitOptions.RemoveEmptyEntries)) set.Add(s.Trim().ToLowerInvariant());
+        foreach (string s in Inc("WallExclude", "").Split(new[] { ',', ';', '|', ' ' }, StringSplitOptions.RemoveEmptyEntries)) set.Add(s.Trim().ToLowerInvariant());   // (as Loopscape reads it: Rotation.cs Excluded)
         return set;
+    }
+    // One wallpaper in or out of the rotation; the others left out stay out, whatever they are
+    void ToggleExcluded(string id)
+    {
+        var set = Excluded();
+        if (!set.Remove(id)) set.Add(id);
+        Set("panel", "WallExclude", string.Join(",", set.OrderBy(x => x, StringComparer.Ordinal).ToArray()));
     }
 
     // The style on screen now ("" for none yet, or a rotation that hasn't said)
@@ -1862,7 +2015,7 @@ partial class SettingsForm : Form
         if (st.ContainsKey("next") && st["next"].Length > 0) lines.Add(st["next"]);
         if (st.ContainsKey("state") && st["state"].Length > 0) lines.Add(st["state"]);
         if (loopscapeAway) lines.Add("Loopscape isn't running");
-        var why = new Label { Text = string.Join("\n", lines.ToArray()), ForeColor = Theme.Sub, AutoSize = true, MaximumSize = new Size(textW, 0), Location = new Point(tx, nm.Top + nameH + Theme.Px(6)), BackColor = Color.Transparent };
+        var why = new Label { Text = string.Join("\n", lines.ToArray()), Font = Theme.Body, ForeColor = Theme.Sub, AutoSize = true, MaximumSize = new Size(textW, 0), Location = new Point(tx, nm.Top + nameH + Theme.Px(6)), BackColor = Color.Transparent };
         var next = Button("Next wallpaper", delegate
         {
             var r = Command("next", false, "Loopscape isn't running");
@@ -1958,7 +2111,10 @@ partial class SettingsForm : Form
     // tag pills filter it in place. Clicking a downloaded style plays it; clicking one not downloaded asks first, in a
     // row above the grid (Download, or Download and play: "download <style>" or picking it). A downloaded one's
     // right-click menu can also remove it (asked the same way; Loopscape deletes it: "remove <style>").
-    static readonly HashSet<string> askedFor = new HashSet<string>(StringComparer.OrdinalIgnoreCase);   // downloads asked for here
+    // downloads asked for here, and when: one still waiting after a minute with nothing downloading was lost (Loopscape
+    // restarted, its queue gone), and may be asked for again
+    static readonly Dictionary<string, int> askedFor = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+    static void Asked(string id) { askedFor[id] = Environment.TickCount; }
     static string styleQuery = "";   // what's typed in the search box (kept while the window is open)
     static readonly HashSet<string> styleTags = new HashSet<string>();   // the tag pills that are on
     string styleAskKind, styleAskId;
@@ -1996,7 +2152,9 @@ partial class SettingsForm : Form
                 if (rest.Length == 0 || Regex.IsMatch(rest, "^\\d+%$")) return "Downloading" + (rest.Length > 0 ? " " + rest : "...");
             }
         }
-        return askedFor.Contains(id) || id == WallMode() ? "Waiting to download" : null;
+        int when;
+        if (askedFor.TryGetValue(id, out when) && unchecked(Environment.TickCount - when) > 60000 && !state.Contains("downloading ")) askedFor.Remove(id);
+        return askedFor.ContainsKey(id) || id == WallMode() ? "Waiting to download" : null;
     }
 
     // A style's tags: its own (StyleInfo.LookTags), and whether it's on this PC
@@ -2047,7 +2205,7 @@ partial class SettingsForm : Form
             var getAll = Button("Download all", delegate
             {
                 var r = Command("download all", false, "Loopscape isn't running");
-                if (r.Ok) { foreach (string s in missing) askedFor.Add(s); RebuildSoon(); }
+                if (r.Ok) { foreach (string s in missing) Asked(s); RebuildSoon(); }
             });
             string wides = wideN + (wideN == 1 ? " wide version" : " wide versions");
             string what = wideN == 0 ? missing.Count + " not downloaded"
@@ -2160,7 +2318,21 @@ partial class SettingsForm : Form
                 }
             }
             none.Visible = i == 0;
-            if (this.search.Length > 0) found.RemoveAll(c => c.Tag == Filtered || (c.Parent != null && c.Parent.Tag == Filtered));   // (this.search: what Ctrl+F looks for)
+            // (this.search: what Ctrl+F looks for) hidden ones drop out of its results, ones shown again come back
+            if (this.search.Length > 0)
+            {
+                found.RemoveAll(c => c.Tag == Filtered || (c.Parent != null && c.Parent.Tag == Filtered));
+                if (gridBuilt && panel == content)
+                {
+                    foreach (var kv in tiles)
+                        if (kv.Key.Visible && !found.Contains(kv.Key) && Marks.Has(WordsOf(kv.Key), this.search)) { kv.Key.Mark = this.search; found.Add(kv.Key); }
+                    // (the strip's parts were marked when it was made: only counted again)
+                    if (strip != null && strip.Tag != Filtered) CountAgain(strip);
+                    // (the sidebar's counts follow what the filter lets through: once the grid is laid out)
+                    searchIndex = null;
+                    BeginInvoke((MethodInvoker)delegate { if (this.search.Length > 0 && searchIndex == null && !indexing) CountFound(false); });
+                }
+            }
             // the page ends under what's shown (the grid is the page's last part), but no higher than the bottom of
             // the view: a shorter page would scroll up by itself, out from under the search box and pills
             int bottom = i == 0 ? none.Bottom + Theme.Px(12) : top + dy + ((i + across - 1) / across) * (ts.Height + gap) + extra;
@@ -2177,8 +2349,9 @@ partial class SettingsForm : Form
             try { return layOut(); }
             finally
             {
-                panel.ResumeLayout(false);
+                panel.ResumeLayout(true);   // (and laid out: the scroll range follows the grid's new length)
                 if (frozen) { SendMessage(panel.Handle, 0x000B, (IntPtr)1, IntPtr.Zero); Redraw(panel); }
+                if (slimBar != null && panel == content) slimBar.Invalidate();
             }
         };
         search.TextChanged += delegate { styleQuery = search.Text; filter(); };
@@ -2196,11 +2369,12 @@ partial class SettingsForm : Form
         }
         int shown = filter();
         gridBuilt = true;
-        if (strip != null && stripOpened && !indexing) { stripOpened = false; if (strip.Visible) ShowBand(strip); }
+        // (strip.Tag, not Visible: the page is built unseen, so Visible says no until it's shown)
+        if (strip != null && stripOpened && !indexing) { stripOpened = false; if (strip.Tag != Filtered) ShowBand(strip); }
         var warmPage = panel;
         if (panel.IsHandleCreated) panel.BeginInvoke((MethodInvoker)delegate { Tile.Warm(warmPage); });
         y = shown == 0 ? none.Bottom + Theme.Px(12) : top + ((shown + across - 1) / across) * (ts.Height + gap)
-            + (strip != null && strip.Visible ? strip.Height - strip.Notch + gap : 0);
+            + (strip != null && strip.Tag != Filtered ? strip.Height - strip.Notch + gap : 0);
     }
 
     // ---- a wallpaper's own options, in a strip under its tile: its colors, its speed when drawn live, rotation,
@@ -2294,11 +2468,7 @@ partial class SettingsForm : Form
             bool left = ex.Contains(id);
             var rot = Button(left ? "Put back in rotation" : "Leave out of rotation", delegate
             {
-                var set = Excluded();
-                if (!set.Remove(id)) set.Add(id);
-                var list = new List<string>();
-                foreach (string s in StyleInfo.Day.Concat(StyleInfo.Night).Concat(new[] { "gradient" })) if (set.Contains(s)) list.Add(s);
-                Set("panel", "WallExclude", string.Join(",", list.ToArray()));
+                ToggleExcluded(id);
                 focusNext = "strip:rotation";
                 RebuildSoon();
             });
@@ -2378,7 +2548,7 @@ partial class SettingsForm : Form
             var get = Button("Download", delegate
             {
                 var r = Command("download " + id, false, "Loopscape isn't running");
-                if (r.Ok) askedFor.Add(id);
+                if (r.Ok) Asked(id);
                 done();
             });
             get.Primary = true;
@@ -2448,6 +2618,7 @@ partial class SettingsForm : Form
         {
             if (id == WallMode())
             {
+                if (page != "Wallpaper") return;   // (Monitors: already the one playing)
                 if (!HasOptions(id) && !StyleInfo.Builtin(id) && !StyleInfo.Catalogue().Contains(id)) return;
                 stripFor = stripFor == id ? null : id; stripOpened = stripFor != null; searchIndex = null;
                 focusNext = stripFor != null ? "strip:close" : "style:" + id;
@@ -2456,38 +2627,56 @@ partial class SettingsForm : Form
             }
             if (Set("panel", "WallpaperMode", id))
             {
-                stripFor = HasOptions(id) ? id : null; stripOpened = stripFor != null; searchIndex = null;
+                // the ring moves to it now, drawn before the page is made again (~0.1 s on a long grid)
+                if (t.Parent != null)
+                {
+                    foreach (Control c in t.Parent.Controls)
+                    {
+                        var o = c as Tile;
+                        if (o != null && o.Selected != (o == t)) { o.Selected = o == t; o.Invalidate(); }
+                    }
+                    t.Parent.Update();
+                }
+                // (its options open under it on the Wallpaper page; elsewhere, Monitors, none wait to open there later)
+                stripFor = page == "Wallpaper" && HasOptions(id) ? id : null; stripOpened = stripFor != null; searchIndex = null;
                 RebuildSoon();
             }
         };
         EventHandler ask = delegate
         {
-            if (dl != null && dl != "Download failed") return;   // (on its way already)
+            // (on its way already: as it is now, the page may be a while old)
+            var stNow = Files.ReadPairs(Path.Combine(Files.State, "wallstatus.txt"));
+            string dlNow = DownloadState(id, stNow.ContainsKey("state") ? stNow["state"] : "");
+            if (dlNow != null && dlNow != "Download failed") return;
             styleAskKind = "download"; styleAskId = id; focusNext = "styleask:yes"; RebuildSoon();
         };
         t.Click += here ? pick : ask;
-        var menu = new DarkMenu();
-        if (here)
+        t.MenuMaker = () =>
         {
-            menu.Add("Play " + StyleInfo.Pretty(id), pick);
-            menu.Add("Options", delegate { stripFor = id; stripOpened = true; searchIndex = null; focusNext = "strip:close"; RebuildSoon(); });
-            if (inRotation)
-                menu.Add(ex.Contains(id) ? "Put back in rotation" : "Leave out of rotation", delegate
+            var menu = new DarkMenu();
+            if (here)
+            {
+                menu.Add("Play " + StyleInfo.Pretty(id), pick);
+                // (the options open on the Wallpaper page, the one place they're shown: from Monitors it goes there)
+                menu.Add("Options", delegate
                 {
-                    var set = Excluded();
-                    if (!set.Remove(id)) set.Add(id);
-                    var list = new List<string>();
-                    foreach (string s in StyleInfo.Day.Concat(StyleInfo.Night).Concat(new[] { "gradient" })) if (set.Contains(s)) list.Add(s);
-                    Set("panel", "WallExclude", string.Join(",", list.ToArray()));
-                    RebuildSoon();
+                    stripFor = id; stripOpened = true; searchIndex = null; focusNext = "strip:close";
+                    if (page != "Wallpaper") { pageStamp++; ShowPage("Wallpaper"); } else RebuildSoon();   // (a kept Wallpaper page has no strip)
                 });
-            if (StyleInfo.Catalogue().Contains(id))
-                menu.Add("Remove...", delegate { styleAskKind = "remove"; styleAskId = id; focusNext = "styleask:cancel"; RebuildSoon(); });
-        }
-        else menu.Add("Download " + StyleInfo.Pretty(id) + "...", ask);
-        menu.Opening += delegate { modal++; };
-        menu.Closed += delegate { modal--; };
-        t.ContextMenuStrip = menu;
+                if (inRotation)
+                    menu.Add(ex.Contains(id) ? "Put back in rotation" : "Leave out of rotation", delegate
+                    {
+                        ToggleExcluded(id);
+                        RebuildSoon();
+                    });
+                if (StyleInfo.Catalogue().Contains(id))
+                    menu.Add("Remove...", delegate { styleAskKind = "remove"; styleAskId = id; focusNext = "styleask:cancel"; RebuildSoon(); });
+            }
+            else menu.Add("Download " + StyleInfo.Pretty(id) + "...", ask);
+            menu.Opening += delegate { modal++; };
+            menu.Closed += delegate { modal--; };
+            return menu;
+        };
         return t;
     }
 
@@ -2604,7 +2793,7 @@ partial class SettingsForm : Form
     Dictionary<string, string> ColorChoice()
     {
         string text = Inc("WallColors", "");
-        if (text.Length == 0) text = IniValue("colors", "");
+        if (text.Length == 0 && !wallHas.Contains("WallColors")) text = IniValue("colors", "");   // (one cleared in Wallpaper.ini wins, as in Loopscape: Config.cs LoadConfig)
         if (choice == null || text != choiceText) { choice = ReadChoice(text); choiceText = text; }
         return new Dictionary<string, string>(choice, StringComparer.OrdinalIgnoreCase);
     }
@@ -2737,7 +2926,12 @@ partial class SettingsForm : Form
         var sets = Button("Saved colors  ▾", null);
         grad.Click += delegate { ShowMenu(GradientMenu(), grad); };
         sets.Click += delegate { ShowMenu(SetsMenu(colors), sets); };
-        foreach (var b in new[] { copy, paste, grad, sets }) { b.Location = new Point(bx, y); content.Controls.Add(b); bx += b.Width + Theme.Px(8); }
+        // (onto a second line when they don't fit: a narrow window, a wide font)
+        foreach (var b in new[] { copy, paste, grad, sets })
+        {
+            if (bx > x0 && bx + b.Width > x0 + width) { bx = x0; y += b.Height + Theme.Px(8); }
+            b.Location = new Point(bx, y); content.Controls.Add(b); bx += b.Width + Theme.Px(8);
+        }
         y += copy.Height + Theme.Px(8);
     }
 
@@ -2768,7 +2962,8 @@ partial class SettingsForm : Form
     void ShowMenuAt(DarkMenu m, Control under, Point at)
     {
         modal++;
-        m.Closed += delegate { modal--; };
+        // (freed once closed, after the click it closed for has run)
+        m.Closed += delegate { modal--; if (IsHandleCreated) BeginInvoke((MethodInvoker)delegate { m.Dispose(); }); };
         m.Show(under, at);
     }
 
@@ -2872,11 +3067,34 @@ partial class SettingsForm : Form
     }
 
     // Scrolls the page so a row just opened shows (the page doesn't scroll to a focused control by itself)
+    // Focus moved by the keyboard (Tab, the arrows) to a part out of view: the page scrolls to it, at once. (The page
+    // doesn't follow focus by itself, ScrollBox.ScrollToControl, so a rebuild or a click doesn't make it jump.)
+    long keyMoved;
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        var k = keyData & Keys.KeyCode;
+        if ((msg.Msg == 0x100 || msg.Msg == 0x104) && (k == Keys.Tab || k == Keys.Up || k == Keys.Down || k == Keys.Left || k == Keys.Right || k == Keys.Home || k == Keys.End))
+            keyMoved = Environment.TickCount;
+        return base.ProcessCmdKey(ref msg, keyData);
+    }
+    protected override void UpdateDefaultButton()
+    {
+        base.UpdateDefaultButton();
+        var c = ActiveControl;
+        if (c == null || unchecked(Environment.TickCount - keyMoved) > 400 || !content.Contains(c)) return;
+        for (var p = c.Parent; p != null && p != content; p = p.Parent) if (p is RowPanel) { c = p; break; }   // (its whole row)
+        int top = TopOnPage(c), at = -content.AutoScrollPosition.Y, room = Theme.Px(12);
+        int view = top - at;   // (where it is in the view)
+        if (view < room) { content.StopGlide(); content.AutoScrollPosition = new Point(0, Math.Max(0, top - room)); }
+        else if (view + c.Height + room > content.ClientSize.Height) { content.StopGlide(); content.AutoScrollPosition = new Point(0, top + c.Height + room - content.ClientSize.Height); }
+    }
+
     void ShowBand(Control band)
     {
+        var box = content;
         BeginInvoke((Action)delegate
         {
-            if (band.IsDisposed) return;
+            if (band.IsDisposed || box != content || !box.Contains(band)) return;   // (another page by now)
             content.StopGlide();
             int at = -content.AutoScrollPosition.Y;
             int below = band.Bottom + Theme.Px(12) - content.ClientSize.Height;
@@ -2964,8 +3182,9 @@ partial class SettingsForm : Form
         {
             var list = ReadCodes(typed(), colors, k);
             if (list == null) { Say("Not a color code", true); tb.Focus(); return; }
+            // (not saved: the codes stay typed, to try again)
+            if (!list.SequenceEqual(colors) && !ChooseCustom(colorStyle, list)) { if (!tb.IsDisposed) tb.Focus(); return; }
             codeFor = NoCode; codeText = null; focusNext = codeFrom; codeFrom = null;
-            if (!list.SequenceEqual(colors)) ChooseCustom(colorStyle, list);
             RebuildSoon();
         };
         // Enter acts on key-up: on key-down, the focus would be back on the chip or button that asked by key-up,
@@ -3037,12 +3256,16 @@ partial class SettingsForm : Form
         }
     }
 
-    List<string[]> ReadSets()
+    List<string[]> ReadSets() { bool ok; return ReadSets(out ok); }
+    // ok: read, or not there yet. False when it's there but couldn't be read (locked): writing then would lose them.
+    List<string[]> ReadSets(out bool ok)
     {
         var list = new List<string[]>();
         var seen = new HashSet<string>();
+        ok = true;
         try
         {
+            if (!File.Exists(SetsPath)) return list;
             foreach (string raw in File.ReadAllLines(SetsPath))
             {
                 var m = Regex.Match(raw, @"^\s*([A-Za-z0-9-]+)\|(custom-[0-9A-Fa-f-]+)\|(.*?)\s*$");
@@ -3052,7 +3275,7 @@ partial class SettingsForm : Form
                 list.Add(new[] { st, id, m.Groups[3].Value.Length > 0 ? m.Groups[3].Value : "Saved" });
             }
         }
-        catch { }
+        catch { ok = false; }
         return list;
     }
     bool WriteSets(List<string[]> sets)
@@ -3074,12 +3297,15 @@ partial class SettingsForm : Form
         name = Regex.Replace(name ?? "", @"[,:;|\x00-\x1f]", " ").Trim();
         if (name.Length == 0) { Say("Enter a name", true); return false; }
         string id = CustomId(colors);
-        var allSets = ReadSets();
+        bool read;
+        var allSets = ReadSets(out read);
+        if (!read) { Say("Colors not saved: the saved colors couldn't be read", true); return false; }
         var same = allSets.FirstOrDefault(s => s[0] == colorStyle && s[1] == id);
         if (same != null) same[2] = name;
         else if (allSets.Count(s => s[0] == colorStyle) >= SetsMax) { Say("Up to " + SetsMax + " per wallpaper: delete one first", true); return true; }
         else allSets.Add(new[] { colorStyle, id, name });
-        if (WriteSets(allSets)) Say("Saved as " + name, false);
+        if (!WriteSets(allSets)) return false;   // (the name stays typed, to try again)
+        Say("Saved as " + name, false);
         return true;
     }
 
@@ -3111,7 +3337,9 @@ partial class SettingsForm : Form
                 var d = new ToolStripMenuItem(s[2]) { ForeColor = Theme.Text, Image = DarkMenu.Dots(CustomColors(s[0], s[1])) };
                 d.Click += delegate
                 {
-                    var allSets = ReadSets();
+                    bool read;
+                    var allSets = ReadSets(out read);
+                    if (!read) { Say("Not deleted: the saved colors couldn't be read", true); return; }
                     allSets.RemoveAll(x => x[0] == gone[0] && x[1] == gone[1]);
                     WriteSets(allSets);
                 };
@@ -3450,6 +3678,7 @@ partial class SettingsForm : Form
             rebuildQueued = false;
             string focus = ActiveControl != null && content.ContainsFocus ? ActiveControl.Name : null;
             holdPaint = true;
+            var wasBox = content;
             bool sideFrozen = Freeze(side), pageFrozen = Freeze(content);
             try
             {
@@ -3470,7 +3699,9 @@ partial class SettingsForm : Form
             finally
             {
                 if (sideFrozen) SendMessage(side.Handle, 0x000B, (IntPtr)1, IntPtr.Zero);   // WM_SETREDRAW on
-                if (pageFrozen) SendMessage(content.Handle, 0x000B, (IntPtr)1, IntPtr.Zero);
+                if (pageFrozen && !wasBox.IsDisposed) SendMessage(wasBox.Handle, 0x000B, (IntPtr)1, IntPtr.Zero);
+                if (content != wasBox) pageFrozen = false;   // (the new box draws as it's shown)
+                SwapIn(wasBox);
                 holdPaint = false;
                 if (!string.IsNullOrEmpty(focus))   // (the font dropdown: built again, it keeps the focus)
                 {
