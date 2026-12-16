@@ -931,6 +931,7 @@ static partial class Loopscape
                         // the blend is on screen and the ramp starts now: tell the widgets, so they move with it
                         if (IsMain) PublishStyle(next, ms);
                         if (IsMain) WidgetThemes.Kick(800);     // sample right away for the widgets' destinations (moveto.txt)
+                        PublishScreens(ms, true);               // (the settings window's monitor map fades with it)
                         crossfaded = Ramp(1, 0, ms);
                         Thread.Sleep(150);
                         if (lutNew != "") HandOff(lutNew); else RemoveFilter();

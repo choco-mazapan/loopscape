@@ -429,7 +429,7 @@ partial class SettingsForm : Form
     string[] Watched()
     {
         return watched ?? (watched = new[] {
-            Files.Inc, Files.Ini, Path.Combine(Files.State, "wallstatus.txt"), Path.Combine(Files.State, "updatestatus.txt"),
+            Files.Inc, Files.Ini, Path.Combine(Files.State, "wallstatus.txt"), Path.Combine(Files.State, "wallscreens.txt"), Path.Combine(Files.State, "updatestatus.txt"),
             Path.Combine(Files.State, "weathernow.txt"), Path.Combine(Files.State, "weatherdns.txt"),
             Path.Combine(Files.Res, "Profile1.ini"), Path.Combine(Files.Res, "Profile2.ini"), Path.Combine(Files.Res, "Profile3.ini"),
             Path.Combine(Files.Res, "ColorSets.txt"), Path.Combine(Files.Colors, "colors.txt"), Files.Styles });

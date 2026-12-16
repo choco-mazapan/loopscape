@@ -15,6 +15,8 @@ using System.Windows.Forms;
 partial class SettingsForm
 {
     int setupMonitor;   // the monitor picked on the map (0: the main one)
+    static string[] mapWas; static string mapWasSpan; static bool mapWasWhole;   // what the map showed last (not a style pointed at)
+    static object[] mapFade;   // the fade running: { pictures, span picture, span whole, began, ms }
 
     static bool Spanning(Dictionary<string, string> ini)
     {
@@ -60,8 +62,51 @@ partial class SettingsForm
         public int Picked = -1;               // the monitor picked (-1: none, while spanning)
         public Action<int> Pick;
         Rectangle[] boxes;
+        // a fade from what the monitors showed before (as the wallpaper fades: Loopscape's wallscreens.txt)
+        string[] fromPictures; string fromSpan; bool fromSpanWhole;
+        DateTime fadeStart; int fadeMs;
+        Timer fadeTimer;
 
         public MonitorMap() { TabStop = true; }
+
+        public void FadeFrom(string[] pictures, string span, bool spanWhole, DateTime start, int ms)
+        {
+            fromPictures = pictures; fromSpan = span; fromSpanWhole = spanWhole;
+            fadeStart = start; fadeMs = ms;
+            if (fadeTimer == null)
+            {
+                fadeTimer = new Timer { Interval = 16 };
+                fadeTimer.Tick += delegate { if (FadeLeft() <= 0) { fadeTimer.Stop(); fromPictures = null; fromSpan = null; } Invalidate(); };
+            }
+            fadeTimer.Start();
+        }
+        double FadeLeft() { return fadeMs <= 0 ? 0 : Math.Max(0, 1 - (DateTime.Now - fadeStart).TotalMilliseconds / fadeMs); }
+        protected override void Dispose(bool disposing) { if (disposing && fadeTimer != null) fadeTimer.Dispose(); base.Dispose(disposing); }
+
+        // monitor i's picture: its part of one picture over all of them (spanning, cropped to the monitors' shape as
+        // Loopscape plays it), else its own
+        void DrawPicture(Graphics g, int i, Rectangle union, string[] pictures, string spanPicture, bool spanWhole, int alpha)
+        {
+            var r = boxes[i];
+            Image span = spanPicture != null && !spanWhole ? Thumbs.Get(spanPicture) : null;
+            if (span == null)
+            {
+                Thumbs.DrawCover(g, Thumbs.Get(spanPicture ?? (pictures != null && i < pictures.Length ? pictures[i] : null)), r, Theme.Px(4), alpha);
+                return;
+            }
+            using (var clip = Theme.Round(r, Theme.Px(4)))
+            {
+                var old = g.Clip;
+                g.SetClip(clip, CombineMode.Intersect);
+                float f = Math.Max((float)union.Width / span.Width, (float)union.Height / span.Height);
+                float w = span.Width * f, h = span.Height * f;
+                var dest = Rectangle.Round(new RectangleF(union.X + (union.Width - w) / 2, union.Y + (union.Height - h) / 2, w, h));
+                if (alpha >= 255) g.DrawImage(span, dest);
+                else g.DrawImage(span, dest, 0, 0, span.Width, span.Height, GraphicsUnit.Pixel, Thumbs.Look(alpha, false));
+                g.Clip = old;
+                old.Dispose();
+            }
+        }
 
         void Layout(out Rectangle union)
         {
@@ -111,25 +156,16 @@ partial class SettingsForm
             if (Monitors == null || Monitors.Count == 0) return;
             Rectangle union;
             Layout(out union);
-            Image span = SpanPicture != null && !SpanWhole ? Thumbs.Get(SpanPicture) : null;
+            double left = fromPictures != null || fromSpan != null ? FadeLeft() : 0;
             for (int i = 0; i < boxes.Length; i++)
             {
                 var r = boxes[i];
-                if (span != null)
-                {
-                    // its part of one picture over all of them (cropped to the monitors' shape, as Loopscape plays it)
-                    using (var clip = Theme.Round(r, Theme.Px(4)))
-                    {
-                        var old = g.Clip;
-                        g.SetClip(clip, CombineMode.Intersect);
-                        float f = Math.Max((float)union.Width / span.Width, (float)union.Height / span.Height);
-                        float w = span.Width * f, h = span.Height * f;
-                        g.DrawImage(span, new RectangleF(union.X + (union.Width - w) / 2, union.Y + (union.Height - h) / 2, w, h));
-                        g.Clip = old;
-                        old.Dispose();
-                    }
-                }
-                else Thumbs.DrawCover(g, Thumbs.Get(SpanPicture ?? (Pictures != null && i < Pictures.Length ? Pictures[i] : null)), r, Theme.Px(4), 255);
+                // fading: the old picture, and the new one over it, more of it as the wallpaper fades
+                string was = fromSpan ?? (fromPictures != null && i < fromPictures.Length ? fromPictures[i] : null);
+                string now = SpanPicture ?? (Pictures != null && i < Pictures.Length ? Pictures[i] : null);
+                bool fades = left > 0 && (was != now || (fromSpan != null) != (SpanPicture != null) || fromSpanWhole != SpanWhole);
+                if (fades) DrawPicture(g, i, union, fromPictures, fromSpan, fromSpanWhole, 255);
+                DrawPicture(g, i, union, Pictures, SpanPicture, SpanWhole, fades ? (int)Math.Round(255 * (1 - left)) : 255);
                 bool picked = i == Picked;
                 using (var p = Theme.Round(r, Theme.Px(4)))
                 using (var pen = new Pen(picked ? Theme.Accent : Color.FromArgb(70, 255, 255, 255), Theme.Px(picked ? 3 : 1))) g.DrawPath(pen, p);
@@ -165,9 +201,11 @@ partial class SettingsForm
         var st = Files.ReadPairs(Path.Combine(Files.State, "wallstatus.txt"));
         string main = PlayingStyle(st);
         if (main.Length == 0) main = WallMode() == "rotate" ? "" : WallMode();
-        // what each monitor shows now (Loopscape says: screens=), else what's picked for it
-        string screensV;
-        string[] screens = st.TryGetValue("screens", out screensV) ? screensV.Split(',') : new string[0];
+        // what each monitor shows now (Loopscape says: wallscreens.txt, screens=), else what's picked for it
+        string screensFile = Path.Combine(Files.State, "wallscreens.txt");
+        var sc = Files.ReadPairs(screensFile);
+        string screensV, fadeV;
+        string[] screens = sc.TryGetValue("screens", out screensV) ? screensV.Split(',') : new string[0];
         if (setupMonitor >= monitors.Count) setupMonitor = 0;
 
         // the picture on monitor i: what it plays now, or what's picked for it
@@ -208,6 +246,24 @@ partial class SettingsForm
             map.Invalidate();
         };
         showStyle(null);
+        // a monitor changed since the map was last drawn: fade to it with the wallpaper (Loopscape wrote the fade's
+        // length as it started; an older change, or a cut, shows at once)
+        if (mapWas != null && !(mapWas.SequenceEqual(map.Pictures ?? new string[0]) && mapWasSpan == map.SpanPicture && mapWasWhole == map.SpanWhole))
+        {
+            int ms;
+            double since = 1e9;
+            try { since = (DateTime.Now - File.GetLastWriteTime(screensFile)).TotalMilliseconds; } catch { }
+            if (sc.TryGetValue("fade", out fadeV) && int.TryParse(fadeV, out ms) && ms > 0 && since < ms)
+            {
+                // (from when the wallpaper's fade began: the map joins it there)
+                mapFade = new object[] { mapWas, mapWasSpan, mapWasWhole, DateTime.Now.AddMilliseconds(-since), ms };
+            }
+            else mapFade = null;
+        }
+        // (a fade still running carries on in this map: the page may have been laid out again meanwhile)
+        if (mapFade != null && DateTime.Now < (DateTime)mapFade[3] + TimeSpan.FromMilliseconds((int)mapFade[4]))
+            map.FadeFrom((string[])mapFade[0], (string)mapFade[1], (bool)mapFade[2], (DateTime)mapFade[3], (int)mapFade[4]);
+        mapWas = map.Pictures ?? new string[0]; mapWasSpan = map.SpanPicture; mapWasWhole = map.SpanWhole;
         if (!spanning)
         {
             map.Picked = setupMonitor;
