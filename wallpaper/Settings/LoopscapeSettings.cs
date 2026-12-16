@@ -262,6 +262,8 @@ partial class SettingsForm : Form
     class ScrollBox : Panel
     {
         readonly System.Windows.Forms.Timer glide = new System.Windows.Forms.Timer { Interval = 10 };
+        static readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
+        long lastTick;
         float pos;
         int target, dragTo = -1;
         [DllImport("user32.dll")] static extern bool RedrawWindow(IntPtr hwnd, IntPtr rect, IntPtr rgn, uint flags);
@@ -278,7 +280,12 @@ partial class SettingsForm : Form
             glide.Tick += delegate
             {
                 if (dragTo >= 0) { int to = dragTo; dragTo = -1; glide.Stop(); SetOffset(to); return; }
-                pos += (target - pos) * 0.22f;
+                // (by the time gone, not per tick: the timer's ticks come unevenly, and a fixed share per tick
+                // stuttered; about 90 ms to cover most of the way)
+                long now = clock.ElapsedTicks;
+                double dt = Math.Min(50, (now - lastTick) * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
+                lastTick = now;
+                pos += (target - pos) * (float)(1 - Math.Exp(-dt / 45.0));
                 if (Math.Abs(target - pos) < 0.75f) { pos = target; glide.Stop(); }
                 SetOffset((int)Math.Round(pos));
             };
@@ -305,24 +312,31 @@ partial class SettingsForm : Form
         protected override Point ScrollToControl(Control c) { return DisplayRectangle.Location; }   // no jump when a control takes focus
         public int Offset { get { return -AutoScrollPosition.Y; } }
         public int Range { get { return Math.Max(0, DisplayRectangle.Height - ClientSize.Height); } }
+        float wheelRest;   // a wheel's part-steps not yet moved (a fine-turning wheel sends many small ones)
         public void GlideTo(int y)
         {
-            dragTo = -1;
-            if (!glide.Enabled) pos = Offset;
+            // (from where a drag was going, when it hasn't got there yet)
+            if (dragTo >= 0) { SetOffset(dragTo); dragTo = -1; glide.Stop(); }
+            if (!glide.Enabled) { pos = Offset; lastTick = clock.ElapsedTicks; }
             target = Math.Max(0, Math.Min(Range, y));
             glide.Start();
         }
         // dragging the bar: the page goes where it's dragged, once per tick however often the mouse moves
         public void JumpTo(int y) { dragTo = Math.Max(0, Math.Min(Range, y)); if (!glide.Enabled) glide.Start(); }
         public void StopGlide() { glide.Stop(); dragTo = -1; }
-        // a wheel turn: about 110 px a notch at the usual three lines, on from where a glide is heading
+        // a wheel turn: about 60 px a notch at the usual three lines (Windows' own lists move about that), on from
+        // where a glide is heading. Windows' "lines to scroll" setting makes it more or less.
         public void Wheel(int delta)
         {
             int lines = SystemInformation.MouseWheelScrollLines;
             if (lines == 0) return;   // (wheel scrolling turned off in Windows)
             float step = lines < 0 || lines > 20 ? ClientSize.Height * 0.9f   // ("one screen at a time")
-                                                 : Theme.Px(110) * lines / 3f;
-            GlideTo((glide.Enabled ? target : Offset) - (int)(delta / 120f * step));
+                                                 : Theme.Px(60) * lines / 3f;
+            float move = delta / 120f * step + wheelRest;
+            int whole = (int)move;
+            wheelRest = move - whole;
+            if (whole == 0) return;
+            GlideTo((glide.Enabled && dragTo < 0 ? target : dragTo >= 0 ? dragTo : Offset) - whole);
         }
         protected override void WndProc(ref Message m)
         {
@@ -1684,6 +1698,7 @@ partial class SettingsForm : Form
         try { BuildPage(page); }
         catch (Exception e) { AddText("Something went wrong drawing this page: " + e.Message, Theme.Warn); }
         builtSig = PageSig();   // (after: building may settle it, a monitor that's gone, a strip no longer there)
+        AlignSwitches(content);
         // room at the bottom
         var end = new Panel { Name = "page:end", Location = new Point(0, y), Size = new Size(1, Theme.Px(24)), BackColor = Theme.Back };
         content.Controls.Add(end);
@@ -1916,6 +1931,51 @@ partial class SettingsForm : Form
         if (ask) y += Theme.Px(Space.S);
         return rp;
     }
+    // On a card where a row ends in a button (Edit, Setup), the switches in its other rows sit under the middle of
+    // that button rather than at the right edge, so they line up in one column
+    static void AlignSwitches(Control page)
+    {
+        var rows = page.Controls.OfType<RowPanel>().OrderBy(r => r.Top).ToList();
+        var group = new List<RowPanel>();
+        foreach (var r in rows)
+        {
+            if (r.First) group.Clear();
+            group.Add(r);
+            if (!r.Last) continue;
+            int mid = -1;   // the buttons' middle, across the row
+            foreach (var g in group)
+            {
+                var b = RightButton(g);
+                if (b == null) continue;
+                int m = b.Left + b.Width / 2;
+                for (Control c = b.Parent; c != null && c != g; c = c.Parent) m += c.Left;
+                mid = mid < 0 ? m : Math.Min(mid, m);
+            }
+            if (mid > 0)
+                foreach (var g in group)
+                    foreach (var sw in g.Controls.OfType<Switch>())
+                    {
+                        if (sw.Right < g.Width - 2 * Theme.Px(Space.L)) continue;   // (a stacked one stays under its words)
+                        sw.Left = mid - sw.Width / 2;
+                        foreach (var l in g.Controls.OfType<Label>()) if (l.Right > sw.Left - Theme.Px(Space.L)) l.Width = Math.Max(0, sw.Left - Theme.Px(Space.L) - l.Left);
+                    }
+            group.Clear();
+        }
+    }
+    // the button at a row's right end: the row's control, or the last of a few side by side (a list and Edit)
+    static FlatButton RightButton(RowPanel r)
+    {
+        foreach (Control c in r.Controls)
+        {
+            if (c is Label || c.Right < r.Width - 2 * Theme.Px(Space.L)) continue;
+            var b = c as FlatButton;
+            if (b != null) return b;
+            var last = c.Controls.Cast<Control>().OrderByDescending(k => k.Right).FirstOrDefault() as FlatButton;
+            if (last != null) return last;
+        }
+        return null;
+    }
+
     // A control put on a card: what had the page's color (a strip holding buttons, a text box's surround) takes the
     // card's, so no page-colored patches show on it
     static void OnFill(Control c, Color fill)
@@ -2916,7 +2976,7 @@ partial class SettingsForm : Form
             ImagePath = here ? StillOf(id) : (File.Exists(StillOf(id)) ? StillOf(id) : null),
             Preview = Previews.Has(id) ? id : null,
             Selected = id == mode,
-            Playing = id == playing,
+            // (no "Playing" label: the header above says what's playing)
             Struck = here && inRotation && ex.Contains(id),
             Faded = !here,
         };
@@ -3209,9 +3269,9 @@ partial class SettingsForm : Form
         {
             int k = i;
             var chip = chips[i] = new Chip { Name = "chip:" + i, Color = Theme.Parse(colors[i]), Caption = info.Names[i], Location = new Point(cx, y) };
-            chip.Click += delegate { EditChip(colors, k); };
+            chip.Click += delegate { EditChip(colors, k, chip); };
             var menu = new DarkMenu();
-            menu.Add("Pick a color...", delegate { EditChip(colors, k); });
+            menu.Add("Pick a color...", delegate { EditChip(colors, k, chip); });
             menu.Add("Type a code...", delegate { StartCode(k, "chip:" + k); });
             menu.Opening += delegate { modal++; };
             menu.Closed += delegate { modal--; };
@@ -3281,18 +3341,21 @@ partial class SettingsForm : Form
         m.Show(under, at);
     }
 
-    void EditChip(string[] colors, int k)
+    void EditChip(string[] colors, int k, Control chip)
     {
-        using (var d = new ColorDialog { FullOpen = true, Color = Theme.Parse(colors[k]), AnyColor = true })
+        modal++;
+        bool counted = true;
+        Action uncount = delegate { if (counted) { counted = false; modal--; } };   // (once, whichever way it ends)
+        try
         {
-            modal++;
-            var r = d.ShowDialog(this);
-            modal--;
-            if (r != DialogResult.OK) return;
-            var list = (string[])colors.Clone();
-            list[k] = (d.Color.R.ToString("x2") + d.Color.G.ToString("x2") + d.Color.B.ToString("x2"));
-            if (ChooseCustom(colorStyle, list)) RebuildSoon();
+            ColorPicker.Open(this, chip, Theme.Parse(colors[k]), c =>
+            {
+                var list = (string[])colors.Clone();
+                list[k] = c.R.ToString("x2") + c.G.ToString("x2") + c.B.ToString("x2");
+                if (list[k] != colors[k] && ChooseCustom(colorStyle, list)) RebuildSoon();
+            }, uncount);
         }
+        catch { uncount(); throw; }
     }
 
     // ---- a typed color code, or pasted ones, asked in the page under the colors (as the Profiles page asks in
@@ -3745,7 +3808,6 @@ partial class SettingsForm : Form
                 v => SendSetting("save live " + v, "ini", new[] { "liveStyles", v }, "live"), null);
         var styles = LiveStyles();
         if (styles.Count == 0) { AddText("No wallpaper on this PC can be drawn live yet.", Theme.Sub); return; }
-        AddText("Speeds are in each wallpaper's options.", Theme.Sub);
     }
 
     // A live wallpaper's speed: a slider, the speed it gives, and Reset (room: the most width it may take)
