@@ -266,7 +266,7 @@ partial class SettingsForm : Form
         Thumbs.Max = new Size(Theme.Px(360), Theme.Px(203));
 
         side.Dock = DockStyle.Left;
-        side.Width = Theme.Px(200);
+        side.Width = SideWidth;
         side.BackColor = Theme.Side;
         content.Dock = DockStyle.Fill;
         content.BackColor = Theme.Back;
@@ -317,8 +317,9 @@ partial class SettingsForm : Form
         KeyDown += (s, e) =>
         {
             // Ctrl+F: the search box
-            if (e.Control && e.KeyCode == Keys.F && searchBox != null)
+            if (e.Control && e.KeyCode == Keys.F && (searchBox != null || sideNarrow))
             {
+                if (searchBox == null) ToggleSide();   // (the narrow sidebar has no search box: widen it)
                 searchBox.Focus();
                 searchBox.SelectAll();
                 e.Handled = e.SuppressKeyPress = true;
@@ -607,51 +608,103 @@ partial class SettingsForm : Form
     // ================= sidebar and pages =================
 
     AnimatedLogo logo;
+
+    // The sidebar is wide (logo, search box, each page's icon and name) or narrow (the icons alone, each name as a
+    // tooltip); the button at its top switches, and the choice is kept (sidebar.txt)
+    bool sideNarrow = Theme.Pref("sidebar.txt", "wide", "wide", "narrow") == "narrow";
+    int SideWidth { get { return Theme.Px(sideNarrow ? 60 : 216); } }
+    readonly ToolTip sideTips = new ToolTip();
+    static readonly Dictionary<string, string> PageIcons = new Dictionary<string, string> {
+        { "Wallpaper", "photo" }, { "Colors", "palette" }, { "Playback", "player-play" }, { "Profiles", "user-circle" },
+        { "Widgets", "apps" }, { "Look", "eye" }, { "Clock and weather", "sun" }, { "Placement", "arrows-move" },
+        { "Window", "browser" }, { "About", "info-circle" } };
+    // the pages that belong to the one above them (Wallpaper's, the widgets'): set in a little in the wide sidebar
+    static readonly HashSet<string> SubPages = new HashSet<string> { "Colors", "Playback", "Profiles", "Look", "Clock and weather", "Placement" };
+
     void BuildSide()
     {
-        logo = new AnimatedLogo
+        int w = side.Width;
+        sideTips.RemoveAll();
+        var toggle = new NavButton(sideNarrow ? "Expand sidebar" : "Collapse sidebar")
         {
-            Font = Theme.Logo, BackColor = Theme.Side,
-            Location = new Point(Theme.Px(22), Theme.Px(28)), Size = new Size(side.Width - Theme.Px(30), Theme.Px(52)),
-            StillPath = () => { string p = PlayingStyle(); return p.Length > 0 ? StillOf(p) : null; }
+            Name = "nav:toggle", IconName = sideNarrow ? "layout-sidebar-left-expand" : "layout-sidebar-left-collapse", IconOnly = true,
+            Size = new Size(Theme.Px(36), Theme.Px(36)),
+            Location = sideNarrow ? new Point((w - Theme.Px(36)) / 2, Theme.Px(24)) : new Point(w - Theme.Px(46), Theme.Px(36))
         };
-        logo.Mode = Theme.Pref("windowlogo.txt", "ink", "still", "ink", "sky");
-        side.Controls.Add(logo);
-        searchBox = new PadBox
+        toggle.Click += delegate { ToggleSide(); };
+        sideTips.SetToolTip(toggle, toggle.Text);
+        side.Controls.Add(toggle);
+        int y;
+        if (sideNarrow)
         {
-            Text = searchTyped, MaxLength = 40, Font = Theme.Body,
-            BackColor = Theme.Card, ForeColor = Theme.Text, AccessibleName = "Search settings",
-            Location = new Point(Theme.Px(12), Theme.Px(88)), Width = side.Width - Theme.Px(24)
-        };
-        var box = searchBox;
-        // the grey words in the empty box (EM_SETCUEBANNER)
-        box.HandleCreated += delegate { SendMessage(box.Handle, 0x1501, IntPtr.Zero, "Search settings  (Ctrl+F)"); };
-        box.TextChanged += delegate { searchTyped = box.Text; searchTimer.Stop(); searchTimer.Start(); };
-        box.KeyDown += (s, e) =>
+            logo = null;
+            searchBox = null;
+            y = toggle.Bottom + Theme.Px(18);
+        }
+        else
         {
-            if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; searchTimer.Stop(); RunSearch(); NextFound(); }
-            else if (e.KeyCode == Keys.Escape && box.Text.Length > 0) { e.SuppressKeyPress = true; box.Clear(); searchTimer.Stop(); RunSearch(); }
-        };
-        side.Controls.Add(box);
-        int y = box.Bottom + Theme.Px(10);
+            logo = new AnimatedLogo
+            {
+                Font = Theme.Logo, BackColor = Theme.Side,
+                Location = new Point(Theme.Px(22), Theme.Px(28)), Size = new Size(w - Theme.Px(30) - Theme.Px(44), Theme.Px(52)),
+                StillPath = () => { string p = PlayingStyle(); return p.Length > 0 ? StillOf(p) : null; }
+            };
+            logo.Mode = Theme.Pref("windowlogo.txt", "ink", "still", "ink", "sky");
+            side.Controls.Add(logo);
+            searchBox = new PadBox
+            {
+                Text = searchTyped, MaxLength = 40, Font = Theme.Body,
+                BackColor = Theme.Card, ForeColor = Theme.Text, AccessibleName = "Search settings",
+                Location = new Point(Theme.Px(12), Theme.Px(88)), Width = w - Theme.Px(24)
+            };
+            var box = searchBox;
+            // the grey words in the empty box (EM_SETCUEBANNER)
+            box.HandleCreated += delegate { SendMessage(box.Handle, 0x1501, IntPtr.Zero, "Search settings  (Ctrl+F)"); };
+            box.TextChanged += delegate { searchTyped = box.Text; searchTimer.Stop(); searchTimer.Start(); };
+            box.KeyDown += (s, e) =>
+            {
+                if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; searchTimer.Stop(); RunSearch(); NextFound(); }
+                else if (e.KeyCode == Keys.Escape && box.Text.Length > 0) { e.SuppressKeyPress = true; box.Clear(); searchTimer.Stop(); RunSearch(); }
+            };
+            side.Controls.Add(box);
+            y = box.Bottom + Theme.Px(10);
+        }
+        int pad = Theme.Px(sideNarrow ? 8 : 10);
         for (int g = 0; g < PageGroups.Length; g++)
         {
             if (g > 0)
             {
                 // a line between the groups
-                side.Controls.Add(new Panel { Location = new Point(Theme.Px(20), y + Theme.Px(6)), Size = new Size(side.Width - Theme.Px(40), 1), BackColor = Theme.Line });
+                side.Controls.Add(new Panel { Location = new Point(Theme.Px(sideNarrow ? 14 : 20), y + Theme.Px(6)), Size = new Size(w - Theme.Px(sideNarrow ? 28 : 40), 1), BackColor = Theme.Line });
                 y += Theme.Px(14);
             }
             foreach (string p in PageGroups[g])
             {
-                string name = p;
-                var b = new NavButton(name) { Location = new Point(Theme.Px(10), y), Size = new Size(side.Width - Theme.Px(20), Theme.Px(36)) };
+                string name = p, icon;
+                PageIcons.TryGetValue(p, out icon);
+                var b = new NavButton(name)
+                {
+                    Location = new Point(pad, y), Size = new Size(w - 2 * pad, Theme.Px(36)),
+                    IconName = icon, IconOnly = sideNarrow, Indent = !sideNarrow && SubPages.Contains(p) ? Theme.Px(14) : 0
+                };
                 b.Click += delegate { ShowPage(name); };
+                if (sideNarrow) sideTips.SetToolTip(b, name);
                 side.Controls.Add(b);
                 navs[name] = b;
                 y += Theme.Px(38);
             }
         }
+    }
+
+    void ToggleSide()
+    {
+        sideNarrow = !sideNarrow;
+        Theme.SavePref("sidebar.txt", sideNarrow ? "narrow" : "wide");
+        side.Width = SideWidth;
+        RedoSide();
+        Control t = side.Controls["nav:toggle"];
+        if (t != null) t.Focus();
+        RebuildSoon();   // (the page is wider or narrower now)
     }
 
     // ---- search: the box above the pages ----
@@ -854,7 +907,10 @@ partial class SettingsForm : Form
     {
         public bool Current;
         public int Found = -1;   // a search is on: how many things on the page match (0: the name is dimmed), else -1
-        public NavButton(string text) { Text = text; Font = Theme.Body; TabStop = true; }
+        public string IconName;  // Icons.cs
+        public bool IconOnly;    // the narrow sidebar: the icon alone, in the middle
+        public int Indent;       // a page that belongs to the one above it: set in this far
+        public NavButton(string text) { Text = text; Font = Theme.Body; TabStop = true; AccessibleName = text; }
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
@@ -867,8 +923,23 @@ partial class SettingsForm : Form
             if (Focused && ShowFocusCues)
                 using (var p = Theme.Round(r, Theme.Px(6)))
                 using (var pen = new Pen(Theme.Accent, Theme.Px(1.5f))) g.DrawPath(pen, p);
-            TextRenderer.DrawText(g, Text, Current ? Theme.Bold : Font, new Rectangle(Theme.Px(16), 0, Width - Theme.Px(16), Height),
-                                  Found == 0 ? Theme.Faint : Current ? Theme.Text : Theme.Sub, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+            Color ink = Found == 0 ? Theme.Faint : Current || (IconOnly && hot) ? Theme.Text : Theme.Sub;
+            int ic = Theme.Px(20);
+            if (IconOnly)
+            {
+                Icons.Draw(g, IconName, new RectangleF((Width - ic) / 2f, (Height - ic) / 2f, ic, ic), ink);
+                if (Found > 0)   // a dot: this page has matches (the count is in the wide sidebar)
+                    using (var b = new SolidBrush(Marks.Back)) g.FillEllipse(b, Width - Theme.Px(13), Theme.Px(5), Theme.Px(8), Theme.Px(8));
+                return;
+            }
+            int tx = Theme.Px(16) + Indent;
+            if (IconName != null)
+            {
+                Icons.Draw(g, IconName, new RectangleF(Theme.Px(12) + Indent, (Height - ic) / 2f, ic, ic), ink);
+                tx = Theme.Px(42) + Indent;
+            }
+            TextRenderer.DrawText(g, Text, Current ? Theme.Bold : Font, new Rectangle(tx, 0, Width - tx, Height),
+                                  ink, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
             if (Found > 0)   // the count, in the highlighter's colours
             {
                 string n = Found > 99 ? "99+" : Found.ToString(CultureInfo.InvariantCulture);
@@ -2640,7 +2711,7 @@ partial class SettingsForm : Form
         Setting("WindowFont", "Font", null, new[] { "readable", "Readable (Atkinson)", "retro", "Retro (Departure Mono)" },
                 () => Theme.WindowFont, SwitchWindowFont, null);
         Setting("WindowLogo", "Logo", null, new[] { "still", "Still", "ink", "Wallpaper ink", "sky", "Sky window" },
-                () => logo != null ? logo.Mode : "ink",
+                () => logo != null ? logo.Mode : Theme.Pref("windowlogo.txt", "ink", "still", "ink", "sky"),
                 v =>
                 {
                     if (!Theme.SavePref("windowlogo.txt", v)) { Say("Logo not saved", true); return false; }
