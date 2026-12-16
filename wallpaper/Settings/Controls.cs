@@ -162,6 +162,21 @@ static class Theme
         Name = brand != null ? new Font(brand, retro ? 21f : 15f) : new Font("Segoe UI Semibold", 14f);
     }
 
+    // A look's text font (heading: its heading font), whichever look the window has now: for the font dropdown
+    static readonly Dictionary<string, Font> lookFonts = new Dictionary<string, Font>();
+    public static Font LookFont(string look, bool heading)
+    {
+        string k = look + (heading ? ":h" : "");
+        Font f;
+        if (lookFonts.TryGetValue(k, out f)) return f;
+        FontFamily fam = look == "retro"
+            ? (heading ? Bundled("Doto-Black.ttf", "Doto Black") : Bundled("DepartureMono-Regular.ttf", "Departure Mono"))
+            : (heading ? Bundled("SpaceGrotesk-Medium.ttf", "Space Grotesk Medium") : Bundled("AtkinsonHyperlegibleNext-Regular.ttf", "Atkinson Hyperlegible Next"));
+        float size = heading ? (look == "retro" ? 16f : 12f) : look == "retro" ? 9.5f : 10.5f;
+        f = fam != null ? new Font(fam, size) : new Font("Segoe UI", size);
+        return lookFonts[k] = f;
+    }
+
     // A bundled font file, for this window only: GDI+ gets it from a private collection, and GDI (which
     // draws WinForms text) from a private registration, so both find it by name
     static readonly PrivateFontCollection bundled = new PrivateFontCollection();
@@ -1459,6 +1474,8 @@ class Choice : ComboBox
         set { preview = value; int h = ItemHeight; DrawMode = value != null ? DrawMode.OwnerDrawVariable : DrawMode.OwnerDrawFixed; ItemHeight = h; }
     }
     public static int PreviewW { get { return Theme.Px(104); } }
+    // each choice's own font in the open list (the closed field keeps the window's)
+    public Func<int, Font> ItemFont;
     protected override void OnMeasureItem(MeasureItemEventArgs e)
     {
         if (preview != null) e.ItemHeight = Theme.Px(44);
@@ -1481,9 +1498,11 @@ class Choice : ComboBox
             r.Width -= PreviewW + Theme.Px(12);
         }
         r.X += Theme.Px(6);
-        TextRenderer.DrawText(e.Graphics, Items[e.Index].ToString(), Font, r, Enabled ? Theme.Text : Theme.Faint,
+        Font itemFont = Font;
+        if (ItemFont != null) { try { itemFont = ItemFont(e.Index) ?? Font; } catch { } }
+        TextRenderer.DrawText(e.Graphics, Items[e.Index].ToString(), itemFont, r, Enabled ? Theme.Text : Theme.Faint,
                               TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
-        Marks.Draw(e.Graphics, Items[e.Index].ToString(), mark, Font, r, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+        Marks.Draw(e.Graphics, Items[e.Index].ToString(), mark, itemFont, r, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
     }
 }
 

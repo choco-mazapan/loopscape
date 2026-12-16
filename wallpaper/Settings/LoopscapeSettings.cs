@@ -199,6 +199,8 @@ partial class SettingsForm : Form
     readonly LoopscapeLink link = new LoopscapeLink();
     Dictionary<string, string> inc, ini;
     readonly Panel side = new TopPanel();
+    readonly Panel pageHost = new Panel();   // the page's frame (it hides Windows' scroll bar: ScrollBox)
+    SlimBar slimBar;
     ScrollBox content = new ScrollBox();   // (a scratch one stands in while the search reads every page: SearchIndex)
     readonly CaptionStrip caption = new CaptionStrip();
     readonly CaptionButton maxButton = new CaptionButton(CaptionButton.Kind.Maximize);
@@ -218,24 +220,131 @@ partial class SettingsForm : Form
         get
         {
             return widgets
-                ? new[] { new[] { "Wallpaper", "Colors", "Playback", "Profiles" }, new[] { "Widgets", "Look", "Clock and weather", "Placement" }, new[] { "Window", "About" } }
+                ? new[] { new[] { "Wallpaper", "Colors", "Playback", "Profiles" }, new[] { "Widgets", "Look", "Time & Weather", "Placement" }, new[] { "Window", "About" } }
                 : new[] { new[] { "Wallpaper", "Colors", "Playback" }, new[] { "Widgets" }, new[] { "Window", "About" } };
         }
     }
     static string[] Pages { get { return PageGroups.SelectMany(g => g).ToArray(); } }
 
     // A panel that scrolls without flicker
+    // The mouse wheel glides there instead of jumping (GlideTo); its own scroll bar is kept out of sight by the
+    // page's frame (pageHost), and SlimBar is drawn in its place
     class ScrollBox : Panel
     {
-        public ScrollBox() { DoubleBuffered = true; AutoScroll = true; }
+        readonly System.Windows.Forms.Timer glide = new System.Windows.Forms.Timer { Interval = 10 };
+        float pos;
+        int target;
+        public ScrollBox()
+        {
+            DoubleBuffered = true; AutoScroll = true;
+            glide.Tick += delegate
+            {
+                pos += (target - pos) * 0.22f;
+                if (Math.Abs(target - pos) < 0.75f) { pos = target; glide.Stop(); }
+                AutoScrollPosition = new Point(0, (int)Math.Round(pos));
+            };
+        }
         protected override Point ScrollToControl(Control c) { return DisplayRectangle.Location; }   // no jump when a control takes focus
+        public int Offset { get { return -AutoScrollPosition.Y; } }
+        public int Range { get { return Math.Max(0, DisplayRectangle.Height - ClientSize.Height); } }
+        public void GlideTo(int y)
+        {
+            if (!glide.Enabled) pos = Offset;
+            target = Math.Max(0, Math.Min(Range, y));
+            glide.Start();
+        }
+        public void JumpTo(int y) { glide.Stop(); AutoScrollPosition = new Point(0, Math.Max(0, Math.Min(Range, y))); }
+        public void StopGlide() { glide.Stop(); }
+        // a wheel turn: about 110 px a notch at the usual three lines, on from where a glide is heading
+        public void Wheel(int delta)
+        {
+            int lines = SystemInformation.MouseWheelScrollLines;
+            if (lines == 0) return;   // (wheel scrolling turned off in Windows)
+            float step = lines < 0 || lines > 20 ? ClientSize.Height * 0.9f   // ("one screen at a time")
+                                                 : Theme.Px(110) * lines / 3f;
+            GlideTo((glide.Enabled ? target : Offset) - (int)(delta / 120f * step));
+        }
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == 0x020A)   // WM_MOUSEWHEEL (also passed up from the page's controls)
+            {
+                Wheel((short)((long)m.WParam >> 16));
+                m.Result = IntPtr.Zero;
+                return;
+            }
+            base.WndProc(ref m);
+        }
+    }
+
+    // The page's scroll bar: a slim rounded thumb on the page's colour, wider while you point at it. Drag it, or
+    // click above or below it to go a page. Keeps up with the page by looking a few times a second when idle.
+    class SlimBar : Drawn
+    {
+        readonly ScrollBox box;
+        readonly System.Windows.Forms.Timer watch = new System.Windows.Forms.Timer { Interval = 16 };
+        string seen = "";
+        int grab = -1;   // dragging: where on the thumb it was taken
+        public SlimBar(ScrollBox box)
+        {
+            this.box = box;
+            TabStop = false;
+            Cursor = Cursors.Default;
+            BackColor = Theme.Back;
+            watch.Tick += delegate
+            {
+                string now = box.Offset + "|" + box.Range + "|" + box.ClientSize.Height;
+                if (now != seen) { seen = now; Invalidate(); }
+            };
+            watch.Start();
+        }
+        protected override void Dispose(bool disposing) { if (disposing) watch.Dispose(); base.Dispose(disposing); }
+        int Margin2 { get { return Theme.Px(4); } }
+        Rectangle Thumb()
+        {
+            int range = box.Range;
+            if (range <= 0) return Rectangle.Empty;
+            int track = Height - 2 * Margin2, vis = box.ClientSize.Height;
+            int th = Math.Max(Theme.Px(36), (int)((long)track * vis / (vis + range)));
+            int ty = Margin2 + (int)((long)(track - th) * Math.Min(range, box.Offset) / range);
+            int w = hot || grab >= 0 ? Theme.Px(8) : Theme.Px(4);
+            return new Rectangle(Width - w - Theme.Px(3), ty, w, th);
+        }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            using (var b = new SolidBrush(Theme.Back)) e.Graphics.FillRectangle(b, ClientRectangle);
+            var t = Thumb();
+            if (t.IsEmpty) return;
+            e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            Color c = grab >= 0 ? Theme.Text : hot ? Theme.StrokeHot : Theme.Stroke;
+            using (var path = Theme.Round(t, t.Width / 2))
+            using (var b = new SolidBrush(Color.FromArgb(grab >= 0 ? 200 : hot ? 230 : 160, c))) e.Graphics.FillPath(b, path);
+        }
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            var t = Thumb();
+            if (t.IsEmpty || e.Button != MouseButtons.Left) return;
+            if (e.Y >= t.Top && e.Y < t.Bottom) { grab = e.Y - t.Top; Capture = true; Invalidate(); }
+            else box.GlideTo(box.Offset + (e.Y < t.Top ? -1 : 1) * (int)(box.ClientSize.Height * 0.9));
+        }
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            if (grab < 0) return;
+            var t = Thumb();
+            int track = Height - 2 * Margin2 - t.Height;
+            if (track > 0) box.JumpTo((int)((long)(e.Y - grab - Margin2) * box.Range / track));
+        }
+        protected override void OnMouseUp(MouseEventArgs e) { grab = -1; Capture = false; Invalidate(); base.OnMouseUp(e); }
+        protected override void OnMouseCaptureChanged(EventArgs e) { if (grab >= 0) { grab = -1; Invalidate(); } base.OnMouseCaptureChanged(e); }
+        protected override void OnMouseWheel(MouseEventArgs e) { box.Wheel(e.Delta); }
     }
 
     public SettingsForm(string startPage)
     {
         // (Rotation and Live styles were pages of their own before they became Playback)
         if (startPage == "Rotation" || startPage == "Live styles") startPage = "Playback";
-        if (startPage == "Options") startPage = widgets ? "Clock and weather" : "Window";   // (split up since)
+        if (startPage == "Options") startPage = widgets ? "Time & Weather" : "Window";   // (split up since)
+        if (startPage == "Clock and weather") startPage = "Time & Weather";   // (its name before)
         if (startPage != null && Array.IndexOf(Pages, startPage) >= 0) page = startPage;
         Text = "Loopscape settings";
         Theme.DarkTitle(this);
@@ -268,7 +377,21 @@ partial class SettingsForm : Form
         side.Dock = DockStyle.Left;
         side.Width = SideWidth;
         side.BackColor = Theme.Side;
-        content.Dock = DockStyle.Fill;
+        slimBar = new SlimBar(content);
+        // the page inside a frame a scroll bar narrower than itself, so Windows' bar is out of sight; the slim one
+        // goes over that edge
+        pageHost.Dock = DockStyle.Fill;
+        pageHost.BackColor = Theme.Back;
+        pageHost.Controls.Add(slimBar);
+        pageHost.Controls.Add(content);
+        Action fit = () =>
+        {
+            content.Bounds = new Rectangle(0, 0, pageHost.ClientSize.Width + SystemInformation.VerticalScrollBarWidth, pageHost.ClientSize.Height);
+            slimBar.Bounds = new Rectangle(pageHost.ClientSize.Width - Theme.Px(14), 0, Theme.Px(14), pageHost.ClientSize.Height);
+            slimBar.BringToFront();
+        };
+        pageHost.Resize += delegate { fit(); };
+        fit();
         content.BackColor = Theme.Back;
         status.Dock = DockStyle.Bottom;
         status.Height = Theme.Px(34);
@@ -286,7 +409,7 @@ partial class SettingsForm : Form
         }
         Activated += delegate { foreach (Control b in caption.Controls) b.Invalidate(); };
         Deactivate += delegate { foreach (Control b in caption.Controls) b.Invalidate(); };
-        Controls.Add(content);
+        Controls.Add(pageHost);
         Controls.Add(caption);
         Controls.Add(status);
         Controls.Add(side);
@@ -621,10 +744,10 @@ partial class SettingsForm : Form
     readonly ToolTip sideTips = new ToolTip();
     static readonly Dictionary<string, string> PageIcons = new Dictionary<string, string> {
         { "Wallpaper", "photo" }, { "Colors", "palette" }, { "Playback", "player-play" }, { "Profiles", "user-circle" },
-        { "Widgets", "apps" }, { "Look", "eye" }, { "Clock and weather", "sun" }, { "Placement", "arrows-move" },
+        { "Widgets", "apps" }, { "Look", "eye" }, { "Time & Weather", "sun" }, { "Placement", "arrows-move" },
         { "Window", "browser" }, { "About", "info-circle" } };
     // the pages that belong to the one above them (Wallpaper's, the widgets'): set in a little in the wide sidebar
-    static readonly HashSet<string> SubPages = new HashSet<string> { "Colors", "Playback", "Profiles", "Look", "Clock and weather", "Placement" };
+    static readonly HashSet<string> SubPages = new HashSet<string> { "Colors", "Playback", "Profiles", "Look", "Time & Weather", "Placement" };
 
     // The sidebar's controls, laid out by LayoutSide for any width between narrow and wide (so it can slide)
     NavButton sideToggle, searchButton;
@@ -1072,7 +1195,7 @@ partial class SettingsForm : Form
         if (page != name) { SaveSpeeds(); askRow = 0; askKind = askText = null; codeFor = NoCode; codeText = codeFrom = null; entryFor = entryText = entryFrom = null; styleAskKind = styleAskId = null; }
         bool other = page != name;
         page = name;
-        foreach (var kv in navs) { ((NavButton)kv.Value).Current = kv.Key == (name == "Playlists" || name == "Monitors" ? "Wallpaper" : name); kv.Value.Invalidate(); }
+        foreach (var kv in navs) { ((NavButton)kv.Value).Current = kv.Key == (name == "Playlists" || name == "Monitors" ? "Wallpaper" : name == "Notices" ? "About" : name); kv.Value.Invalidate(); }
         Rebuild(other);
     }
 
@@ -1133,6 +1256,7 @@ partial class SettingsForm : Form
     void RebuildPage(bool top)
     {
         builtWidth = content.Width;
+        if (top) content.StopGlide();   // (another page: the last one's glide ends)
         Point scroll = content.AutoScrollPosition;
         content.SuspendLayout();
         var old = new List<Control>();
@@ -1172,7 +1296,7 @@ partial class SettingsForm : Form
             case "Colors": BuildColors(); break;
             case "Playback": BuildPlayback(); break;
             case "Widgets": if (widgets) BuildWidgets(); else BuildGetWidgets(); break;
-            case "Clock and weather": BuildClockWeather(); break;
+            case "Time & Weather": BuildClockWeather(); break;
             case "Placement": BuildPlacement(); break;
             case "Window": BuildWindowPage(); break;
             case "Look": BuildLook(); break;
@@ -1180,6 +1304,7 @@ partial class SettingsForm : Form
             case "About": BuildAbout(); break;
             case "Playlists": BuildPlaylists(); break;   // (these two are opened from the Wallpaper page, not the sidebar)
             case "Monitors": BuildMonitorSetup(); break;
+            case "Notices": BuildNotices(); break;   // (from About)
         }
     }
 
@@ -1277,6 +1402,11 @@ partial class SettingsForm : Form
         }
         var c = new Choice { Name = "set:" + key, Width = Theme.Px(230) };
         if (key == "TextBoost") { BoostSky(); c.Preview = DrawBoostSample; c.DropDownWidth = Theme.Px(280); }
+        if (key == "WindowFont")
+        {
+            // each look's name in its own font
+            c.ItemFont = i => Theme.LookFont(i == 0 ? "readable" : "retro", false);
+        }
         var values = new List<string>();
         int sel = -1;
         for (int i = 0; i + 1 < opts.Length; i += 2)
@@ -2737,7 +2867,7 @@ partial class SettingsForm : Form
 
     void BuildClockWeather()
     {
-        PageTitle("Clock and weather");
+        PageTitle("Time & Weather");
         Heading("Clock");
         Pick("ClockFormat", "Clock format", null, new[] { "24", "24-hour", "12", "12-hour" }, "24", null);
         Pick("DateFormat", "Date format", null, new[] {
@@ -3137,7 +3267,9 @@ partial class SettingsForm : Form
                 v => Set("ini", "checkUpdates", v), null);
 
         Heading("Software");
-        Row("Third-party notices", "mpv, Rainmeter, fonts, weather data", Button("Open  ›", delegate { OpenNotices(); }), null);
+        var notices = Button("Open  ›", delegate { ShowPage("Notices"); });
+        notices.AccessibleName = "Open notices";
+        Row("Third-party notices", "mpv, Rainmeter, fonts, weather data", notices, null);
         AddText("Loopscape's own styles are MIT licensed.", Theme.Sub);
 
         var credits = new List<string[]>();
@@ -3179,12 +3311,97 @@ partial class SettingsForm : Form
         return d.Day + " " + d.ToString("MMM", CultureInfo.CurrentCulture);
     }
 
-    static void OpenNotices()
+    const string NoticesOnline = "https://github.com/choco-mazapan/loopscape/blob/main/THIRD-PARTY-NOTICES.txt";
+    static string NoticesFile()
     {
         string la = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         foreach (string p in new[] { Path.Combine(Files.ExeDir, "THIRD-PARTY-NOTICES.txt"), Path.Combine(la, @"Programs\Loopscape\THIRD-PARTY-NOTICES.txt"),
                                      Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"Loopscape\THIRD-PARTY-NOTICES.txt") })
-            if (File.Exists(p)) { try { Process.Start(p); } catch { } return; }
-        try { Process.Start("https://github.com/choco-mazapan/loopscape/blob/main/THIRD-PARTY-NOTICES.txt"); } catch { }
+            if (File.Exists(p)) return p;
+        return null;
+    }
+
+    // THIRD-PARTY-NOTICES.txt, in the page: each entry's first line as a heading, the lines under it as text, web
+    // addresses as links
+    void BuildNotices()
+    {
+        BackButton("About", delegate { ShowPage("About"); });
+        PageTitle("Third-party notices");
+        string path = NoticesFile();
+        string[] lines = null;
+        try { if (path != null) lines = File.ReadAllLines(path); } catch { }
+        if (lines == null)
+        {
+            AddLinkText("The notices are online: " + NoticesOnline, Theme.Sub, Theme.Body);
+            return;
+        }
+        int i = 0;
+        // (the file's own title and its underline)
+        while (i < lines.Length && (lines[i].Trim().Length == 0 || lines[i].TrimStart('\uFEFF').StartsWith("Loopscape -") || lines[i].Trim().Trim('=').Length == 0)) i++;
+        var para = new List<string>();
+        bool first = true;
+        Action flush = () =>
+        {
+            if (para.Count == 0) return;
+            // an entry: a line at the margin with indented lines under it; else a paragraph
+            bool entry = !para[0].StartsWith(" ") && para.Count > 1 && para[1].StartsWith(" ");
+            if (entry)
+            {
+                if (!first) y += Theme.Px(10);
+                var h = new Label { Text = para[0].Trim(), Font = Theme.Bold, ForeColor = Theme.Text, AutoSize = true, MaximumSize = new Size(width, 0), Location = new Point(x0, y) };
+                content.Controls.Add(h);
+                y = h.Bottom + Theme.Px(4);
+                AddLinkText(Unwrap(para.Skip(1)), Theme.Sub, Theme.Body);
+            }
+            else
+            {
+                if (!first) y += Theme.Px(10);
+                AddLinkText(Unwrap(para), Theme.Sub, Theme.Body);
+            }
+            first = false;
+            para.Clear();
+        };
+        for (; i < lines.Length; i++)
+        {
+            if (lines[i].Trim().Length == 0) { flush(); continue; }
+            para.Add(lines[i].TrimEnd());
+        }
+        flush();
+    }
+
+    // Lines of one paragraph joined: a line that starts a new item (a web address list, a licence's own paragraph
+    // break kept as a blank line in the file) stays on its own line
+    static string Unwrap(IEnumerable<string> lines)
+    {
+        var sb = new System.Text.StringBuilder();
+        foreach (string raw in lines)
+        {
+            string l = raw.Trim();
+            if (sb.Length > 0) sb.Append(Regex.IsMatch(l, @"^(\(|https?://|[A-Z][\w .&-]{1,40}\s{2,})") || l.StartsWith("Source") ? "\n" : " ");
+            sb.Append(Regex.Replace(Regex.Replace(l, @"\s{2,}-\s{2,}", "  ·  "), @"(?<!·) {2,}(?!·)", " "));
+        }
+        return sb.ToString();
+    }
+
+    // Text with its web addresses as links, which open in the browser
+    void AddLinkText(string text, Color color, Font font)
+    {
+        var l = new LinkLabel
+        {
+            Text = text, Font = font, ForeColor = color, AutoSize = true, MaximumSize = new Size(width, 0), Location = new Point(x0, y),
+            LinkColor = Theme.Accent, ActiveLinkColor = Theme.Text, VisitedLinkColor = Theme.Accent, LinkBehavior = LinkBehavior.HoverUnderline,
+            UseMnemonic = false
+        };
+        l.Links.Clear();
+        foreach (Match m in Regex.Matches(text, @"https?://[^\s<>]+"))
+        {
+            string url = m.Value.TrimEnd('.', ',', ';');
+            // a ")" closing the sentence around it isn't the address's (one inside it, as in "(photo).jpg", is)
+            while (url.EndsWith(")") && url.Split(')').Length > url.Split('(').Length) url = url.Substring(0, url.Length - 1).TrimEnd('.', ',', ';');
+            l.Links.Add(m.Index, url.Length, url);
+        }
+        l.LinkClicked += (s, e) => { try { using (Process.Start((string)e.Link.LinkData)) { } } catch { } };
+        content.Controls.Add(l);
+        y = l.Bottom + Theme.Px(6);
     }
 }
