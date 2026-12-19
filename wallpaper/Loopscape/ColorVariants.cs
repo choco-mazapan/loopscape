@@ -159,11 +159,7 @@ static class ColorVariants
             new[] { 0.953, 0.945, 0.871 } };
         halftone.Model = new Dots(halftone.Original);
         halftone.Options.Add(new Option("deepblue", "Deep blue", Hexes("#030408", "#03050F", "#051A4C", "#0F52A6", "#73B2E0", "#EDF2E0")));
-        halftone.Options.Add(new Option("ember", "Ember", Hexes("#050302", "#0A0503", "#4A0D06", "#B8360F", "#F29A3A", "#FBE7C6")));
-        halftone.Options.Add(new Option("forest", "Forest", Hexes("#020503", "#030A06", "#08361F", "#1F7A4D", "#8FCF9A", "#EEF4DC")));
-        halftone.Options.Add(new Option("violet", "Violet", Hexes("#040208", "#08040F", "#2A0F52", "#7A32B0", "#E08AD0", "#FBE8F0")));
-        halftone.Options.Add(new Option("rose", "Rose", Hexes("#060203", "#0C0406", "#4A1028", "#B23A5E", "#F2A0A8", "#FFF0E8")));
-        halftone.Options.Add(new Option("mono", "Mono", Hexes("#030303", "#060606", "#2A2A2A", "#6E6E6E", "#BDBDBD", "#F2F2F0")));
+        AddHalftoneOptions(halftone);
         list.Add(halftone);
 
         // Render.cs "riso" in Frame: paper (0.96, 0.93, 0.86), orange ink (1, 0.42, 0.20) and blue ink (0.18, 0.33, 0.72)
@@ -173,10 +169,7 @@ static class ColorVariants
             new[] { 0.96, 0.93, 0.86 }, new[] { 0.96 * 1.00, 0.93 * 0.42, 0.86 * 0.20 }, new[] { 0.96 * 0.18, 0.93 * 0.33, 0.86 * 0.72 } };
         riso.Model = new Inks(riso.Original);
         riso.Options.Add(new Option("pinkteal", "Pink & teal", Hexes("#F5F0E3", "#F5437D", "#0C8491")));
-        riso.Options.Add(new Option("mint", "Mint & violet", Hexes("#F5F0E3", "#00A95C", "#765BA7")));
-        riso.Options.Add(new Option("sunflower", "Sunflower", Hexes("#F5F0E3", "#FFB511", "#3255A4")));
-        riso.Options.Add(new Option("kraft", "Kraft", Hexes("#D9C3A0", "#D9452C", "#1D2F5C")));   // red ink no lighter than the paper: inks only darken it (Inks)
-        riso.Options.Add(new Option("mono", "Mono", Hexes("#F2F0EA", "#A0A0A0", "#2B2B2B")));
+        AddRisoOptions(riso);
         list.Add(riso);
 
         // Render.cs "moon": dot color from (0.30, 0.36, 0.56) to (0.95, 0.94, 0.86) by brightness, on (0.01, 0.015, 0.03)
@@ -203,7 +196,44 @@ static class ColorVariants
         rain.Options.Add(new Option("mono", "Mono", Hexes("#070707", "#070707", "#2E2E2E", "#5C5C5C", "#9C9C9C", "#EDEDED")));
         list.Add(rain);
 
+        // The first designs of Halftone and Riso waves, in the colors they had then.
+        // Render.cs: HalftoneGlowPal, dots on (0.01, 0.015, 0.03)
+        var glow = new Style { Name = "halftoneglow", Swatch = new[] { 2, 3, 5 } };
+        glow.Original = new[] {
+            new[] { 0.01, 0.015, 0.03 },
+            new[] { 0.01, 0.02, 0.06 }, new[] { 0.02, 0.10, 0.30 }, new[] { 0.06, 0.32, 0.65 }, new[] { 0.45, 0.70, 0.88 },
+            new[] { 0.93, 0.95, 0.88 } };
+        glow.Model = new Dots(glow.Original);
+        AddHalftoneOptions(glow);
+        list.Add(glow);
+
+        // Render.cs "risowaves": paper (0.96, 0.94, 0.89), pink ink (1, 0.28, 0.55) and teal ink (0.05, 0.55, 0.64) of the
+        // paper's color
+        var waves = new Style { Name = "risowaves", Swatch = new[] { 0, 1, 2 } };
+        waves.Original = new[] {
+            new[] { 0.96, 0.94, 0.89 }, new[] { 0.96 * 1.00, 0.94 * 0.28, 0.89 * 0.55 }, new[] { 0.96 * 0.05, 0.94 * 0.55, 0.89 * 0.64 } };
+        waves.Model = new Inks(waves.Original);
+        waves.Options.Add(new Option("sunrise", "Sunrise", Hexes("#F5F0E3", "#FF6C2F", "#2F5FD0")));
+        AddRisoOptions(waves);
+        list.Add(waves);
+
         return list;
+    }
+    // the options both halftone designs have, and both riso ones
+    static void AddHalftoneOptions(Style s)
+    {
+        s.Options.Add(new Option("ember", "Ember", Hexes("#050302", "#0A0503", "#4A0D06", "#B8360F", "#F29A3A", "#FBE7C6")));
+        s.Options.Add(new Option("forest", "Forest", Hexes("#020503", "#030A06", "#08361F", "#1F7A4D", "#8FCF9A", "#EEF4DC")));
+        s.Options.Add(new Option("violet", "Violet", Hexes("#040208", "#08040F", "#2A0F52", "#7A32B0", "#E08AD0", "#FBE8F0")));
+        s.Options.Add(new Option("rose", "Rose", Hexes("#060203", "#0C0406", "#4A1028", "#B23A5E", "#F2A0A8", "#FFF0E8")));
+        s.Options.Add(new Option("mono", "Mono", Hexes("#030303", "#060606", "#2A2A2A", "#6E6E6E", "#BDBDBD", "#F2F2F0")));
+    }
+    static void AddRisoOptions(Style s)
+    {
+        s.Options.Add(new Option("mint", "Mint & violet", Hexes("#F5F0E3", "#00A95C", "#765BA7")));
+        s.Options.Add(new Option("sunflower", "Sunflower", Hexes("#F5F0E3", "#FFB511", "#3255A4")));
+        s.Options.Add(new Option("kraft", "Kraft", Hexes("#D9C3A0", "#D9452C", "#1D2F5C")));   // red ink no lighter than the paper: inks only darken it (Inks)
+        s.Options.Add(new Option("mono", "Mono", Hexes("#F2F0EA", "#A0A0A0", "#2B2B2B")));
     }
 
     public static Style Find(string style)
@@ -385,7 +415,7 @@ static class ColorVariants
         return b;
     }
 
-    static readonly object Gate = new object();
+    internal static readonly object Gate = new object();   // (held too while a style's old still is replaced: Mpv.cs MakeStyleStills)
 
     // The table of an option if it is on disk and up to date, else null (Prepare makes it). Never waits for Prepare,
     // so the main loop can ask every few seconds.

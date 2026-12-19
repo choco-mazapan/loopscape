@@ -306,38 +306,142 @@ static partial class Loopscape
         return pick > 0 ? found[pick] : null;
     }
 
-    // A picture of each panorama on this PC (styles\32x9-<h>p\<style>.jpg), for the settings window's monitor setup:
-    // one frame, made by mpv in the background, for those that don't have one yet or are newer than theirs. At start
-    // and after each download.
-    static readonly object wideStillsGate = new object();
-    static bool wideStillsBusy, wideStillsAgain;
-    static int wideStillsMade;      // pictures made since start (in wallstatus.txt: the settings window shows them then)
-    static Process wideStillProc;   // the mpv making one now (stopped at quit: StopWideStill)
-    static void MakeWideStillsSoon()
+    // Pictures Loopscape makes itself: one frame of a video each, taken by mpv in the background. At start, after a
+    // download, and when a video is added to the styles folder (CheckPictures).
+    //   - a style's still (styles\<style>.png, its first frame) if it has none. The full installer brings the stills; an
+    //     update and a download bring only videos. A still that is there is never replaced, except one Loopscape brought
+    //     for an older video of the style (StyleDownloads.OldStill).
+    //   - a picture of each panorama (styles\32x9-<h>p\<style>.jpg), for the settings window's monitor setup, if it has
+    //     none or is newer than its own
+    static readonly object picturesGate = new object();
+    static bool picturesBusy, picturesAgain;
+    static int picturesMade;        // made since start (in wallstatus.txt: the settings window shows them then)
+    static Process pictureProc;     // the mpv making one now (stopped at quit: StopPicture)
+    static void MakePicturesSoon()
     {
-        lock (wideStillsGate)
+        lock (picturesGate)
         {
-            if (wideStillsBusy) { wideStillsAgain = true; return; }   // (the pass running looks again when it's done)
-            wideStillsBusy = true;
+            if (picturesBusy) { picturesAgain = true; return; }   // (the pass running looks again when it's done)
+            picturesBusy = true;
         }
         ThreadPool.QueueUserWorkItem(delegate
         {
             while (true)
             {
+                try { MakeStyleStills(); }
+                catch (Exception e) { Log("style pictures: " + e.Message); }
                 try { MakeWideStills(); }
                 catch (Exception e) { Log("panorama pictures: " + e.Message); }
-                lock (wideStillsGate)
+                lock (picturesGate)
                 {
-                    if (!wideStillsAgain || quitting) { wideStillsBusy = false; return; }
-                    wideStillsAgain = false;
+                    if (!picturesAgain || quitting) { picturesBusy = false; return; }
+                    picturesAgain = false;
                 }
             }
         });
     }
+
+    // Every pass of the main loop: look for missing pictures when something in the styles folder changed (at first,
+    // always), and 10 s later when one is still to be made (picturesLeft)
+    static DateTime stylesChanged, picturesChecked;
+    static volatile bool picturesLeft;   // a video was still being copied, or a picture failed and is to be tried again
+    static void CheckPictures()
+    {
+        DateTime changed, now = DateTime.UtcNow;
+        try { changed = Directory.GetLastWriteTimeUtc(Path.Combine(Dir, "styles")); } catch { return; }
+        if (changed == stylesChanged && !(picturesLeft && now - picturesChecked > TimeSpan.FromSeconds(10))) return;
+        stylesChanged = changed; picturesChecked = now;
+        picturesLeft = false;
+        MakePicturesSoon();
+    }
+
+    // Videos no picture could be made of: how often it was tried, and when last. Tried again after 10 s and after
+    // another minute (the PC may have been busy), then not until the video changes or Loopscape starts again.
+    static readonly Dictionary<string, KeyValuePair<int, DateTime>> pictureFailures = new Dictionary<string, KeyValuePair<int, DateTime>>(StringComparer.OrdinalIgnoreCase);
+    static bool PictureFailedLately(string version)
+    {
+        KeyValuePair<int, DateTime> f;
+        if (!pictureFailures.TryGetValue(version, out f)) return false;
+        if (f.Key >= 3) return true;
+        if (DateTime.UtcNow - f.Value >= TimeSpan.FromSeconds(f.Key == 1 ? 10 : 60)) return false;
+        picturesLeft = true;
+        return true;
+    }
+    static void PictureFailed(string version)
+    {
+        KeyValuePair<int, DateTime> f;
+        pictureFailures.TryGetValue(version, out f);
+        pictureFailures[version] = new KeyValuePair<int, DateTime>(f.Key + 1, DateTime.UtcNow);
+        picturesLeft = true;
+    }
+    // A video as it is now: another one under the same name is another version
+    static string VideoVersion(string video) { try { return video + "|" + File.GetLastWriteTimeUtc(video).Ticks; } catch { return video; } }
+
+    static void MakeStyleStills()
+    {
+        bool made = false;
+        // an old still whose style isn't downloaded: out of the way (the settings window shows the style's preview then)
+        foreach (string png in Directory.GetFiles(Path.Combine(Dir, "styles"), "*.png"))
+            try
+            {
+                if (quitting) return;
+                if (File.Exists(Path.ChangeExtension(png, ".mp4")) || !TakeOldStill(StyleName(png), png)) continue;
+                Log("took away the picture of an older video " + png);
+                made = true;
+            }
+            catch (Exception e) { Log("picture " + png + ": " + e.Message); }
+        foreach (string v in Directory.GetFiles(Path.Combine(Dir, "styles"), "*.mp4"))
+        {
+            if (quitting) return;
+            string png = Path.ChangeExtension(v, ".png"), style = StyleName(v), design;
+            string version = VideoVersion(v);
+            try
+            {
+                bool old = File.Exists(png);
+                if (old && !StyleDownloads.OldStill(style, png, out design)) continue;
+                // an older video the current one is about to replace: the picture is made of that one, once it's here
+                if (StyleDownloads.OldVideo(style)) continue;
+                if (PictureFailedLately(version)) continue;
+                byte[] pic;
+                FileStream whole;
+                // one still being copied here (open for writing) waits until it is whole; held open, so nothing writes to
+                // it while mpv reads it (it can still be renamed or deleted)
+                try { whole = new FileStream(v, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete); }
+                catch (IOException) { picturesLeft = true; continue; }
+                // (as the shipped stills are: full size, 8 bits a color, no color profile)
+                using (whole) pic = TakePicture(v, "--vo-image-format=png --vo-image-high-bit-depth=no --vo-image-tag-colorspace=no");
+                if (quitting) return;
+                if (version != VideoVersion(v)) { picturesLeft = true; continue; }   // another video by now
+                if (pic == null) { PictureFailed(version); continue; }
+                // (not while the Colors tab's previews are being made: one made of the old still now would count as newer)
+                if (old) lock (ColorVariants.Gate) { if (!PutPicture(pic, png, () => TakeOldStill(style, png))) continue; }
+                else if (!PutPicture(pic, png, null)) continue;   // (one was put there meanwhile: it stays)
+                if (old) StillMadeAgain(png);
+                Log((old ? "made the picture of the current video " : "made the missing picture ") + png);
+                made = true;
+                Interlocked.Increment(ref picturesMade);
+            }
+            catch (Exception e) { PictureFailed(version); Log("picture of " + v + ": " + e.Message); }
+        }
+        if (made) ColorVariants.PrepareSoon();   // (the Colors tab's previews are made from the stills)
+    }
+    // Takes a style's still from an older video out of its place: to the style that has that design now, if one does and
+    // has no still yet. False (and nothing changed) if it isn't one: checked after the move, so a picture put there this
+    // very moment is put back.
+    static bool TakeOldStill(string style, string png)
+    {
+        string design, unused;
+        if (!StyleDownloads.OldStill(style, png, out design)) return false;
+        string to = design.Length > 0 ? Path.Combine(Path.GetDirectoryName(png), design + ".png") : "";
+        bool keep = to.Length > 0 && !File.Exists(to);
+        if (!keep) { to = png + "." + PipeName + ".old"; File.Delete(to); }
+        File.Move(png, to);
+        if (!StyleDownloads.OldStill(style, to, out unused)) { File.Move(to, png); return false; }
+        if (!keep) File.Delete(to);
+        return true;
+    }
     static void MakeWideStills()
     {
-        string mpv = FindMpv();
-        if (mpv == null) return;
         foreach (string d in Directory.GetDirectories(Path.Combine(Dir, "styles")))
         {
             if (!WideFolder.IsMatch(Path.GetFileName(d))) continue;
@@ -347,52 +451,84 @@ static partial class Loopscape
                 string jpg = Path.ChangeExtension(v, ".jpg");
                 DateTime made = File.GetLastWriteTimeUtc(v);
                 if (File.Exists(jpg) && File.GetLastWriteTimeUtc(jpg) >= made) continue;
-                string tmp = Path.Combine(State, "widestill-" + Process.GetCurrentProcess().Id);
+                string version = VideoVersion(v);
+                if (PictureFailedLately(version)) continue;
                 try
                 {
-                    if (Directory.Exists(tmp)) Directory.Delete(tmp, true);
-                    Directory.CreateDirectory(tmp);
-                    var psi = new ProcessStartInfo(mpv, "--no-config --really-quiet --no-audio --frames=1 --start=3 --vo=image " +
-                        "--vo-image-format=jpg --vo-image-jpeg-quality=85 --vf=scale=1600:-2 --vo-image-outdir=\"" + tmp + "\" \"" + v + "\"");
-                    // (its input and output its own: with Loopscape's, which has no console, mpv waits)
-                    psi.UseShellExecute = false; psi.CreateNoWindow = true;
-                    psi.RedirectStandardInput = psi.RedirectStandardOutput = psi.RedirectStandardError = true;
-                    Process p;
-                    lock (MpvGate)
-                    {
-                        if (quitting) return;
-                        p = wideStillProc = Process.Start(psi);
-                    }
-                    using (p)
-                    {
-                        p.StandardInput.Close();
-                        p.OutputDataReceived += delegate { }; p.ErrorDataReceived += delegate { };
-                        p.BeginOutputReadLine(); p.BeginErrorReadLine();
-                        bool done = p.WaitForExit(20000);
-                        if (!done) { try { p.Kill(); } catch { } p.WaitForExit(5000); }
-                        lock (MpvGate) wideStillProc = null;
-                        if (!done) { Log("panorama picture: mpv took too long for " + v); continue; }
-                    }
-                    var pics = Directory.GetFiles(tmp, "*.jpg");
-                    if (pics.Length == 0) { Log("panorama picture: none made for " + v); continue; }
+                    byte[] pic = TakePicture(v, "--start=3 --vo-image-format=jpg --vo-image-jpeg-quality=85 --vf=scale=1600:-2");
+                    if (quitting) return;
+                    if (pic == null) { PictureFailed(version); continue; }
                     // (only for the video it was made from: not one removed or replaced meanwhile, StyleDownloads.RemoveWide)
                     lock (StyleDownloads.WideFilesGate)
                     {
                         if (!File.Exists(v) || File.GetLastWriteTimeUtc(v) != made) continue;
-                        if (File.Exists(jpg)) File.Delete(jpg);
-                        File.Move(pics[0], jpg);
+                        PutPicture(pic, jpg, () => { File.Delete(jpg); return true; });
                     }
-                    Interlocked.Increment(ref wideStillsMade);
+                    Interlocked.Increment(ref picturesMade);
                 }
-                catch (Exception e) { Log("panorama picture: " + e.Message); }
-                finally { try { if (Directory.Exists(tmp)) Directory.Delete(tmp, true); } catch { } }
+                catch (Exception e) { PictureFailed(version); Log("panorama picture: " + e.Message); }
             }
         }
     }
-    // At quit (with MpvGate held): the mpv making a panorama picture, if one is
-    static void StopWideStill()
+
+    // One frame of a video as a picture file's bytes, taken by mpv with these options; null if it couldn't (logged) or
+    // Loopscape is quitting
+    static byte[] TakePicture(string video, string options)
     {
-        try { if (wideStillProc != null && !wideStillProc.HasExited) wideStillProc.Kill(); } catch { }
+        string tmp = Path.Combine(State, "picture-" + PipeName);   // (the same each time: one left by a quit halfway goes at the next picture)
+        try
+        {
+            if (Directory.Exists(tmp)) Directory.Delete(tmp, true);
+            Directory.CreateDirectory(tmp);
+            var psi = new ProcessStartInfo(FindMpv(), "--no-config --really-quiet --no-audio --frames=1 --vo=image " + options +
+                                                      " --vo-image-outdir=\"" + tmp + "\" \"" + video + "\"");
+            // (its input and output its own: with Loopscape's, which has no console, mpv waits)
+            psi.UseShellExecute = false; psi.CreateNoWindow = true;
+            psi.RedirectStandardInput = psi.RedirectStandardOutput = psi.RedirectStandardError = true;
+            Process p;
+            lock (MpvGate)
+            {
+                if (quitting) return null;
+                p = pictureProc = Process.Start(psi);
+            }
+            using (p)
+            {
+                try { p.PriorityClass = ProcessPriorityClass.BelowNormal; } catch { }   // (it may have finished already)
+                p.StandardInput.Close();
+                p.OutputDataReceived += delegate { }; p.ErrorDataReceived += delegate { };
+                p.BeginOutputReadLine(); p.BeginErrorReadLine();
+                bool done = p.WaitForExit(20000);
+                if (!done) { try { p.Kill(); } catch { } p.WaitForExit(5000); }
+                lock (MpvGate) pictureProc = null;
+                if (quitting) return null;
+                if (!done) { Log("picture: mpv took too long for " + video); return null; }
+            }
+            var pics = Directory.GetFiles(tmp);
+            if (pics.Length == 0) { Log("picture: mpv made none of " + video); return null; }
+            return File.ReadAllBytes(pics[0]);
+        }
+        finally { try { if (Directory.Exists(tmp)) Directory.Delete(tmp, true); } catch { } }
+    }
+    // Puts a picture in place in one step, so there is never half of one under its name (it wouldn't be made again).
+    // makeRoom takes away the one there once the new one is ready (null: it stays). False if there is one still. Throws
+    // if the picture can't be opened.
+    static bool PutPicture(byte[] pic, string path, Func<bool> makeRoom)
+    {
+        using (var ms = new MemoryStream(pic)) using (System.Drawing.Image.FromStream(ms)) { }
+        string part = path + "." + PipeName + ".part";   // (its own: Loopscape may run in another Windows session too)
+        try
+        {
+            using (var f = new FileStream(part, FileMode.Create)) { f.Write(pic, 0, pic.Length); f.Flush(true); }
+            if (File.Exists(path) && (makeRoom == null || !makeRoom())) return false;
+            File.Move(part, path);   // (refuses to replace one that came this very moment)
+            return true;
+        }
+        finally { try { File.Delete(part); } catch { } }
+    }
+    // At quit (with MpvGate held): the mpv taking a picture, if one is
+    static void StopPicture()
+    {
+        try { if (pictureProc != null && !pictureProc.HasExited) pictureProc.Kill(); } catch { }
     }
 
     // Quit holds MpvGate while it stops mpv, and Start while it starts one, so no mpv starts once Quit has begun
@@ -401,12 +537,13 @@ static partial class Loopscape
 
     // Sharp upscaling: on a surface that is an exact multiple of the 1920x1080 style videos (4K = 2x), styles made of
     // square cells look the same as a native render when every pixel just becomes a 2x2 block, while mpv's usual
-    // smooth scaler would soften them. Styles with round, anti-aliased dots (riso, halftone, moon, rain, nebula, and the ones drawn like them: pond, radar, city, balloons; see
+    // smooth scaler would soften them. Styles with round, anti-aliased dots (riso, halftone, moon, rain, nebula, and the ones drawn like them: pond, radar, city, balloons, risowaves, halftoneglow; see
     // Frame in styles\Render.cs) keep the smooth scaler: nearest would make their edges jagged. Other videos (the
     // shore loop, your own files) are unchanged. sharpScaling=false in Loopscape.ini turns it off.
     static readonly HashSet<string> SquareCellStyles = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
         "spectrum", "bluesky", "pixelclouds", "nightclouds", "aurora", "sunset", "dunes", "shore", "lake", "pastel",
-        "crt", "embers", "deepsea", "bounce", "rings", "eclipse", "hills", "street" };
+        "crt", "embers", "deepsea", "bounce", "rings", "eclipse", "hills", "street",
+        "spectrumglow", "tealclouds" };
     static bool SharpScaling(string video, int w, int h)
     {
         if (string.IsNullOrEmpty(video) || !GetBool("sharpScaling", true)) return false;

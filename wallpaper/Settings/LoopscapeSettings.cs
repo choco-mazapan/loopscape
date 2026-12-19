@@ -70,7 +70,7 @@ static class LoopscapeSettings
 static class StyleInfo
 {
     // Loopscape's own styles, in the order the tiles show them (Loopscape.exe Tray.cs Names and DarkStyles)
-    public static readonly string[] Day = { "spectrum", "halftone", "bluesky", "pixelclouds", "hills", "sunset", "riso", "city", "balloons", "dunes", "lake", "pastel", "crt", "shore" };
+    public static readonly string[] Day = { "spectrum", "spectrumglow", "halftone", "halftoneglow", "bluesky", "pixelclouds", "tealclouds", "hills", "sunset", "riso", "risowaves", "city", "balloons", "dunes", "lake", "pastel", "crt", "shore" };
     public static readonly string[] Night = { "nightclouds", "aurora", "nebula", "rings", "eclipse", "moon", "pond", "radar", "embers", "deepsea", "rain", "street", "bounce" };
     static readonly Dictionary<string, string> names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) {
         { "rotate", "Rotate day/night" }, { "gradient", "Gradient" },
@@ -80,6 +80,7 @@ static class StyleInfo
         { "moon", "Halftone moon" }, { "embers", "Embers" }, { "deepsea", "Deep sea" }, { "rain", "Rainy window" }, { "bounce", "Bouncing logo" },
         { "hills", "Misty hills" }, { "city", "Riso city" }, { "balloons", "Riso balloons" }, { "rings", "Ringed planet" }, { "eclipse", "Eclipse" },
         { "pond", "Pond rain" }, { "radar", "Radar" }, { "street", "Rainy street" },
+        { "halftoneglow", "Halftone" }, { "risowaves", "Riso waves" }, { "tealclouds", "Teal pixel clouds" }, { "spectrumglow", "Spectrum" },
         { "code-rain", "Code rain" } };
 
     public static bool Builtin(string s) { return Array.IndexOf(Day, s) >= 0 || Array.IndexOf(Night, s) >= 0; }
@@ -88,6 +89,7 @@ static class StyleInfo
     // What a style looks like; day and night come from the lists above, and whether it's downloaded or in the
     // rotation from this PC (StyleTags)
     static readonly Dictionary<string, string[]> looks = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase) {
+        { "halftoneglow", new[] { "halftone" } }, { "risowaves", new[] { "riso" } }, { "tealclouds", new[] { "pixel", "clouds" } },
         { "halftone", new[] { "halftone" } }, { "moon", new[] { "halftone", "space" } },
         { "riso", new[] { "riso" } }, { "city", new[] { "riso" } }, { "balloons", new[] { "riso" } },
         { "pixelclouds", new[] { "pixel", "clouds" } }, { "bluesky", new[] { "clouds" } }, { "nightclouds", new[] { "clouds" } },
@@ -3167,13 +3169,17 @@ partial class SettingsForm : Form
     // ColorVariants.cs's order ("moon:custom-070402-6b3f1a-ffe3a8"); WallCustomColors keeps each style's last custom
     // colors, so picking a preset doesn't lose them. Saved color sets are in the data folder's ColorSets.txt.
 
-    static readonly string[] ColorStyles = { "halftone", "riso", "moon", "code-rain" };
+    static readonly string[] ColorStyles = { "halftone", "halftoneglow", "riso", "risowaves", "moon", "code-rain" };
     class CustomInfo { public string[] Names; public int[] Swatch; public string Note; public string[] Original; }
     static readonly Dictionary<string, CustomInfo> Custom = new Dictionary<string, CustomInfo> {
         { "halftone", new CustomInfo { Names = new[] { "Back", "1", "2", "3", "4", "5" }, Swatch = new[] { 3, 4, 6 }, Note = "Background, then dots from dark (1) to light (5)",
                                       Original = new[] { "030408", "030f10", "0a3a3c", "1e7f7a", "8fd3c1", "f3f1de" } } },
+        { "halftoneglow", new CustomInfo { Names = new[] { "Back", "1", "2", "3", "4", "5" }, Swatch = new[] { 3, 4, 6 }, Note = "Background, then dots from dark (1) to light (5)",
+                                          Original = new[] { "030408", "03050f", "051a4c", "0f52a6", "73b2e0", "edf2e0" } } },
         { "riso", new CustomInfo { Names = new[] { "Paper", "Ink 1", "Ink 2" }, Swatch = new[] { 1, 2, 3 }, Note = "Paper and two inks",
                                   Original = new[] { "f5eddb", "f5642c", "2c4e9e" } } },
+        { "risowaves", new CustomInfo { Names = new[] { "Paper", "Ink 1", "Ink 2" }, Swatch = new[] { 1, 2, 3 }, Note = "Paper and two inks",
+                                       Original = new[] { "f5f0e3", "f5437d", "0c8491" } } },
         { "moon", new CustomInfo { Names = new[] { "Sky", "Dark", "Light" }, Swatch = new[] { 1, 2, 3 }, Note = "Sky, then moon dots from dark to light",
                                   Original = new[] { "030408", "4c5c8f", "f2f0db" } } },
         { "code-rain", new CustomInfo { Names = new[] { "Back", "1", "2", "3", "4", "5" }, Swatch = new[] { 3, 4, 6 }, Note = "Background, then letters from dim (1) to bright (5)",
@@ -3195,7 +3201,7 @@ partial class SettingsForm : Form
     };
     static string[] GradientFor(string[] g, string style)
     {
-        string s = style == "riso" ? g[2] : style == "moon" ? g[3] : style == "code-rain" && g.Length > 4 ? g[4] : g[1];   // code rain shares Halftone's unless it has its own
+        string s = style == "riso" || style == "risowaves" ? g[2] : style == "moon" ? g[3] : style == "code-rain" && g.Length > 4 ? g[4] : g[1];   // code rain shares Halftone's unless it has its own
         return s.Split(' ');
     }
 
@@ -3319,7 +3325,7 @@ partial class SettingsForm : Form
         // the styles, as one row of small choices showing each in its chosen colors (what's below is for the one picked)
         Heading("Wallpaper");
         var styleTiles = new List<Tile>();
-        int across = Math.Max(4, styles.Count), gap = Theme.Px(12);
+        int across = styles.Count > 5 ? 3 : Math.Max(4, styles.Count), gap = Theme.Px(12);   // (six: two rows of three, so the names fit)
         var small = new Size(Math.Max(Theme.Px(130), (width - (across - 1) * gap) / across), Theme.Px(48));
         foreach (string s in styles)
         {
@@ -3410,7 +3416,7 @@ partial class SettingsForm : Form
     // both print as chosen. A few levels either way (8 of 255, and 24) don't show. (As settings.lua lightInkNote.)
     static string LightInkNote(string style, string[] colors)
     {
-        if (style != "riso" || colors == null || colors.Length < 3 || colors.Take(3).Any(h => h == null || !Regex.IsMatch(h, "^[0-9a-fA-F]{6}$"))) return null;
+        if ((style != "riso" && style != "risowaves") || colors == null || colors.Length < 3 || colors.Take(3).Any(h => h == null || !Regex.IsMatch(h, "^[0-9a-fA-F]{6}$"))) return null;
         for (int k = 1; k <= 2; k++)
         {
             bool darker = false, lighter = false;

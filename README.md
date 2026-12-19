@@ -24,7 +24,7 @@ Loopscape works on 64-bit Windows 10 and 11.
 
 The installer isn't code-signed yet, so Windows SmartScreen may say "Windows protected your PC". Click **More info → Run anyway**. `SHA256SUMS.txt` on the release page has the installers' checksums, and the [release workflow](.github/workflows/release.yml) log shows it was built from the tagged source.
 
-Four styles come with the installer (riso, shore, pixel clouds and aurora). On the **Wallpaper styles** page, choose whether to download the other 23 after setup (about 400 MB in total): all of them, none, or the ones you tick. They download in the background, about 2–50 MB each depending on the video format. Any you skip can be previewed and downloaded later from Settings → Browse, or all at once from the tray icon's menu.
+Four styles come with the installer (riso, shore, pixel clouds and aurora). On the **Wallpaper styles** page, choose whether to download the other 27 after setup (about 460 MB in total): all of them, none, or the ones you tick. They download in the background, about 2–50 MB each depending on the video format. Any you skip can be previewed and downloaded later from Settings → Browse, or all at once from the tray icon's menu.
 
 ## Wallpaper styles
 
@@ -42,7 +42,8 @@ Each style is a 1080p video that loops without a visible jump.
 | ![Pixel clouds](screenshots/pixelclouds.jpg) **Pixel clouds** | ![Sunset strata](screenshots/sunset.jpg) **Sunset strata** | ![Riso mountains](screenshots/riso.jpg) **Riso mountains** |
 | ![Dunes](screenshots/dunes.jpg) **Dunes** | ![Lake](screenshots/lake.jpg) **Lake** | ![Pastel aurora](screenshots/pastel.jpg) **Pastel aurora** |
 | ![CRT test card](screenshots/crt.jpg) **CRT test card** | ![Shore](screenshots/shore.jpg) **Shore** | ![Misty hills](screenshots/hills.jpg) **Misty hills** |
-| ![Riso city](screenshots/city.jpg) **Riso city** | ![Riso balloons](screenshots/balloons.jpg) **Riso balloons** |  |
+| ![Riso city](screenshots/city.jpg) **Riso city** | ![Riso balloons](screenshots/balloons.jpg) **Riso balloons** | ![Riso waves](screenshots/risowaves.jpg) **Riso waves** |
+| ![Spectrum](screenshots/spectrumglow.jpg) **Spectrum** | ![Halftone](screenshots/halftoneglow.jpg) **Halftone** | ![Teal pixel clouds](screenshots/tealclouds.jpg) **Teal pixel clouds** |
 
 Gradient is also a day style.
 
@@ -65,7 +66,7 @@ Bouncing logo is also a night style.
 
 ### Colors
 
-Halftone ripples, Riso mountains and Halftone moon come in other colors too. Pick one in **Settings → Colors**: hover a color tile to preview it, click it to use it. The video is recolored while it plays, so there's nothing extra to download.
+Halftone ripples, Halftone, Riso mountains, Riso waves and Halftone moon come in other colors too. Pick one in **Settings → Colors**: hover a color tile to preview it, click it to use it. The video is recolored while it plays, so there's nothing extra to download.
 
 To use your own colors, click **Custom**, then click one of the color chips under *Your colors*. The Windows color picker opens: pick a shade and click **OK**. To enter a code such as `#FF8800`, right-click a chip and choose *Type a code*, or click **Type a code...** to enter all of them at once. Loopscape remembers your custom colors when you switch to another option.
 
