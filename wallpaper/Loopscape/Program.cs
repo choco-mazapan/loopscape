@@ -52,7 +52,7 @@ static partial class Loopscape
         try { if (tray != null) tray.Visible = false; } catch { }
         // Quit runs on the tray or quit-watch thread while the main loop keeps going: without the flag, the loop could
         // see mpv gone and start a new one before Exit, which would then play on with nobody to stop it
-        lock (MpvGate) { quitting = true; KillPlayers(); StopWideStill(); }
+        lock (MpvGate) { quitting = true; KillPlayers(); StopPicture(); }
         Environment.Exit(0);
     }
 
@@ -101,8 +101,7 @@ static partial class Loopscape
             StyleDownloads.Changed += delegate { Wake.Set(); };   // switch to a finished style, show progress
             // a downloaded style may need color previews. Only once it is in: Changed also comes about once a second
             // while a style downloads, and each preparation pass checks every style's color tables on disk.
-            StyleDownloads.Downloaded += delegate { ColorVariants.PrepareSoon(); MakeWideStillsSoon(); downloadedAny = true; Wake.Set(); };
-            MakeWideStillsSoon();             // (pictures of the panoramas for the monitor setup, if any are missing)
+            StyleDownloads.Downloaded += delegate { ColorVariants.PrepareSoon(); MakePicturesSoon(); downloadedAny = true; Wake.Set(); };
 
             MergeDefaultSettings();           // settings a new version added (cheap when there are none)
             LoadConfig();
@@ -137,6 +136,7 @@ static partial class Loopscape
                 ForgetStyleLists();   // styles may have been downloaded, added or deleted since the last pass
                 try
                 {
+                    CheckPictures();   // a style's still or a panorama's picture that is missing (Mpv.cs)
                     // Settings changed (e.g. a new style picked in the settings window): reload them in place.
                     // The video switch then happens below with the usual live crossfade - no restart, no flash.
                     long stamp = ConfigStamp();

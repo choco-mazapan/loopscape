@@ -23,7 +23,9 @@ static partial class Loopscape
         { "crt", "CRT test card" }, { "shore", "Shore" }, { "nightclouds", "Night clouds" }, { "aurora", "Aurora" }, { "nebula", "Nebula" },
         { "moon", "Halftone moon" }, { "embers", "Embers" }, { "deepsea", "Deep sea" }, { "rain", "Rainy window" }, { "bounce", "Bouncing logo" },
         { "hills", "Misty hills" }, { "city", "Riso city" }, { "balloons", "Riso balloons" }, { "rings", "Ringed planet" }, { "eclipse", "Eclipse" },
-        { "pond", "Pond rain" }, { "radar", "Radar" }, { "street", "Rainy street" } };
+        { "pond", "Pond rain" }, { "radar", "Radar" }, { "street", "Rainy street" },
+        // the first designs of Halftone, Riso waves, Pixel clouds and Spectrum (their old file names went to the redrawn ones)
+        { "halftoneglow", "Halftone" }, { "risowaves", "Riso waves" }, { "tealclouds", "Teal pixel clouds" }, { "spectrumglow", "Spectrum" } };
     static string Pretty(string name)
     {
         string n; if (Names.TryGetValue(name, out n)) return n;
@@ -123,15 +125,17 @@ static partial class Loopscape
         }
         catch { }
     }
-    static Dictionary<string, System.Drawing.Image> thumbs = new Dictionary<string, System.Drawing.Image>(StringComparer.OrdinalIgnoreCase);
+    static Dictionary<string, KeyValuePair<long, System.Drawing.Image>> thumbs = new Dictionary<string, KeyValuePair<long, System.Drawing.Image>>(StringComparer.OrdinalIgnoreCase);   // style -> its still's date, picture
     static System.Drawing.Image Thumb(string name)
     {
-        System.Drawing.Image img;
-        if (thumbs.TryGetValue(name, out img)) return img;
-        img = null;
+        string png = Path.Combine(Dir, "styles", name + ".png");
+        long date = 0;
+        try { date = File.GetLastWriteTimeUtc(png).Ticks; } catch { }   // (Loopscape may make a picture again: Mpv.cs MakeStyleStills)
+        KeyValuePair<long, System.Drawing.Image> had;
+        if (thumbs.TryGetValue(name, out had) && had.Key == date) return had.Value;
+        System.Drawing.Image img = null;
         try
         {
-            string png = Path.Combine(Dir, "styles", name + ".png");
             if (File.Exists(png))
                 using (var src = System.Drawing.Image.FromFile(png))
                 {
@@ -145,7 +149,7 @@ static partial class Loopscape
                 }
         }
         catch { img = null; }
-        thumbs[name] = img;
+        if (img != null) thumbs[name] = new KeyValuePair<long, System.Drawing.Image>(date, img);   // (none yet: looked for again next time, as Loopscape may be making it)
         return img;
     }
     static void BuildTrayMenu(System.Windows.Forms.ContextMenuStrip menu)

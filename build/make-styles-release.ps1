@@ -71,7 +71,16 @@ if (Test-Path $manifest) {
     $retired += "    { `"retired`": `"$style`", `"size`": $($o.size), `"sha256`": `"$($o.sha256)`" }"
   }
 }
-$json = "{`r`n  `"baseUrl`": `"$baseUrl`",`r`n  `"styles`": [`r`n" + (@($entries) + @($previewEntries) + $retired -join ",`r`n") + "`r`n  ]`r`n}`r`n"
+# Stills of earlier releases (Loopscape replaces one it finds on disk: StyleDownloads.cs OldStill): kept as listed. When a
+# style's video is drawn anew, add its old still here by hand: { "oldStill": <style>, "size", "sha256" }, plus
+# "design": <style> if the old design stays on as a style of its own.
+$oldStills = @()
+if (Test-Path $manifest) {
+  $oldStills = @((Get-Content $manifest -Raw | ConvertFrom-Json).styles | Where-Object { $_.oldStill } | ForEach-Object {
+    "    { `"oldStill`": `"$($_.oldStill)`", `"size`": $($_.size), `"sha256`": `"$($_.sha256)`"" + $(if ($_.design) { ", `"design`": `"$($_.design)`"" }) + ' }'
+  })
+}
+$json = "{`r`n  `"baseUrl`": `"$baseUrl`",`r`n  `"styles`": [`r`n" + (@($entries) + @($previewEntries) + $retired + $oldStills -join ",`r`n") + "`r`n  ]`r`n}`r`n"
 $utf8 = New-Object Text.UTF8Encoding $false
 [IO.File]::WriteAllText($manifest, $json, $utf8)
 $sums = Get-ChildItem $Out -File | Sort-Object Name | ForEach-Object { "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $($_.Name)" }

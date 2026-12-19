@@ -494,7 +494,7 @@ static partial class Loopscape
             }
             text += wideLine;
             PublishScreens(0, false);
-            if (wideStillsMade > 0) text += "pictures=" + wideStillsMade + "\r\n";   // (panorama pictures made: Mpv.cs)
+            if (picturesMade > 0) text += "pictures=" + picturesMade + "\r\n";   // (stills and panorama pictures made: Mpv.cs)
             if (text == lastStatus) return;
             File.WriteAllText(Path.Combine(State, "wallstatus.txt"), text);
             lastStatus = text;

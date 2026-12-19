@@ -73,7 +73,7 @@ SelectComponentsDesc=Which other styles should Loopscape download?
 SelectComponentsLabel2=Riso, Shore, Pixel clouds and Aurora are included. Loopscape can download the others in the background after setup. Untick any you don't want; you can still pick them later and they download then.
 
 [Types]
-Name: all; Description: "All styles: download the other 23 after setup (about 400 MB)"
+Name: all; Description: "All styles: download the other 27 after setup (about 460 MB)"
 Name: included; Description: "Only the 4 included styles (others download when you pick them)"
 Name: custom; Description: "Choose which styles to download"; Flags: iscustom
 
@@ -84,6 +84,10 @@ Name: custom; Description: "Choose which styles to download"; Flags: iscustom
 Name: dl; Description: "Download these styles after setup"; Types: all
 Name: dl\spectrum;    Description: "Orbit";          ExtraDiskSpaceRequired: 8544125; Types: all
 Name: dl\halftone;    Description: "Halftone ripples";ExtraDiskSpaceRequired: 29561182; Types: all
+Name: dl\spectrumglow; Description: "Spectrum";       ExtraDiskSpaceRequired: 18436846; Types: all
+Name: dl\halftoneglow; Description: "Halftone";       ExtraDiskSpaceRequired: 10207919; Types: all
+Name: dl\risowaves;   Description: "Riso waves";     ExtraDiskSpaceRequired: 31507268; Types: all
+Name: dl\tealclouds;  Description: "Teal pixel clouds"; ExtraDiskSpaceRequired: 14020901; Types: all
 Name: dl\bluesky;     Description: "Blue sky";       ExtraDiskSpaceRequired: 11762283; Types: all
 Name: dl\sunset;      Description: "Sunset strata";  ExtraDiskSpaceRequired: 24502708; Types: all
 Name: dl\dunes;       Description: "Dunes";          ExtraDiskSpaceRequired: 14028793; Types: all
@@ -549,7 +553,7 @@ var
   list, path: String;
 begin
   names := ['spectrum', 'halftone', 'bluesky', 'sunset', 'dunes', 'lake', 'pastel', 'crt',
-            'hills', 'city', 'balloons',
+            'hills', 'city', 'balloons', 'spectrumglow', 'halftoneglow', 'risowaves', 'tealclouds',
             'nightclouds', 'nebula', 'moon', 'embers', 'deepsea', 'rain', 'bounce',
             'rings', 'eclipse', 'pond', 'radar', 'street'];
   list := '';
