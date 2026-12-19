@@ -1027,6 +1027,7 @@ class FlatButton : Drawn
 {
     public bool Primary, Danger;
     public bool OnCard;   // on a card (the card's own color): a lighter grey, so it still shows as a button
+    public bool OnLight;  // on the pinned header's lit card: the card's own color there, a step lighter
     static readonly Color Red = Color.FromArgb(196, 43, 28), RedHot = Color.FromArgb(214, 58, 42);   // white on them: 5.6:1, 4.8:1
     public string Mark;   // a search: marked in its name (Marks)
     public FlatButton(string text)
@@ -1046,6 +1047,7 @@ class FlatButton : Drawn
         Color grey = Parent != null && Parent.BackColor.ToArgb() == Theme.Hover.ToArgb() ? ControlPaint.Light(Theme.Hover, 0.3f) : Theme.Hover;
         Color fill = !Enabled ? Color.FromArgb(32, 34, 40) : Danger ? (hot ? RedHot : Red)
                    : Primary ? (hot ? ControlPaint.Light(Theme.Accent, 0.15f) : Theme.Accent)
+                   : OnLight ? Color.FromArgb(hot ? 58 : 34, 255, 255, 255)
                    : OnCard ? (hot ? ControlPaint.Light(grey, 0.25f) : grey)
                    : hot ? Theme.Hover : Theme.Card;
         using (var p = Theme.Round(r, Theme.Px(6)))
@@ -1134,7 +1136,7 @@ static class Thumbs
     static readonly Dictionary<string, int> failed = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);   // key -> when (tried again after a while: the file may have been busy)
     static readonly Dictionary<string, KeyValuePair<int, string>> dated = new Dictionary<string, KeyValuePair<int, string>>(StringComparer.OrdinalIgnoreCase);
     public static Control Owner;   // told to redraw when one is ready
-    public static Control Also;    // and this, outside it (the Wallpaper page's slim bar), when it shows
+    public static Control Also;    // and this, outside it (the Wallpaper page's pinned header), when it shows
     public static Size Max = new Size(320, 180);
     static int redrawPending;   // pictures finishing together share one redraw
 
