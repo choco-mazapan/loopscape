@@ -299,7 +299,7 @@ partial class SettingsForm : Form
             if (Moved != null) Moved();
         }
         public event Action Moved;   // the page moved (the scroll bar follows at once)
-        public int StickyAfter = -1;   // the Wallpaper page: scrolled past this, its slim bar shows (UpdateSticky)
+        public int StickyAfter = -1;   // the Wallpaper page: scrolled past this, its pinned header shows (UpdateSticky)
         public string[] StickyInfo;    // and what it shows: name, picture, wallpaper
         protected override Point ScrollToControl(Control c) { return DisplayRectangle.Location; }   // no jump when a control takes focus
         public int Offset { get { return -AutoScrollPosition.Y; } }
@@ -2272,7 +2272,7 @@ partial class SettingsForm : Form
         card.Height = Math.Max(textBottom, keys.Visible ? keys.Bottom : next.Bottom) + Theme.Px(Space.L);
         card.Controls.Add(nm); card.Controls.Add(why); card.Controls.Add(next); card.Controls.Add(keys);
         content.Controls.Add(card);
-        // the slim bar over the page's top once the preview has scrolled away (UpdateSticky)
+        // the header pinned over the page's top once the preview has scrolled away (UpdateSticky)
         content.StickyAfter = card.Top + stage.Bottom - Theme.Px(24);
         content.StickyInfo = new[] { name, playing.Length > 0 ? StillOf(playing) : null, playing.Length > 0 ? playing : null };
         y = card.Bottom + Theme.Px(10);
@@ -2344,9 +2344,10 @@ partial class SettingsForm : Form
         return shown;
     }
 
-    // ---- the Wallpaper page's slim bar: over the top of the page once its big preview has scrolled out of view ----
+    // ---- the Wallpaper page's pinned header: over the top of the page once its big preview has scrolled out of view ----
     StickyBar sticky;
-    string stickyFor;
+    string stickyFor;   // what it was made for (made again when that changes)
+    readonly ToolTip stickyTip = DarkTips();   // a name too long to show whole
     // a wheel turn over it (passed up from its controls) scrolls the page under it
     class StickyBar : Panel
     {
@@ -2358,82 +2359,13 @@ partial class SettingsForm : Form
         }
     }
     // how much of the page's top it covers, on a page that has it (scrolling something into view keeps it below)
-    int StickyCover() { return content != null && content.StickyAfter >= 0 ? StickyH() + Theme.Px(18) : 0; }   // what it was made for (made again when that changes)
-
-    // Its size: Slim, Medium or Large, set with the circle on its bottom edge (dragged, it follows and then settles on
-    // the nearest; clicked, the next one). Kept for next time.
-    static readonly string[] StickySizes = { "slim", "medium", "large" };
-    int stickySize = Math.Max(0, Array.IndexOf(StickySizes, Theme.Pref("stickybar.txt", "slim", StickySizes)));
-    int stickyH = -1;   // its height while dragged or settling (-1: its size's)
-    int[] StickyHeights()
-    {
-        // (Large: no more than two fifths of the window, so the page under it still shows)
-        int room = pageHost != null ? pageHost.ClientSize.Height * 2 / 5 : Theme.Px(180);
-        return new[] { Theme.Px(56), Theme.Px(112), Math.Max(Theme.Px(112), Math.Min(Theme.Px(190), room)) };
-    }
-    int StickyH() { return stickyH > 0 ? stickyH : StickyHeights()[stickySize]; }
-    CardPanel stickyCard; PictureFrame stickyPic; Label stickyName, stickySub; FlatButton stickyNext; SizeKnob stickyKnob;
-    System.Windows.Forms.Timer stickySettle;
-    int settleFrom, settleTo, settleStart;
-    void StopSettle() { if (stickySettle != null) stickySettle.Stop(); }
-
-    void SetStickySize(int size, bool glide)
-    {
-        size = Math.Max(0, Math.Min(2, size));
-        bool changed = size != stickySize;
-        stickySize = size;
-        if (changed) Theme.SavePref("stickybar.txt", StickySizes[size]);
-        if (stickyKnob != null) stickyKnob.AccessibleDescription = char.ToUpper(StickySizes[size][0]) + StickySizes[size].Substring(1);
-        int to = StickyHeights()[size];
-        if (!glide || stickyCard == null) { stickyH = -1; LayoutSticky(to); return; }
-        // (a short glide to it, from where it was let go)
-        settleFrom = stickyCard.Height; settleTo = to; settleStart = Environment.TickCount;
-        if (stickySettle == null)
-        {
-            stickySettle = new System.Windows.Forms.Timer { Interval = 10 };
-            stickySettle.Tick += delegate
-            {
-                if (stickyCard == null || stickyCard.IsDisposed) { stickySettle.Stop(); stickyH = -1; return; }
-                float t = Math.Min(1f, unchecked(Environment.TickCount - settleStart) / 140f);
-                if (t < 0) t = 1;
-                float e = 1 - (1 - t) * (1 - t);
-                stickyH = (int)Math.Round(settleFrom + (settleTo - settleFrom) * e);
-                LayoutSticky(stickyH);
-                if (t >= 1) { stickySettle.Stop(); stickyH = -1; }
-            };
-            FormClosed += delegate { stickySettle.Dispose(); };
-        }
-        stickySettle.Stop();
-        stickySettle.Start();
-    }
-
-    // Laid out at height h (the card; the bar holds it, a margin and the circle's lower half)
-    void LayoutSticky(int h)
-    {
-        if (stickyCard == null || stickyCard.IsDisposed) return;
-        Rectangle before = sticky.Bounds;
-        sticky.SuspendLayout();
-        sticky.Bounds = new Rectangle(0, 0, pageHost.ClientSize.Width - Theme.Px(14), h + Theme.Px(18));
-        stickyCard.Size = new Size(width, h);
-        int ph = h - Theme.Px(12);
-        int room = stickyCard.Width - Theme.Px(6) - 3 * Theme.Px(Space.M) - stickyNext.Width - Theme.Px(120);   // (the name keeps 120)
-        int pw = Math.Max(Theme.Px(40), Math.Min(ph * 16 / 9, room));
-        stickyPic.Bounds = new Rectangle(Theme.Px(6), Theme.Px(6), pw, ph);
-        stickyPic.Large = h > Theme.Px(80);
-        stickyNext.Location = new Point(stickyCard.Width - Theme.Px(Space.M) - stickyNext.Width, (h - stickyNext.Height) / 2);
-        int tx = stickyPic.Right + Theme.Px(Space.M);
-        int block = Theme.Px(20) + Theme.Px(2) + Theme.Px(20);
-        stickyName.Bounds = new Rectangle(tx, (h - block) / 2, Math.Max(Theme.Px(40), stickyNext.Left - tx - Theme.Px(Space.M)), Theme.Px(20));
-        stickySub.Bounds = new Rectangle(tx, stickyName.Bottom + Theme.Px(2), stickyName.Width, Theme.Px(20));
-        int r = stickyKnob.Width / 2;
-        stickyKnob.Location = new Point(x0 + width / 2 - r, stickyCard.Bottom - r);
-        stickyKnob.BringToFront();
-        sticky.ResumeLayout();
-        if (sticky.Visible) RepaintSticky(Rectangle.Union(before, sticky.Bounds));
-    }
+    int StickyCover() { return content != null && content.StickyAfter >= 0 ? StickyH() + StickyTop + Theme.Px(12) : 0; }   // (its card, and the gaps above and below it)
+    static int StickyTop { get { return Theme.Px(6); } }
+    // its card's height: no more than two fifths of the window, so the page under it still shows
+    int StickyH() { return Math.Max(Theme.Px(112), Math.Min(Theme.Px(190), pageHost.ClientSize.Height * 2 / 5)); }
 
     // The picture and rounded card change even inside their old bounds. Paint from their
-    // common host with the page so the rows uncovered by a shrinking bar are drawn too.
+    // common host with the page so the rows uncovered when it hides are drawn too.
     void RepaintSticky(Rectangle area)
     {
         if (!pageHost.IsHandleCreated) return;
@@ -2441,87 +2373,6 @@ partial class SettingsForm : Form
         RedrawWindow(pageHost.Handle, ref rect, IntPtr.Zero, 0x1 | 0x4 | 0x80 | 0x100);   // INVALIDATE | ERASE | ALLCHILDREN | UPDATENOW
     }
 
-    // The circle: drawn on the bar's bottom edge, a grip in it
-    class SizeKnob : Control
-    {
-        public Action<int> Dragging;    // the height it's dragged to
-        public Action<bool> Released;   // moved (else a click)
-        public Func<int> Height0;
-        public Action<int> Step;        // arrow keys: a size up or down
-        public Action Grabbed;          // pressed (a glide under way stops where it is)
-        int fromY, fromH; bool down, moved, hover;
-        public SizeKnob()
-        {
-            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.Selectable, true);
-            Size = new Size(Theme.Px(24), Theme.Px(24));
-            Cursor = Cursors.SizeNS;
-            TabStop = true;
-            AccessibleName = Text = "Preview size";   // (UI Automation names a hand-drawn control by its text)
-            AccessibleRole = AccessibleRole.PushButton;
-        }
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            var g = e.Graphics;
-            g.Clear(Parent != null ? Parent.BackColor : Theme.Back);
-            Theme.Smooth(g);
-            int b = Theme.Px(2);
-            var r = new Rectangle(b / 2, b / 2, Width - b - 1, Height - b - 1);
-            using (var f = new SolidBrush(hover || down ? Theme.Hover : Theme.Card)) g.FillEllipse(f, r);
-            using (var p = new Pen(Theme.Accent, b)) g.DrawEllipse(p, r);
-            if (Focused) using (var p = new Pen(Theme.Text, 1) { DashStyle = System.Drawing.Drawing2D.DashStyle.Dot }) g.DrawEllipse(p, Rectangle.Inflate(r, -Theme.Px(3), -Theme.Px(3)));
-            // the grip: two short lines
-            int cx = Width / 2, cy = Height / 2, w = Theme.Px(5), gap = Theme.Px(2);
-            using (var p = new Pen(Theme.Accent, Math.Max(1, Theme.Px(1.5f)))) { g.DrawLine(p, cx - w, cy - gap, cx + w, cy - gap); g.DrawLine(p, cx - w, cy + gap, cx + w, cy + gap); }
-        }
-        protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); hover = true; Invalidate(); }
-        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); hover = false; Invalidate(); }
-        protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
-        protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
-        protected override void OnMouseDown(MouseEventArgs e)
-        {
-            base.OnMouseDown(e);
-            if (e.Button != MouseButtons.Left) return;
-            if (Grabbed != null) Grabbed();
-            down = true; moved = false; fromY = Cursor.Position.Y; fromH = Height0(); Capture = true; Invalidate();
-        }
-        protected override void OnMouseMove(MouseEventArgs e)
-        {
-            base.OnMouseMove(e);
-            if (!down) return;
-            int dy = Cursor.Position.Y - fromY;
-            if (!moved && Math.Abs(dy) < Theme.Px(3)) return;
-            moved = true;
-            Dragging(fromH + dy);
-        }
-        protected override void OnMouseUp(MouseEventArgs e)
-        {
-            base.OnMouseUp(e);
-            if (!down) return;
-            down = false; Capture = false; Invalidate();
-            Released(moved);
-        }
-        // (the mouse taken away mid-press: a drag settles where it was; a press alone does nothing)
-        protected override void OnMouseCaptureChanged(EventArgs e) { base.OnMouseCaptureChanged(e); if (down) { down = false; Invalidate(); if (moved && !IsDisposed) Released(true); } }
-        protected override bool IsInputKey(Keys k) { return k == Keys.Up || k == Keys.Down || base.IsInputKey(k); }
-        protected override void OnKeyDown(KeyEventArgs e)
-        {
-            base.OnKeyDown(e);
-            if (e.KeyCode == Keys.Down) { Step(1); e.Handled = true; }
-            else if (e.KeyCode == Keys.Up) { Step(-1); e.Handled = true; }
-            else if (e.KeyCode == Keys.Space || e.KeyCode == Keys.Enter) { Released(false); e.Handled = true; }
-        }
-        protected override AccessibleObject CreateAccessibilityInstance() { return new KnobAccess(this); }
-        class KnobAccess : ControlAccessibleObject
-        {
-            readonly SizeKnob k;
-            public KnobAccess(SizeKnob k) : base(k) { this.k = k; }
-            public override string DefaultAction { get { return "Next size"; } }
-            public override void DoDefaultAction() { if (!k.IsDisposed) k.BeginInvoke((MethodInvoker)delegate { if (!k.IsDisposed) k.Released(false); }); }
-            public override string Value { get { return k.AccessibleDescription; } }
-            public override string Name { get { return k.AccessibleName; } set { } }
-            public override AccessibleRole Role { get { return AccessibleRole.PushButton; } }
-        }
-    }
     void UpdateSticky()
     {
         if (sticky == null || content == null || content.IsDisposed) return;
@@ -2540,41 +2391,47 @@ partial class SettingsForm : Form
         // (over the page: a new page box comes in on top of it)
         if (show && pageHost.Controls.GetChildIndex(sticky) > pageHost.Controls.GetChildIndex(content)) { sticky.BringToFront(); slimBar.BringToFront(); }
     }
+    // The picture, its light on the card, and beside it what's playing over its two buttons (PinnedHeader.cs)
     void MakeSticky(string[] info)
     {
+        string focused = new[] { "sticky:next", "sticky:top" }.FirstOrDefault(n => sticky.Controls.Find(n, true).Any(k => k.Focused));
+        stickyTip.RemoveAll();
         foreach (var k in sticky.Controls.Cast<Control>().ToList()) k.Dispose();
-        StopSettle();
-        stickyH = -1;
-        int h = StickyH();
-        var card = new CardPanel { Location = new Point(x0, Theme.Px(6)), Size = new Size(width, h) };
-        var pic = new PictureFrame { ImagePath = info[1], Style = info[2] };
+        int h = StickyH(), pad = Theme.Px(6), gap = Theme.Px(Space.M), between = Theme.Px(Space.S);
+        Rectangle before = sticky.Bounds;
+        sticky.SuspendLayout();
+        sticky.Bounds = new Rectangle(0, 0, pageHost.ClientSize.Width - Theme.Px(14), StickyCover());
         var next = Button("Next wallpaper", delegate { Command("next", false, "Loopscape isn't running"); });
         next.Name = "sticky:next";
         next.Primary = true;
-        next.OnCard = true;
-        var nm = new Label { Text = info[0], Font = Theme.Body, ForeColor = Theme.Text, UseMnemonic = false, AutoEllipsis = true, AutoSize = false, BackColor = Color.Transparent };
-        var sub = new Label { Text = "Playing · back to top", Font = Theme.Small, ForeColor = Theme.Sub, AutoSize = false, BackColor = Color.Transparent };
-        // the picture and its name go back up to the big preview
-        foreach (Control k in new Control[] { card, pic, nm, sub }) { k.Cursor = Theme.Hand; k.Click += delegate { content.ScrollTo(0); }; }
-        card.Controls.Add(pic); card.Controls.Add(nm); card.Controls.Add(sub); card.Controls.Add(next);
-        sticky.Controls.Add(card);
-        var knob = new SizeKnob { Name = "sticky:size" };
-        var hs = StickyHeights();
-        knob.Height0 = () => card.Height;
-        knob.Grabbed = StopSettle;
-        knob.Dragging = to => { StopSettle(); stickyH = Math.Max(hs[0], Math.Min(hs[2], to)); LayoutSticky(stickyH); };
-        knob.Released = moved =>
+        var up = new FlatButton("Back to top") { Name = "sticky:top", OnLight = true };
+        up.Click += delegate
         {
-            if (!moved) { SetStickySize((stickySize + 1) % 3, true); return; }
-            int at = card.Height, best = 0;
-            for (int i = 1; i < 3; i++) if (Math.Abs(hs[i] - at) < Math.Abs(hs[best] - at)) best = i;
-            SetStickySize(best, true);
+            bool keys = up.Focused;   // (pressed with the keyboard: the focus goes up too, not to whatever comes next)
+            content.ScrollTo(0);
+            var to = keys ? content.Controls.Find("wall:change", true).FirstOrDefault() : null;
+            if (to != null) to.Focus();
         };
-        knob.Step = d => SetStickySize(stickySize + d, true);
-        sticky.Controls.Add(knob);
-        stickyCard = card; stickyPic = pic; stickyName = nm; stickySub = sub; stickyNext = next; stickyKnob = knob;
-        knob.AccessibleDescription = char.ToUpper(StickySizes[stickySize][0]) + StickySizes[stickySize].Substring(1);
-        LayoutSticky(h);
+
+        // the picture, narrower in a small window (the buttons keep their room)
+        int ph = h - 2 * pad, buttons = next.Width + between + up.Width;
+        int pw = Math.Max(Theme.Px(40), Math.Min(ph * 16 / 9, width - pad - 2 * gap - buttons));
+        var pic = new PictureFrame { ImagePath = info[1], Style = info[2], Large = true, Bounds = new Rectangle(pad, pad, pw, ph) };
+
+        var card = new LitCard { Location = new Point(x0, StickyTop), Size = new Size(width, h), ImagePath = info[1], Style = info[2], Picture = pic.Bounds };
+
+        // the buttons level with the picture's bottom edge, what's playing in all the space over them
+        int tx = pic.Right + gap;
+        next.Location = new Point(tx, pic.Bottom - next.Height);
+        up.Location = new Point(next.Right + between, next.Top);
+        var nm = new PlayingName(info[2] != null ? "Playing:" : null, info[0], new Rectangle(tx, pad, width - gap - tx, next.Top - gap - pad));
+        if (nm.Trimmed) stickyTip.SetToolTip(nm, info[0]);
+
+        card.Controls.Add(pic); card.Controls.Add(nm); card.Controls.Add(next); card.Controls.Add(up);
+        sticky.Controls.Add(card);
+        sticky.ResumeLayout();
+        if (focused != null) (focused == next.Name ? next : up).Focus();   // (the wallpaper changed under a keyboard user)
+        if (sticky.Visible) RepaintSticky(Rectangle.Union(before, sticky.Bounds));
         // (a wheel turn over it scrolls the page under it)
     }
 
@@ -3136,27 +2993,36 @@ partial class SettingsForm : Form
     {
         Bitmap cache;
         string cacheKey;
+        Image cacheLight;
+        // a picture that lights the card, and how (LitCard)
+        protected virtual Image Light { get { return null; } }
+        protected virtual void Shine(Graphics g, System.Drawing.Drawing2D.GraphicsPath shape, Image light) { }
         public CardPanel() { DoubleBuffered = true; BackColor = Theme.Back; }
         bool Opaque { get { return BackColor.A == 255; } }
         protected override void OnPaintBackground(PaintEventArgs e) { if (!Opaque) base.OnPaintBackground(e); }
         protected override void OnPaint(PaintEventArgs e)
         {
-            if (!Opaque) { Draw(e.Graphics); return; }
+            if (!Opaque) { Draw(e.Graphics, null); return; }
             string key = Width + "x" + Height + "|" + BackColor.ToArgb() + "|" + Theme.Card.ToArgb() + "|" + Theme.Px(8);
-            if (cache == null || key != cacheKey)
+            Image light = Light;
+            if (cache == null || key != cacheKey || !ReferenceEquals(light, cacheLight))
             {
                 if (cache != null) cache.Dispose();
                 cache = new Bitmap(Math.Max(1, Width), Math.Max(1, Height), System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
-                using (var g = Graphics.FromImage(cache)) { g.Clear(BackColor); Draw(g); }
+                using (var g = Graphics.FromImage(cache)) { g.Clear(BackColor); Draw(g, light); }
                 cacheKey = key;
+                cacheLight = light;
             }
             e.Graphics.DrawImageUnscaled(cache, 0, 0);
         }
-        void Draw(Graphics g)
+        void Draw(Graphics g, Image light)
         {
             Theme.Smooth(g);
             using (var p = Theme.Round(new Rectangle(0, 0, Width - 1, Height - 1), Theme.Px(8)))
-            using (var b = new SolidBrush(Theme.Card)) g.FillPath(b, p);
+            {
+                using (var b = new SolidBrush(Theme.Card)) g.FillPath(b, p);
+                if (light != null) Shine(g, p, light);
+            }
         }
         protected override void Dispose(bool disposing)
         {
@@ -4343,6 +4209,7 @@ partial class SettingsForm : Form
             {
                 change();
                 Font = Theme.Body;
+                stickyFor = null;   // (the pinned header too, in the new font or scale)
                 side.SuspendLayout();
                 var old = new List<Control>();
                 foreach (Control c in side.Controls) old.Add(c);

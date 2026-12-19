@@ -155,6 +155,8 @@ static class Previews
                     {
                         foreach (var set in drop) foreach (var b in set) b.Dispose();
                         o.Invalidate(true);
+                        var also = Thumbs.Also;   // (the Wallpaper page's pinned header, outside it)
+                        if (also != null && !also.IsDisposed && also.Visible) also.Invalidate(true);
                     });
                 }
                 catch { }
