@@ -92,14 +92,18 @@ static partial class Loopscape
         public UpdateProblem(string message) : base(message) { }
     }
 
-    // The release notes as plain text for the update window. release.yml writes a line about downloading the
-    // installer, then GitHub's generated notes: "## What's Changed" with one "* <title> by @<user> in <PR URL>" line per
-    // pull request, "## New Contributors" and a "**Full Changelog**" link. Only the titles help someone deciding
-    // whether to update. Notes edited by hand into another shape are shown whole, without the Markdown marks.
+    // The release notes as plain text for the update window: the "## Highlights" section, written by hand before a
+    // release is published. Without one, the pull requests' titles: release.yml writes a line about downloading the
+    // installer, then GitHub's generated notes, "## What's Changed" with one "* <title> by @<user> in <PR URL>" line per
+    // pull request, "## New Contributors" and a "**Full Changelog**" link. Notes in any other shape are shown whole,
+    // without the Markdown marks.
     static string ReleaseNotesText(string body)
     {
         string[] lines = System.Text.RegularExpressions.Regex.Replace(body ?? "", "<!--.*?-->", "",
             System.Text.RegularExpressions.RegexOptions.Singleline).Replace("\r\n", "\n").Split('\n');
+        string highlights = PlainLines(Section(lines, "Highlights"));
+        if (highlights.Length > 0) return highlights;
+
         var changes = new List<string>();
         bool inChanges = false;
         foreach (string raw in lines)
@@ -112,24 +116,52 @@ static partial class Loopscape
         }
         if (changes.Count > 0) return string.Join("\r\n", changes);
 
+        string result = PlainLines(lines);
+        return result.Length > 0 ? result : "No release notes.";
+    }
+    // The lines under a heading, up to the next heading of its level or above; none without that heading
+    static List<string> Section(string[] lines, string heading)
+    {
+        var found = new List<string>();
+        int level = 0;   // the heading's number of #s, once it's found
+        foreach (string raw in lines)
+        {
+            string line = raw.Trim();
+            int marks = HeadingLevel(line);
+            if (level > 0 && marks > 0 && marks <= level) break;
+            if (level > 0) found.Add(raw);
+            else if (marks > 0 && line.TrimStart('#').Trim().Equals(heading, StringComparison.OrdinalIgnoreCase)) level = marks;
+        }
+        return found;
+    }
+    // "## Words" is 2; 0 for a line that isn't a heading, "#95 is fixed" too
+    static int HeadingLevel(string line)
+    {
+        int marks = line.Length - line.TrimStart('#').Length;
+        return marks > 0 && marks < line.Length && line[marks] == ' ' ? marks : 0;
+    }
+    // Markdown lines as plain text: headings as words, lists with bullets
+    static string PlainLines(IEnumerable<string> lines)
+    {
         var text = new List<string>();
         foreach (string raw in lines)
         {
             string line = raw.Trim();
             // the download instructions from release.yml: the window does the downloading
             if (line.StartsWith("Download **Loopscape-Setup-") || line.StartsWith("**Full Changelog**")) continue;
-            if (line.StartsWith("#")) line = line.TrimStart('#').Trim();
+            if (HeadingLevel(line) > 0) line = line.TrimStart('#').Trim();
             else if (line.StartsWith("* ") || line.StartsWith("- ")) line = "\u2022 " + line.Substring(2);
             if (line.Length > 0 || (text.Count > 0 && text[text.Count - 1].Length > 0)) text.Add(PlainMarkdown(line));
         }
-        string result = string.Join("\r\n", text).Trim();
-        return result.Length > 0 ? result : "No release notes.";
+        return string.Join("\r\n", text).Trim();
     }
-    // **bold**, __bold__, `code` and [text](url) -> their text
+    // **bold**, __bold__, *italic*, `code` and [text](url) -> their text
     static string PlainMarkdown(string s)
     {
         s = System.Text.RegularExpressions.Regex.Replace(s, @"\[([^\]]+)\]\([^)]*\)", "$1");
-        return s.Replace("**", "").Replace("__", "").Replace("`", "");
+        s = s.Replace("**", "").Replace("__", "").Replace("`", "");
+        // only a pair of stars around words, so "v*" and "*.mp4" keep theirs
+        return System.Text.RegularExpressions.Regex.Replace(s, @"(?<![\w*])\*(\w[^*]*)\*(?![\w*]|\.\w)", "$1");
     }
 
     static HttpWebRequest NewRequest(string url)

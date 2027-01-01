@@ -318,7 +318,7 @@ If the styles changed (new or re-rendered videos or stills):
 2. Make a `styles-v<n>` release from `build\styles-release` with **Set as the latest release** turned off (`gh release create styles-v<n> build\styles-release\* --latest=false`), so the README's download link keeps pointing at the installer.
 3. Commit `installer\styles.json` and `installer\styles-SHA256SUMS.txt`.
 
-Then push a `v*` tag on `main`, such as `git tag v1.1.0 && git push origin v1.1.0`. The [release workflow](.github/workflows/release.yml) builds both installers, the full `Loopscape-Setup-<version>.exe` and the smaller `Loopscape-Update-<version>.exe` (`iscc /DUpdateOnly`, which only installs over an existing Loopscape), and makes a draft release with them, `SHA256SUMS.txt` and notes listing the pull requests since the previous `v*` release. Look it over and publish it; it then becomes the latest release.
+Then push a `v*` tag on `main`, such as `git tag v1.1.0 && git push origin v1.1.0`. The [release workflow](.github/workflows/release.yml) builds both installers, the full `Loopscape-Setup-<version>.exe` and the smaller `Loopscape-Update-<version>.exe` (`iscc /DUpdateOnly`, which only installs over an existing Loopscape), and makes a draft release with them, `SHA256SUMS.txt` and notes listing the pull requests since the previous `v*` release. Look it over, add a `## Highlights` list above What's Changed (Update Loopscape shows it to people; without one it shows the pull requests' titles), and publish it; it then becomes the latest release.
 
 ## License
 
