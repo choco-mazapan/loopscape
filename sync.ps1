@@ -7,6 +7,7 @@
 #     bundled fonts (Rainmeter locks them; copied only if missing)
 #   - restarts this session's Loopscape with the new Loopscape.exe, which adds the settings this version introduced to
 #     Loopscape.ini and Settings.inc (DefaultSettings.cs) and creates Loopscape.ini on a new PC
+#   - points the Start menu's "Loopscape" at the window and removes "Loopscape settings", as the installer does
 #   - refreshes the open widgets
 #   .\sync.ps1            .\sync.ps1 -DryRun            .\sync.ps1 -RebuildLoopscape
 param([switch]$DryRun, [switch]$RebuildLoopscape)
@@ -148,6 +149,23 @@ if ($staleLw -or $liveFiles.Count -gt 0) {
       Copy-Item (Join-Path $built 'LoopscapeSettings.exe') (Join-Path (Split-Path $lwExe) 'LoopscapeSettings.exe') -Force
     }
     foreach ($f in $liveFiles) { New-Item -ItemType Directory -Force (Split-Path $f.Dst) | Out-Null; Copy-Item $f.Src $f.Dst -Force }
+  }
+}
+# The Start menu, as the installer leaves it: one item, "Loopscape", which opens the window (and the window starts the
+# wallpaper). Only the items the setup program made, which point at the installed programs.
+$menu = [Environment]::GetFolderPath('Programs')
+$menuItem = Join-Path $menu 'Loopscape.lnk'; $oldItem = Join-Path $menu 'Loopscape settings.lnk'
+if ($lwExe -eq $installedLw -and (Test-Path $menuItem)) {
+  $window = Join-Path (Split-Path $lwExe) 'LoopscapeSettings.exe'
+  $shell = New-Object -ComObject WScript.Shell
+  $link = $shell.CreateShortcut($menuItem)
+  if ($link.TargetPath -eq $lwExe) {
+    $changed.Add('Start menu: Loopscape opens the window')
+    if (-not $DryRun) { $link.TargetPath = $window; $link.Description = 'Animated wallpapers, colors and widgets'; $link.Save() }
+  }
+  if ((Test-Path $oldItem) -and $shell.CreateShortcut($oldItem).TargetPath -eq $window) {
+    $changed.Add('Start menu: removed Loopscape settings')
+    if (-not $DryRun) { Remove-Item -LiteralPath $oldItem -Force }
   }
 }
 # The settings this version introduced, before the widgets are refreshed (Loopscape adds them at start too)

@@ -333,7 +333,7 @@ static partial class Loopscape
                 var keys = new List<string>(inc.Keys);
                 keys.Sort(StringComparer.Ordinal);
                 var sb = new StringBuilder();
-                sb.Append("; Loopscape widget profile (Loopscape settings > Profiles). Load it from there.\n[Profile]\n");
+                sb.Append("; Loopscape widget profile (Loopscape > Profiles). Load it from there.\n[Profile]\n");
                 sb.Append("Name=" + name + "\nSaved=" + DateTime.Now.ToString((inc.ContainsKey("ClockFormat") ? inc["ClockFormat"] : "") == "12" ? "d MMM, h:mm tt" : "d MMM, HH:mm", CultureInfo.InvariantCulture) + "\n\n[Settings]\n");
                 foreach (string k in keys) sb.Append(k + "=" + inc[k] + "\n");
                 sb.Append("\n[Views]\n");
