@@ -1,5 +1,5 @@
-﻿// The Wallpaper page's pinned header (LoopscapeSettings.cs MakeSticky): the card lit by the playing wallpaper's
-// picture, and what's playing in letters as big as their space allows.
+﻿// The Wallpaper page's header (ShowHeader), which stays at the top of the window while the page scrolls under it: a
+// card lit by the playing wallpaper's picture, with what's playing in letters as big as their space allows.
 // Build: build\build.ps1. C# 5 syntax only.
 using System;
 using System.Collections.Generic;
@@ -7,17 +7,390 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Globalization;
+using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 partial class SettingsForm
 {
+    // ---- the header ----
+    // What's playing, at the top of the window while the page scrolls under it: the picture (with more than one
+    // monitor, laid out as they are and showing what each plays), its name, its tags and why it's on, and the buttons.
+    // It's the window's, not the page's: a page built again leaves it alone, and only what changed in it changes.
+
+    // a wheel turn over it (passed up from its controls) scrolls the page under it
+    class HeaderBar : Panel
+    {
+        public Action<int> Wheel;
+        // (all of it drawn off screen and shown whole, as the page: ScrollBox)
+        protected override CreateParams CreateParams { get { var cp = base.CreateParams; cp.ExStyle |= 0x02000000; return cp; } }
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == 0x020A && Wheel != null) { Wheel((short)((long)m.WParam >> 16)); m.Result = IntPtr.Zero; return; }
+            base.WndProc(ref m);
+        }
+    }
+    HeaderBar bar;
+    class HeaderParts
+    {
+        public LitCard Card;
+        public Control Stage;          // the picture (PictureFrame), or the monitors with theirs (MonitorMap)
+        public PlayingName Name;
+        public TrimLines About;
+        public TextLink Options;
+        public FlatButton Next, Jump;  // Jump: down to the wallpapers, or back up (UpdateJump)
+        public Label Keys;
+        public string Style, Title;    // the wallpaper it shows, and its name
+        public bool HasOptions, KeysShown;
+        public string OptionsFor;      // the wallpaper the Options link is shown for (while another fades in, still the one before)
+        public Rectangle Words;        // where About and Options go
+        public Dictionary<string, string> Status;   // wallstatus.txt as the page was built
+        public List<int[]> Monitors;
+    }
+    HeaderParts head;
+    readonly ToolTip headerTip = DarkTips();   // a name or line too long to show whole, and Next's shortcut
+
+    static int HeaderTop { get { return Theme.Px(6); } }
+    // its card's height: no more than two fifths of the window, so the page under it still shows
+    int HeaderCardH() { return Math.Max(Theme.Px(112), Math.Min(Theme.Px(190), pageHost.ClientSize.Height * 2 / 5)); }
+    int HeaderH() { return HeaderTop + HeaderCardH() + Theme.Px(Space.M); }
+
+    void MakeHeader()
+    {
+        var next = Button("Next wallpaper", delegate { NextWallpaper(); });
+        next.Name = "wall:next"; next.Primary = true; next.TabIndex = 0;
+        // (as wide as the longer of its two names, so nothing moves when it changes)
+        var jump = new FlatButton(BackUp) { Name = "wall:change", OnLight = true, TabIndex = 1 };
+        int wide = jump.Width;
+        jump.Dispose();
+        jump = new FlatButton(Change) { Name = "wall:change", AccessibleName = "Change wallpaper", OnLight = true, TabIndex = 1 };
+        jump.Width = Math.Max(jump.Width, wide);
+        jump.Click += delegate
+        {
+            if (AtGrid()) { content.ScrollTo(0); return; }
+            int to = GridTop();
+            if (to < 0) return;
+            content.ScrollTo(to);
+            var box = content.Controls["styles:search"];
+            if (box != null) box.Focus();
+        };
+        var opts = new TextLink("Options", Theme.Body) { Name = "wall:options", BackColor = Color.Transparent, TabIndex = 2, Ink = Theme.Text, Visible = false };
+        // (a search or tag that hides its tile is cleared: the options open under it)
+        opts.Click += delegate
+        {
+            if (head == null || string.IsNullOrEmpty(head.OptionsFor)) return;
+            styleQuery = ""; styleTags.Clear(); stripFor = head.OptionsFor; stripOpened = true; searchIndex = null; focusNext = "strip:close"; RebuildSoon();
+        };
+        var keys = new Label { Text = "or Win+Alt+N", ForeColor = Theme.Text, Font = Theme.Small, AutoSize = true, BackColor = Color.Transparent, UseMnemonic = false };
+        Marks.Mark(keys, () => search);
+        headerTip.SetToolTip(next, "Win+Alt+N");
+        head = new HeaderParts
+        {
+            Card = new LitCard(), Next = next, Jump = jump, Options = opts, Keys = keys, Style = "", Title = "",
+            Name = new PlayingName(null, "", new Rectangle(0, 0, Theme.Px(200), Theme.Px(60))),
+            About = new TrimLines { Font = Theme.Body, ForeColor = Theme.Text, BackColor = Color.Transparent, UseMnemonic = false },
+        };
+        foreach (Control c in new Control[] { head.Name, head.About, opts, next, jump, keys }) head.Card.Controls.Add(c);
+        bar.Controls.Add(head.Card);
+    }
+    const string Change = "Change", BackUp = "Back to top";
+
+    // Made again when it's next shown (another font or scale)
+    void DropHeader()
+    {
+        if (head == null) return;
+        headerTip.RemoveAll();
+        head.Card.Dispose();
+        head = null;
+    }
+
+    // What's playing now put in it. Another wallpaper than before fades in: picture, light, name and button color
+    // together.
+    void ShowHeader(Dictionary<string, string> st, string playing)
+    {
+        if (head == null) MakeHeader();
+        var h = head;
+        // (Loopscape's own name for it, unless that's still the one before's: PlayingStyle)
+        bool named = st.ContainsKey("name") && st["name"].Length > 0 && (!st.ContainsKey("style") || st["style"] == playing || playing == "gradient" && st["style"] == "loop");
+        string title = named ? st["name"] : (playing.Length > 0 ? StyleInfo.Pretty(playing) : "Nothing yet");
+        string was = Pictures(h.Stage) + "|" + h.Title;
+        h.Status = st;
+        h.Style = playing;
+        h.HasOptions = playing.Length > 0 && playing != "rotate" && HasOptions(playing) && StyleInfo.OnDisk(playing);
+        h.Monitors = MonitorList();
+        var stage = HeaderStage(playing);
+        bool fade = Pictures(stage) + "|" + title != was && bar.Visible && h.Stage != null;
+        if (fade) { h.Card.Hold(); h.Name.Hold(); }
+        bool other = title != h.Title;
+        h.Title = title;
+        LayoutHeader(fade, stage);
+        if (other || h.Name.Text.Length == 0)
+        {
+            h.Name.Say(playing.Length > 0 ? "Playing:" : null, title);
+            headerTip.SetToolTip(h.Name, h.Name.Trimmed ? title : null);
+        }
+        if (!fade) { h.Card.Invalidate(true); return; }
+        Color accent = h.Next.Painted;
+        bool said = false;
+        FadeIn(h.Card, t =>
+        {
+            h.Card.Fade(t); h.Name.Fade(t);
+            var pic = h.Stage as PictureFrame; var map = h.Stage as MonitorMap;
+            if (pic != null) pic.Fade(t);
+            if (map != null) map.Fade(t);
+            if (t >= 0.5f && !said) { said = true; SayAbout(); }   // (as the name goes over to the new one)
+            h.Next.Tint = t < 1 && !accent.IsEmpty ? Theme.Mix(accent, Theme.Accent, t) : Color.Empty;
+            RedrawWindow(h.Card.Handle, IntPtr.Zero, IntPtr.Zero, 0x1 | 0x80 | 0x100);   // INVALIDATE | ALLCHILDREN | UPDATENOW: all of it in one go
+        });
+    }
+    // The pictures it shows, to tell whether others came on
+    static string Pictures(Control stage)
+    {
+        var map = stage as MonitorMap; var pic = stage as PictureFrame;
+        return map != null ? map.SpanWhole + "|" + string.Join("|", map.Shown) : pic != null ? pic.ImagePath + "|" + pic.Style : "";
+    }
+
+    // The picture, in the room there is for it beside the two buttons and a name
+    Control HeaderStage(string playing)
+    {
+        int w = HeaderW(), pad = Theme.Px(6), least = Theme.Px(40);
+        int room = Math.Max(least, w - pad - 2 * Theme.Px(Space.M) - head.Next.Width - Theme.Px(Space.S) - head.Jump.Width);
+        return Stage(playing, head.Monitors, Math.Min(room, Math.Max(least, w * 11 / 20)), HeaderCardH() - 2 * pad);
+    }
+    int HeaderW() { return Math.Max(Theme.Px(480), pageHost.ClientSize.Width - 2 * Theme.Px(32)); }   // (the page's width: RebuildPage)
+
+    // Everything in its place, for the window's size now and what's playing. fade: what changes is held as it was drawn,
+    // to fade from. stage: its picture, when it's made already (HeaderStage).
+    void LayoutHeader(bool fade, Control stage = null)
+    {
+        if (head == null) return;
+        var h = head;
+        int pad = Theme.Px(6), gap = Theme.Px(Space.M), w = HeaderW(), ch = HeaderCardH();
+        bar.SuspendLayout(); h.Card.SuspendLayout();
+        bar.Bounds = new Rectangle(0, 0, pageHost.ClientSize.Width, HeaderH());
+        h.Card.Bounds = new Rectangle(Theme.Px(32), HeaderTop, w, ch);
+
+        // the picture, in the middle of the height (monitors side by side are low and wide)
+        PutStage(stage ?? HeaderStage(h.Style), fade);
+        h.Stage.Location = new Point(pad, pad + (ch - 2 * pad - h.Stage.Height) / 2);
+        var map = h.Stage as MonitorMap; var pic = h.Stage as PictureFrame;
+        var lit = map != null ? map.Union : new Rectangle(Point.Empty, h.Stage.Size);
+        lit.Offset(h.Stage.Location);
+        h.Card.Picture = lit;
+        h.Card.ImagePath = map != null ? map.Shown.FirstOrDefault() : pic.ImagePath;
+        h.Card.Style = map != null ? h.Style : pic.Style;
+
+        // beside it, from the bottom: the buttons, the lines about it, and its name in all the space over them
+        int tx = h.Stage.Right + gap, tw = w - gap - tx;
+        h.Next.Location = new Point(tx, ch - pad - h.Next.Height);
+        h.Jump.Location = new Point(h.Next.Right + Theme.Px(Space.S), h.Next.Top);
+        h.Keys.Location = new Point(h.Jump.Right + gap, h.Next.Top + (h.Next.Height - h.Keys.PreferredHeight) / 2);
+        h.Keys.Visible = h.KeysShown = h.Keys.Left + h.Keys.PreferredWidth <= tx + tw;   // (no room for it: it's Next's tooltip)
+        int line = TrimLines.Measure("Ag", h.About.Font).Height, lines = AboutLines().Count;
+        int bottom = h.Next.Top - gap, high = lines * line;
+        // (a low window: the name keeps its room, the lines go)
+        if (bottom - high - pad < Theme.Px(44)) high = 0;
+        bool same = h.Words.Height == high;
+        h.Words = new Rectangle(tx, bottom - high, tw, high);
+        if (!fade || !same) SayAbout();
+        int top = pad + Theme.Px(2);
+        h.Name.Bounds = new Rectangle(tx, top, tw, Math.Max(Theme.Px(20), (high > 0 ? h.Words.Top - Theme.Px(Space.S) : bottom) - top));
+        if (h.Name.Text.Length > 0) headerTip.SetToolTip(h.Name, h.Name.Trimmed ? h.Title : null);
+        h.Card.ResumeLayout(); bar.ResumeLayout();
+        UpdateJump();
+    }
+
+    // The picture's control. The one there shows what the fresh one would (it can fade to it), unless it's of the other kind.
+    void PutStage(Control fresh, bool fade)
+    {
+        var size = fresh.Size;
+        var pic = head.Stage as PictureFrame; var map = head.Stage as MonitorMap;
+        var toPic = fresh as PictureFrame; var toMap = fresh as MonitorMap;
+        if (pic != null && toPic != null)
+        {
+            if (fade) pic.Hold();
+            pic.ImagePath = toPic.ImagePath; pic.Style = toPic.Style;
+            fresh.Dispose();
+        }
+        else if (map != null && toMap != null)
+        {
+            if (fade) map.Hold();
+            map.Monitors = toMap.Monitors; map.Styles = toMap.Styles; map.Pictures = toMap.Pictures; map.SpanPicture = toMap.SpanPicture; map.SpanWhole = toMap.SpanWhole;
+            map.AccessibleName = toMap.AccessibleName;
+            fresh.Dispose();
+        }
+        else
+        {
+            if (head.Stage != null) head.Stage.Dispose();
+            head.Stage = fresh;
+            head.Card.Controls.Add(fresh);
+        }
+        head.Stage.Size = size;
+        head.Stage.Invalidate();
+    }
+
+    // Under the name: its tags; then why it's on, what's next and what Loopscape is doing
+    List<string> AboutLines()
+    {
+        var st = head.Status; string playing = head.Style;
+        var tags = new List<string>(); var more = new List<string>();
+        // (not "downloaded", a filter for the grid; "wide" says it once, as the wide version when that's what shows)
+        if (playing.Length > 0 && playing != "rotate") tags.AddRange(StyleTags(playing).Where(g => g != "downloaded" && !(stageWide && g == "wide")));
+        if (stageWide) tags.Add("wide version");
+        // "One wallpaper" isn't shown: the Playlist row below says whether it changes
+        if (st.ContainsKey("reason") && st["reason"].Length > 0 && st["reason"] != "One style" && st["reason"] != "One wallpaper") more.Add(st["reason"]);
+        if (st.ContainsKey("next") && st["next"].Length > 0) more.Add(st["next"]);
+        if (st.ContainsKey("state") && st["state"].Length > 0) more.Add(st["state"]);
+        if (loopscapeAway) more.Add("Loopscape isn't running");
+        return new[] { tags, more }.Where(l => l.Count > 0).Select(l => string.Join(" \u00B7 ", l.ToArray())).ToList();
+    }
+    // Those lines, and the wallpaper's Options after the first
+    void SayAbout()
+    {
+        var h = head;
+        if (h == null) return;
+        var r = h.Words;
+        bool options = h.HasOptions && r.Height > 0;
+        int link = options ? h.Options.Width + Theme.Px(Space.S) : 0;
+        string text = string.Join("\n", AboutLines().ToArray());
+        if (h.About.Text != text) h.About.Text = text;
+        h.About.FirstRoom = Math.Max(0, r.Width - link);
+        h.About.Bounds = r;
+        h.About.Visible = r.Height > 0;
+        h.Options.Visible = options;
+        h.OptionsFor = options ? h.Style : null;
+        h.Options.AccessibleName = "Options for " + h.Title;
+        if (options)
+        {
+            string first = text.Split('\n')[0];
+            int used = first.Length == 0 ? 0 : Math.Min(h.About.FirstRoom, TrimLines.Measure(first, h.About.Font).Width + Theme.Px(Space.S));
+            int line = TrimLines.Measure("Ag", h.About.Font).Height;
+            h.Options.Location = new Point(r.X + used, r.Y + (line - h.Options.Height) / 2);
+            h.Options.BringToFront();
+        }
+        headerTip.SetToolTip(h.About, h.About.Trimmed ? text : null);
+        h.About.Invalidate();
+    }
+
+    // ---- its second button: down to the wallpapers, or once they're in view, back up ----
+    int GridTop()
+    {
+        var grid = content.Controls["styles:head"];
+        return grid == null ? -1 : Math.Max(0, Math.Min(content.Range, TopOnPage(grid) - Theme.Px(Space.S)));
+    }
+    // (a page that hardly scrolls, as with few wallpapers found, has no way down to offer a way back from)
+    bool AtGrid() { int to = GridTop(); return to >= Theme.Px(24) && content.Offset >= to - Theme.Px(4); }
+    void UpdateJump()
+    {
+        if (head == null || bar == null || !bar.Visible || content == null || content.IsDisposed) return;
+        string text = AtGrid() ? BackUp : Change;
+        if (head.Jump.Text == text) return;
+        head.Jump.Text = text;
+        head.Jump.AccessibleName = text == BackUp ? text : "Change wallpaper";
+        MarkHeader();
+        head.Jump.Invalidate();
+    }
+
+    // ---- the search: the header's words count as the Wallpaper page's, and are marked in it ----
+    void ReadHeader(List<string> into)
+    {
+        // (on another page it still has what played when it was last seen)
+        if (head == null || page != "Wallpaper") { var st = Files.ReadPairs(StatusFile); ShowHeader(st, PlayingStyle(st)); }
+        // (not its name, which its tile on the page has too; "Change" also while it's "Back to top", or the count would
+        // change with the scrolling)
+        into.Add(head.Next.Text); into.Add(Change);
+        if (head.KeysShown) into.Add(head.Keys.Text);
+        if (head.Words.Height == 0) return;
+        into.AddRange(AboutLines());
+        if (head.HasOptions) into.Add(head.Options.Text);
+    }
+    void MarkHeader()
+    {
+        if (head == null) return;
+        foreach (var b in new[] { head.Next, head.Jump })
+        {
+            string mark = Marks.Has(b.Text, search) ? search : null;
+            if (b.Mark != mark) { b.Mark = mark; b.Invalidate(); }
+        }
+        if (head.About.Mark == search) return;
+        head.About.Mark = head.Options.Mark = search;
+        head.About.Invalidate(); head.Options.Invalidate(); head.Keys.Invalidate();
+    }
+
+    // What's playing as a picture, in at most this much room: with more than one monitor, laid out as they are and
+    // showing what each plays (extended: the one picture over them all, its wide version when there is one); else the
+    // picture alone, 16:9 or narrower. stageWide: the wide version is shown.
+    bool stageWide;
+    Control Stage(string playing, List<int[]> monitors, int maxW, int maxH)
+    {
+        stageWide = false;
+        if (monitors.Count > 1 && playing.Length > 0)
+        {
+            int l = monitors.Min(m => m[0]), t = monitors.Min(m => m[1]), r = monitors.Max(m => m[0] + m[2]), b = monitors.Max(m => m[1] + m[3]);
+            float f = Math.Min(maxW / (float)(r - l), maxH / (float)(b - t));
+            var size = new Size((int)((r - l) * f), (int)((b - t) * f));
+            // (too small to tell them apart in a narrow window: the picture alone)
+            if (size.Height >= Theme.Px(64))
+            {
+                var map = new MonitorMap { Stage = true, Monitors = monitors, TabStop = false, Size = size, AccessibleRole = AccessibleRole.Graphic };
+                string still = playing == "rotate" ? "" : playing;
+                // (a wallpaper with no still on this PC: its preview's first frame)
+                Func<string, string> picture = s => { string p = StillOf(s); if (!File.Exists(p)) map.Styles[p] = s; return p; };
+                if (Spanning(ini))
+                {
+                    string pano = still.Length == 0 ? null : PanoramaStill(still, r - l, b - t);
+                    stageWide = pano != null;
+                    map.SpanWhole = ShownWholeEach(still, pano);
+                    map.SpanPicture = still.Length == 0 ? null : (pano ?? picture(still));
+                    map.AccessibleName = "Wallpaper over " + monitors.Count + " monitors";
+                }
+                else
+                {
+                    map.Pictures = ShownOnMonitors(monitors.Count, still).Select(v => string.IsNullOrEmpty(v) ? null : picture(v)).ToArray();
+                    map.AccessibleName = "Wallpaper on " + monitors.Count + " monitors";
+                }
+                return map;
+            }
+        }
+        return new PictureFrame
+        {
+            Large = true, ImagePath = playing.Length > 0 ? StillOf(playing) : null, Style = playing.Length > 0 ? playing : null,
+            Size = new Size(Math.Min(maxW, maxH * 16 / 9), maxH), AccessibleName = "Wallpaper", AccessibleRole = AccessibleRole.Graphic,
+        };
+    }
+
+    // Lines of text, each ending in "..." when it's too long
+    class TrimLines : Label
+    {
+        const TextFormatFlags Flags = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
+        // (without EndEllipsis, which would measure it cut to "x...")
+        public static Size Measure(string text, Font font) { return Theme.Measure(text, font, Flags); }
+        public string Mark;      // a search: marked (Marks)
+        public int FirstRoom;    // the first line's width (something goes after it)
+        string[] Lines { get { return Text.Split('\n'); } }
+        int Room(int i) { return i == 0 ? FirstRoom : Width; }
+        public bool Trimmed { get { return Lines.Where((l, i) => Measure(l, Font).Width > Room(i)).Any(); } }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            int h = Measure("Ag", Font).Height;
+            var lines = Lines;
+            for (int i = 0; i < lines.Length; i++)
+            {
+                var r = new Rectangle(0, i * h, Room(i), h);
+                TextRenderer.DrawText(e.Graphics, lines[i], Font, r, ForeColor, Flags | TextFormatFlags.EndEllipsis);
+                Marks.Draw(e.Graphics, lines[i], Mark, Font, r, Flags | TextFormatFlags.EndEllipsis);
+            }
+        }
+    }
+
     // A card with a picture on it that shines: each part of the picture lights the card around it, less the farther
     // away. Drawn once and kept with the card (CardPanel), until the picture or the size changes.
     class LitCard : CardPanel
     {
         public string ImagePath, Style;   // as PictureFrame's
         public Rectangle Picture;         // where it is on the card
+        protected override string LightKey { get { return Picture.ToString(); } }
 
         protected override Image Light
         {
@@ -134,7 +507,7 @@ partial class SettingsForm
         const float LeadSize = 0.62f;                         // "Playing:", of the name's size
         const float Cap = 0.7f, Gap = 0.42f, LineStep = 1.06f, Tail = 0.24f;   // of the size: a capital, the space under "Playing:", line to line, a "g" below its line
         const int MostLines = 4;
-        readonly string lead, name;
+        string lead, name;
         readonly FontFamily family; readonly FontStyle style;
         List<string> lines;
         float size;
@@ -147,13 +520,42 @@ partial class SettingsForm
             SetStyle(ControlStyles.Selectable, false);
             BackColor = Color.Transparent;
             TabStop = false;
-            this.lead = lead; this.name = name;
             family = BigName.FontFamily; style = BigName.Style;
             Bounds = bounds;
             AccessibleRole = AccessibleRole.StaticText;
+            Say(lead, name);
+        }
+
+        // (changed while it shows, it fades: Hold first, then Fade. "Playing:" stays where the new name leaves it.)
+        Fading fade;
+        public void Hold() { Fading.Hold(ref fade, cache); }
+        public void Fade(float t) { Fading.Fade(ref fade, t); }
+        public void Say(string newLead, string newName)
+        {
+            float oldSize = size; int oldLines = lines == null ? 0 : lines.Count; bool leadStays = lead != null && newLead == lead;
+            lead = newLead; name = newName;
             Text = AccessibleName = lead == null ? name : lead + " " + name;
+            Refit();
+            if (fade != null)
+            {
+                fade.Through = true;
+                fade.Same = leadStays && size == oldSize && lines.Count == oldLines ? (int)((Height - size * High(lines.Count)) / 2 + size * LeadSize * (Cap + Tail)) : 0;
+            }
+            Invalidate();
+        }
+
+        void Refit()
+        {
+            Trimmed = false;
             Fit();
             wide.Clear();
+            if (cache != null) { cache.Dispose(); cache = null; }
+        }
+        // (the window's size changed)
+        protected override void OnSizeChanged(EventArgs e)
+        {
+            base.OnSizeChanged(e);
+            if (name != null) { Refit(); Invalidate(); }
         }
 
         float High(int n) { return (lead == null ? 0 : LeadSize * Cap + Gap) + Cap + (n - 1) * LineStep + Tail; }   // n lines' height, of the size
@@ -268,11 +670,12 @@ partial class SettingsForm
                             using (var p = Letters(lines[i], size, y + size * (Cap + i * LineStep), family, style)) g.FillPath(b, p);
                 }
             }
-            e.Graphics.DrawImageUnscaled(cache, 0, 0);
+            e.Graphics.DrawImageUnscaled(fade != null ? fade.Show(cache) : cache, 0, 0);
         }
         protected override void Dispose(bool disposing)
         {
             if (disposing && cache != null) { cache.Dispose(); cache = null; }
+            if (disposing) Fading.Fade(ref fade, 1);
             base.Dispose(disposing);
         }
     }

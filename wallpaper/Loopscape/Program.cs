@@ -46,9 +46,13 @@ static partial class Loopscape
 
     // ---------------- Quitting (tray, or "Loopscape.exe --quit" from the installer / uninstaller) ----------------
     const string QuitEventName = "Local\\LoopscapeQuit";
+    static EventWaitHandle quittingNow;
     static void Quit(string why)
     {
         Log("quit: " + why);
+        // there while this copy stops: a window opened meanwhile waits for it to go, then starts Loopscape again
+        // (LoopscapeSettings.cs StartWallpaper)
+        try { quittingNow = new EventWaitHandle(true, EventResetMode.ManualReset, "Local\\LoopscapeQuitting"); } catch { }
         try { if (tray != null) tray.Visible = false; } catch { }
         // Quit runs on the tray or quit-watch thread while the main loop keeps going: without the flag, the loop could
         // see mpv gone and start a new one before Exit, which would then play on with nobody to stop it

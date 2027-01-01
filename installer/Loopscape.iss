@@ -12,7 +12,7 @@
 ;                                              Rainmeter's installer, stay in the program folder (widgets, redist)
 ;                                              for the settings window's Get widgets
 ;   HKCU\...\CurrentVersion\Run "Loopscape" only with "Start with Windows" (also a tray menu toggle)
-;   Start menu: "Loopscape" and "Loopscape settings" (removed by the uninstaller)
+;   Start menu: "Loopscape" (removed by the uninstaller)
 ;   Settings > Apps entry with an uninstaller
 
 #ifndef AppVersion
@@ -139,12 +139,11 @@ Source: "{#Stage}\skin\*"; DestDir: "{app}\widgets"; Flags: ignoreversion recurs
 Source: "{#Stage}\redist\Rainmeter-setup.exe"; DestDir: "{app}\redist"; Flags: ignoreversion
 #endif
 
-; Start menu (this user's, as setup is per-user). "Loopscape" starts the wallpaper after it was quit from the tray; it
-; does nothing while Loopscape is already running (one copy per Windows session), so the settings window has its own
-; item. The update installer adds them too, for installs from before 1.3.0.
+; Start menu (this user's, as setup is per-user). "Loopscape" opens the window, which starts the wallpaper too when it
+; isn't running (wallpaper\Settings\LoopscapeSettings.cs StartWallpaper). The update installer adds it too, for installs
+; from before 1.3.0.
 [Icons]
-Name: "{autoprograms}\Loopscape"; Filename: "{app}\Loopscape.exe"; Comment: "Start the Loopscape wallpaper"
-Name: "{autoprograms}\Loopscape settings"; Filename: "{app}\LoopscapeSettings.exe"; Comment: "Change Loopscape's wallpaper, colors and widgets"
+Name: "{autoprograms}\Loopscape"; Filename: "{app}\LoopscapeSettings.exe"; Comment: "Animated wallpapers, colors and widgets"
 
 [UninstallDelete]
 ; files the program writes next to itself
@@ -572,6 +571,8 @@ var
 begin
   if CurStep <> ssPostInstall then Exit;
   UpgradeDone := True;   // the files are in place; this step starts Loopscape and Rainmeter itself
+  // versions 1.3.0 to 1.5.1 had a second Start menu item, for the window
+  DeleteFile(ExpandConstant('{autoprograms}\Loopscape settings.lnk'));
   // Loopscape.ini and Settings.inc kept from an older version: add the settings this version introduced, keeping
   // the user's values (wallpaper\Loopscape\DefaultSettings.cs; the same code runs when Loopscape starts)
   Exec(ExpandConstant('{app}\Loopscape.exe'), '--merge-settings', '', SW_HIDE, ewWaitUntilTerminated, rc);

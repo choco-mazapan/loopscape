@@ -328,7 +328,11 @@ partial class SettingsForm
             if (c.SelectedIndex < 0) return;
             string v = values[c.SelectedIndex];
             if (v == cur) return;
-            if (v == "off") Set("panel", "WallpaperMode", keep);
+            if (v == "off")
+            {
+                string on = PlayingStyle();   // (another may have come on since: ShowPlaying)
+                Set("panel", "WallpaperMode", on.Length > 0 && on != "rotate" ? on : keep);
+            }
             else PlayPlaylist(int.Parse(v));
             RebuildSoon();
         };

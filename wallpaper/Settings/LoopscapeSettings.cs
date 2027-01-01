@@ -12,8 +12,12 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows.Forms;
 
-// LoopscapeSettings.exe: Loopscape's settings window. The tray icon, its menu and each widget's "Settings..." open it
-// (Loopscape.exe starts it: SettingsPipe.cs OpenSettingsWindow). It replaces the old Rainmeter settings window and holds
+[assembly: System.Reflection.AssemblyTitle("Loopscape")]   // (its name in Task Manager and on the taskbar)
+[assembly: System.Reflection.AssemblyProduct("Loopscape")]
+
+// LoopscapeSettings.exe: Loopscape's window. The Start menu's "Loopscape", the tray icon, its menu and each widget's
+// "Settings..." open it (from the tray, Loopscape.exe starts it: SettingsPipe.cs OpenSettingsWindow). Opening it starts
+// the wallpaper (Loopscape.exe) too when that isn't running. It replaces the old Rainmeter settings window and holds
 // every setting: the wallpaper (any style on this PC, including your own, like the postcards), its colors, the
 // rotation, the live styles, the widgets and how they look, profiles, and updates.
 // It reads the settings files itself and sends each change to Loopscape (LoopscapeLink, Link.cs), which saves it and
@@ -26,9 +30,44 @@ static class LoopscapeSettings
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
 
+    // Starts the wallpaper, Loopscape.exe beside this program, unless it runs in this Windows session already. It takes
+    // a second or two before it answers (Link.cs Connect waits for it).
+    static void StartWallpaper()
+    {
+        try
+        {
+            // one quitting right now (Program.cs Quit) is let go first, for up to 10 s: a new one can't start beside it
+            for (int i = 0; WallpaperHolds("Local\\LoopscapeLauncher"); i++)
+            {
+                EventWaitHandle quitting;
+                if (i == 100) return;
+                if (!EventWaitHandle.TryOpenExisting("Local\\LoopscapeQuitting", out quitting))
+                {
+                    if (WallpaperHolds("Local\\LoopscapeLauncher")) return;   // running, and not quitting
+                    break;                                                  // (gone since)
+                }
+                quitting.Dispose();
+                Thread.Sleep(100);
+            }
+            string exe = Path.Combine(Files.ExeDir, "Loopscape.exe");
+            if (File.Exists(exe)) using (Process.Start(exe)) { }
+        }
+        catch { }   // (the window says it isn't running)
+    }
+    // (Loopscape.exe holds this mutex while it runs: Program.cs Main)
+    static bool WallpaperHolds(string mutex)
+    {
+        Mutex m;
+        if (!Mutex.TryOpenExisting(mutex, out m)) return false;
+        m.Dispose();
+        return true;
+    }
+
     [STAThread]
     static void Main(string[] args)
     {
+        // before the check for an open window: it may still be open from before the wallpaper was quit
+        StartWallpaper();
         bool first;
         using (var one = new Mutex(true, "Local\\LoopscapeSettingsWindow", out first))
         {
@@ -301,8 +340,7 @@ partial class SettingsForm : Form
             if (Moved != null) Moved();
         }
         public event Action Moved;   // the page moved (the scroll bar follows at once)
-        public int StickyAfter = -1;   // the Wallpaper page: scrolled past this, its pinned header shows (UpdateSticky)
-        public string[] StickyInfo;    // and what it shows: name, picture, wallpaper
+        public bool UnderHeader;   // the Wallpaper page's: it starts under the header (PinnedHeader.cs)
         protected override Point ScrollToControl(Control c) { return DisplayRectangle.Location; }   // no jump when a control takes focus
         public int Offset { get { return -AutoScrollPosition.Y; } }
         public int Range { get { return Math.Max(0, DisplayRectangle.Height - ClientSize.Height); } }
@@ -426,7 +464,7 @@ partial class SettingsForm : Form
         if (startPage == "Options") startPage = widgets ? "Time & Weather" : "Window";   // (split up since)
         if (startPage == "Clock and weather") startPage = "Time & Weather";   // (its name before)
         if (startPage != null && Array.IndexOf(Pages, startPage) >= 0) page = startPage;
-        Text = "Loopscape settings";
+        Text = "Loopscape";
         Theme.DarkTitle(this);
         // shown only once every part has been drawn: the page draws first and takes a moment (its pictures), and the
         // sidebar, title strip and status line were white boxes until their turn came
@@ -472,17 +510,16 @@ partial class SettingsForm : Form
         pageHost.Dock = DockStyle.Fill;
         pageHost.BackColor = Theme.Back;
         pageHost.Controls.Add(slimBar);
-        sticky = new StickyBar { BackColor = Theme.Back, Visible = false, Wheel = d => content.Wheel(d) };
-        pageHost.Controls.Add(sticky);
-        Thumbs.Also = sticky;
-        slimBar.Changed += UpdateSticky;
+        bar = new HeaderBar { BackColor = Theme.Back, Visible = false, TabIndex = 0, Wheel = d => content.Wheel(d) };
+        pageHost.Controls.Add(bar);
+        Thumbs.Also = bar;
+        slimBar.Changed += UpdateJump;
         pageHost.Controls.Add(content);
         Action fit = () =>
         {
-            foreach (Control c in pageHost.Controls) if (c is ScrollBox) c.Bounds = PageBounds();
-            slimBar.Bounds = new Rectangle(pageHost.ClientSize.Width - Theme.Px(14), 0, Theme.Px(14), pageHost.ClientSize.Height);
-            slimBar.BringToFront();
-            stickyFor = null; UpdateSticky();   // (made again at the new width)
+            foreach (Control c in pageHost.Controls) { var b = c as ScrollBox; if (b != null) b.Bounds = PageBounds(b.UnderHeader); }
+            PlaceSlimBar();
+            LayoutHeader(false);
         };
         pageHost.Resize += delegate { fit(); };
         fit();
@@ -521,7 +558,7 @@ partial class SettingsForm : Form
         EventHandler displays = (s, e) => { try { if (IsHandleCreated && !IsDisposed) BeginInvoke((MethodInvoker)MonitorsChangedSoon); } catch (InvalidOperationException) { } };
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += displays;
         FormClosed += delegate { Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= displays; };
-        poll.Interval = 1000;
+        poll.Interval = PollMs;
         poll.Tick += delegate { Poll(); };
         poll.Start();
         // the page is laid out again once the size settles (not for each step of dragging the window's edge)
@@ -539,6 +576,7 @@ partial class SettingsForm : Form
             SaveSpeeds(); if (saveCityNow != null) saveCityNow();
             poll.Stop();
             Hide();
+            link.Leaving();
             if (link.Idle) { drained = true; link.Close(1000); return; }
             e.Cancel = true;
             int since = Environment.TickCount;
@@ -621,7 +659,6 @@ partial class SettingsForm : Form
     }
 
     [DllImport("user32.dll")] static extern bool RedrawWindow(IntPtr hwnd, IntPtr rect, IntPtr region, uint flags);
-    [DllImport("user32.dll")] static extern bool RedrawWindow(IntPtr hwnd, ref RECT rect, IntPtr region, uint flags);
     [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr hwnd, int msg, IntPtr wParam, string lParam);
 
@@ -729,7 +766,13 @@ partial class SettingsForm : Form
             now[p] = p != Files.Styles ? Files.Stamp(p) : Directory.Exists(p) ? Directory.GetLastWriteTimeUtc(p).Ticks : 0;
         return now;
     }
-    bool RememberStamps() { return RememberStamps(ReadStamps()); }
+    // (what's playing is left for Poll to see: the settings just saved don't show it)
+    void RememberStamps()
+    {
+        var now = ReadStamps();
+        if (stamps.Count > 0) { now.Remove(StatusFile); now.Remove(ScreensFile); }
+        RememberStamps(now);
+    }
     bool RememberStamps(Dictionary<string, long> now)
     {
         bool changed = false;
@@ -750,7 +793,7 @@ partial class SettingsForm : Form
     int accentTries;
     void UpdateAccent(Dictionary<string, long> now, bool force)
     {
-        string sig = now[Path.Combine(Files.State, "wallstatus.txt")] + "|" + now[Files.Inc] + "|" + now[Files.Wall] + "|" + now[Files.Ini] + "|" +
+        string sig = now[StatusFile] + "|" + now[ScreensFile] + "|" + now[Files.Inc] + "|" + now[Files.Wall] + "|" + now[Files.Ini] + "|" +
                      now[Path.Combine(Files.Colors, "colors.txt")];
         if (!force && sig == accentStamps && (accentStill == null || Files.Stamp(accentStill) == accentStillStamp)) return;
         string style = PlayingStyle(), still = style.Length > 0 ? StillOf(style) : null;
@@ -773,10 +816,36 @@ partial class SettingsForm : Form
     }
 
     // Something changed the files (the tray menu, Loopscape, a widget): show it
+    long colorsStamp;
     void Poll()
     {
         if (!Visible || WindowState == FormWindowState.Minimized) return;
         var now = ReadStamps();
+        var changed = now.Keys.Where(p => !stamps.ContainsKey(p) || stamps[p] != now[p]).ToList();
+        bool onlyPlaying = changed.Count > 0 && changed.All(p => p == StatusFile || p == ScreensFile);
+        if (onlyPlaying && PictureComing()) { PollEvery(30); return; }
+        if (expecting && unchecked((uint)(Environment.TickCount - expectedAt)) > 8000) expecting = false;
+        PollEvery(expecting ? 100 : PollMs);
+        // color previews made again (after a style's own picture): the tiles look at their files as they paint
+        long colors = 0;
+        try { colors = Directory.GetLastWriteTimeUtc(Files.Colors).Ticks; } catch { }
+        if (colors != colorsStamp)
+        {
+            if (colorsStamp != 0)
+            {
+                content.Invalidate(true);
+                // the one playing has its picture in its chosen colors only now: for the header and the accent too
+                string playing = PlayingStyle();
+                if (playing.Length > 0 && StillOf(playing) != accentStill)
+                {
+                    accentStamps = null;
+                    pageStamp++;
+                    if (page == "Wallpaper") RebuildSoon();
+                }
+            }
+            colorsStamp = colors;
+        }
+        if (changed.Contains(StatusFile)) panoramaSeen.Clear();   // (a panorama's picture may have been made: "pictures=")
         UpdateAccent(now, false);   // (also while typing or in a menu: it only repaints)
         // Loopscape started since a command found it away: said no longer (looked at every few seconds)
         if (loopscapeAway && ++awayChecks % 3 == 0 && LoopscapeLink.LoopscapeRunning())
@@ -791,6 +860,14 @@ partial class SettingsForm : Form
         if (monitorsNow) { monitorsDirty = false; Reload(); Rebuild(); return; }
         var f = ActiveControl as ComboBox;
         if (f != null && f.DroppedDown) return;
+        // only another wallpaper, or when the next one comes: changed on the page as it is
+        if (onlyPlaying && page == "Wallpaper" && ShowPlaying())
+        {
+            RememberStamps(now);
+            pageStamp++;   // (kept pages show the one before)
+            searchIndex = null;
+            return;
+        }
         // (typing in the page: later, as laying it out again would take the box away; the sidebar's search box
         // stays put, so it doesn't hold changes up)
         if (ActiveControl is TextBox && content.ContainsFocus) return;
@@ -986,7 +1063,10 @@ partial class SettingsForm : Form
         {
             using (var b = new SolidBrush(Theme.Card)) e.Graphics.FillRectangle(b, e.Bounds);
             using (var p = new Pen(Theme.Stroke)) e.Graphics.DrawRectangle(p, 0, 0, e.Bounds.Width - 1, e.Bounds.Height - 1);
-            TextRenderer.DrawText(e.Graphics, e.ToolTipText, Theme.Body, e.Bounds, Theme.Text,
+            // (more than one line: from the left, in the space the size above leaves around them)
+            if (e.ToolTipText.Contains("\n"))
+                TextRenderer.DrawText(e.Graphics, e.ToolTipText, Theme.Body, new Point(Theme.Px(8), Theme.Px(5)), Theme.Text, TextFormatFlags.NoPrefix);
+            else TextRenderer.DrawText(e.Graphics, e.ToolTipText, Theme.Body, e.Bounds, Theme.Text,
                                   TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
         };
         return t;
@@ -1325,7 +1405,7 @@ partial class SettingsForm : Form
                 y = Theme.Px(2);
                 groupStarted = false;
                 var texts = new List<string>();
-                try { BuildPage(p); ReadWords(scratch, texts); }
+                try { BuildPage(p); ReadWords(scratch, texts); if (p == "Wallpaper") ReadHeader(texts); }
                 catch { }
                 finally { DisposeAll(scratch); }
                 index[p] = texts;
@@ -1443,8 +1523,8 @@ partial class SettingsForm : Form
         if (found.Count == 0) return;
         var c = found.OrderBy(TopOnPage).ElementAt(Math.Min(n, found.Count - 1));
         int top = TopOnPage(c), seen = -content.AutoScrollPosition.Y;
-        if (top >= seen + StickyCover() && top + c.Height <= seen + content.ClientSize.Height) return;
-        content.AutoScrollPosition = new Point(0, Math.Max(0, top - Theme.Px(80) - StickyCover()));
+        if (top >= seen && top + c.Height <= seen + content.ClientSize.Height) return;
+        content.AutoScrollPosition = new Point(0, Math.Max(0, top - Theme.Px(80)));
     }
 
     // Enter in the search box: the next page with a match (or, with matches on this page only, its first one)
@@ -1590,11 +1670,22 @@ partial class SettingsForm : Form
 
     // A page's box: the frame's size and a scroll bar's width more, so Windows' bar is out of sight (the slim one
     // goes over that edge)
-    Rectangle PageBounds() { return new Rectangle(0, 0, pageHost.ClientSize.Width + SystemInformation.VerticalScrollBarWidth, pageHost.ClientSize.Height); }
+    // (under: below the Wallpaper page's header)
+    Rectangle PageBounds(bool under)
+    {
+        int top = under ? HeaderH() : 0;
+        return new Rectangle(0, top, pageHost.ClientSize.Width + SystemInformation.VerticalScrollBarWidth, Math.Max(0, pageHost.ClientSize.Height - top));
+    }
+    void PlaceSlimBar()
+    {
+        slimBar.Bounds = new Rectangle(pageHost.ClientSize.Width - Theme.Px(14), content.Top, Theme.Px(14), content.Height);
+        slimBar.BringToFront();
+    }
     // A new box to build a page in, unseen until it's done (Rebuild shows it)
     ScrollBox NewPageBox()
     {
-        var b = new ScrollBox { BackColor = Theme.Back, Bounds = PageBounds(), Visible = false };
+        bool under = page == "Wallpaper";
+        var b = new ScrollBox { BackColor = Theme.Back, UnderHeader = under, Bounds = PageBounds(under), Visible = false, TabIndex = 1 };   // (after the header's buttons)
         Theme.DarkScrollBars(b);
         pageHost.Controls.Add(b);
         return b;
@@ -1608,14 +1699,16 @@ partial class SettingsForm : Form
         {
             content.Visible = true;
             content.BringToFront();
-            slimBar.BringToFront();
+            bar.Visible = content.UnderHeader && head != null;
+            if (bar.Visible) bar.BringToFront();   // (over the page being left, still up)
+            PlaceSlimBar();
             slimBar.Follow(content);
             Thumbs.Owner = Previews.Owner = content;
             if (!was.IsDisposed) was.Visible = false;
         }
         if (retiring != null && retiring != content) RetireBox(retiring);
         retiring = null;
-        UpdateSticky();
+        UpdateJump();
     }
     // A box no longer shown, freed once the click or tick that replaced it is over (it may be one of its own controls')
     void RetireBox(ScrollBox b)
@@ -1698,6 +1791,7 @@ partial class SettingsForm : Form
         NoMnemonics(content);   // names may hold "&" (Sun & moon, a profile's name): shown as it is
         found.Clear();
         if (search.Length > 0) MarkFound(content);
+        MarkHeader();
         content.ResumeLayout(true);
         // shown under the old box (still on top till Rebuild swaps them), so it can take the old one's scroll
         content.Visible = true;
@@ -2197,87 +2291,22 @@ partial class SettingsForm : Form
     {
         string mode = WallMode();
         string playing = st.ContainsKey("style") ? st["style"] : (mode == "rotate" ? "" : mode);
+        // (as a fade starts Loopscape says what's coming on each monitor, the main one first; the rest once it's over)
+        if (Files.Stamp(ScreensFile) > Files.Stamp(StatusFile))
+        {
+            string v;
+            if (Files.ReadPairs(ScreensFile).TryGetValue("screens", out v) && v.Split(',')[0].Length > 0) playing = v.Split(',')[0];
+        }
         return playing == "loop" ? "gradient" : playing;   // Loopscape reports the gradient by its file name (loop.mp4)
     }
 
     void BuildWallpaper()
     {
-        PageTitle("Wallpaper");
-        var st = Files.ReadPairs(Path.Combine(Files.State, "wallstatus.txt"));
+        var st = Files.ReadPairs(StatusFile);
         string mode = WallMode();
         string playing = PlayingStyle(st);
-
-        // ---- what's playing: a big preview (over the monitors as Loopscape plays it), its name, Next ----
-        int pad = Theme.Px(6), inner = Theme.Px(Space.L);
-        var card = new CardPanel { Location = new Point(x0, y), Width = width };
-        var stage = Stage(playing, width - 2 * pad);
-        stage.Location = new Point(pad, pad);
-        card.Controls.Add(stage);
-        string name = st.ContainsKey("name") && st["name"].Length > 0 ? st["name"] : (playing.Length > 0 ? StyleInfo.Pretty(playing) : "Nothing yet");
-        int top = stage.Bottom + Theme.Px(Space.M), tx = inner;
-
-        // Next on the right of the name; the shortcut under it
-        var next = Button("Next wallpaper", delegate { Command("next", false, "Loopscape isn't running"); });
-        next.Primary = true;
-        next.Location = new Point(card.Width - inner - next.Width, top);
-        var keys = new Label { Text = "or Win+Alt+N", ForeColor = Theme.Sub, Font = Theme.Small, AutoSize = true, BackColor = Color.Transparent };
-        keys.Location = new Point(next.Right - keys.PreferredWidth, next.Bottom + Theme.Px(Space.XS));
-        int textW = next.Left - tx - Theme.Px(Space.L);
-        // (a long name in a wide font, Retro's Doto, wraps onto a second line rather than running into Next)
-        var nm = new Label { Text = name, Font = BigName, ForeColor = Theme.Text, AutoSize = true, MaximumSize = new Size(textW, 0), Location = new Point(tx, top), BackColor = Color.Transparent };
-        int nameH = nm.GetPreferredSize(new Size(textW, 0)).Height, nameW = nm.GetPreferredSize(new Size(textW, 0)).Width;
-        // its tags, and whether the monitors show its wide version
-        var about = new List<string>();
-        // (not "downloaded", a filter for the grid; "wide" says it once, as the wide version when that's what shows)
-        if (playing.Length > 0 && playing != "rotate") about.AddRange(StyleTags(playing).Where(g => g != "downloaded" && !(stageWide && g == "wide")));
-        if (stageWide) about.Add("wide version");
-        var lines = new List<string>();
-        if (about.Count > 0) lines.Add(string.Join(" · ", about.ToArray()));
-        // "One wallpaper" isn't shown: the Playlist row below says whether it changes
-        if (st.ContainsKey("reason") && st["reason"].Length > 0 && st["reason"] != "One style" && st["reason"] != "One wallpaper") lines.Add(st["reason"]);
-        if (st.ContainsKey("next") && st["next"].Length > 0) lines.Add(st["next"]);
-        if (st.ContainsKey("state") && st["state"].Length > 0) lines.Add(st["state"]);
-        if (loopscapeAway) lines.Add("Loopscape isn't running");
-        var why = new Label { Text = string.Join("\n", lines.ToArray()), Font = Theme.Body, ForeColor = Theme.Sub, AutoSize = true, MaximumSize = new Size(textW, 0), Location = new Point(tx, nm.Top + nameH + Theme.Px(Space.XS)), BackColor = Color.Transparent };
-        int textBottom = why.Text.Length > 0 ? why.Top + why.GetPreferredSize(new Size(textW, 0)).Height : nm.Top + nameH;
-
-        // Change (down to the grid, where a wallpaper is picked) and Options (its own, under its tile), beside the
-        // name when they fit on its line
-        var links = new List<TextLink>();
-        var change = new TextLink("Change", Theme.Body) { Name = "wall:change", AccessibleName = "Change wallpaper", BackColor = Color.Transparent };
-        change.Click += delegate
-        {
-            var head = content.Controls["styles:head"];
-            if (head == null) return;
-            content.ScrollTo(TopOnPage(head) - Theme.Px(Space.S) - StickyCover());
-            var box = content.Controls["styles:search"];
-            if (box != null) box.Focus();
-        };
-        links.Add(change);
-        if (playing.Length > 0 && playing != "rotate" && HasOptions(playing) && StyleInfo.OnDisk(playing))
-        {
-            var opts = new TextLink("Options", Theme.Body) { Name = "wall:options", AccessibleName = "Options for " + name, BackColor = Color.Transparent };
-            // (a search or tag that hides its tile is cleared: the options open under it)
-            opts.Click += delegate { styleQuery = ""; styleTags.Clear(); stripFor = playing; stripOpened = true; searchIndex = null; focusNext = "strip:close"; RebuildSoon(); };
-            links.Add(opts);
-        }
-        int lx = tx + nameW + Theme.Px(Space.M);
-        if (nameH <= nm.Font.Height * 3 / 2)
-            foreach (var l in links)
-            {
-                if (lx + l.Width > next.Left - Theme.Px(Space.M)) break;
-                l.Location = new Point(lx, nm.Top + nameH - l.Height + Theme.Px(1));
-                card.Controls.Add(l);
-                lx += l.Width + Theme.Px(Space.M);
-            }
-        if (keys.Left < lx || keys.Left < tx + Theme.Px(40)) keys.Visible = false;   // a narrow window: no room for the hint
-        card.Height = Math.Max(textBottom, keys.Visible ? keys.Bottom : next.Bottom) + Theme.Px(Space.L);
-        card.Controls.Add(nm); card.Controls.Add(why); card.Controls.Add(next); card.Controls.Add(keys);
-        content.Controls.Add(card);
-        // the header pinned over the page's top once the preview has scrolled away (UpdateSticky)
-        content.StickyAfter = card.Top + stage.Bottom - Theme.Px(24);
-        content.StickyInfo = new[] { name, playing.Length > 0 ? StillOf(playing) : null, playing.Length > 0 ? playing : null };
-        y = card.Bottom + Theme.Px(10);
+        // (what's playing is in the header over the page, which has no title of its own: PinnedHeader.cs)
+        if (!indexing) ShowHeader(st, playing);
 
         // a playlist, or keep playing the one style on now (Off)
         PlaylistRows(playing.Length > 0 && playing != "rotate" ? playing : null);
@@ -2286,43 +2315,6 @@ partial class SettingsForm : Form
         BuildMonitors();
 
         BuildStyles(mode, playing);
-    }
-
-    // The big preview of what's playing, w wide: with more than one monitor, laid out as they are and showing what
-    // each plays (extended: the one picture over them all, its wide version when there is one); else the picture
-    // alone, 16:9. Never taller than a third or so of a usual window. stageWide: the wide version is shown.
-    bool stageWide;
-    Control Stage(string playing, int w)
-    {
-        stageWide = false;
-        int maxH = Theme.Px(340), minH = Theme.Px(170);
-        var monitors = MonitorList();
-        if (monitors.Count > 1 && playing.Length > 0)
-        {
-            int l = monitors.Min(m => m[0]), t = monitors.Min(m => m[1]), r = monitors.Max(m => m[0] + m[2]), b = monitors.Max(m => m[1] + m[3]);
-            int h = Math.Max(minH, Math.Min(maxH, (int)((w - Theme.Px(24)) * (float)(b - t) / (r - l)) + Theme.Px(24)));
-            var map = new MonitorMap { Stage = true, Monitors = monitors, TabStop = false, Size = new Size(w, h), AccessibleRole = AccessibleRole.Graphic };
-            string still = playing == "rotate" ? "" : playing;
-            if (Spanning(ini))
-            {
-                string pano = still.Length == 0 ? null : PanoramaStill(still, r - l, b - t);
-                stageWide = pano != null;
-                map.SpanWhole = ShownWholeEach(still, pano);
-                map.SpanPicture = still.Length == 0 ? null : (pano ?? StillOf(still));
-                map.AccessibleName = "Wallpaper over " + monitors.Count + " monitors";
-            }
-            else
-            {
-                map.Pictures = ShownOnMonitors(monitors.Count, still).Select(v => string.IsNullOrEmpty(v) ? null : StillOf(v)).ToArray();
-                map.AccessibleName = "Wallpaper on " + monitors.Count + " monitors";
-            }
-            return map;
-        }
-        return new PictureFrame
-        {
-            Large = true, ImagePath = playing.Length > 0 ? StillOf(playing) : null, Style = playing.Length > 0 ? playing : null,
-            Size = new Size(w, Math.Max(minH, Math.Min(maxH, w * 9 / 16))), AccessibleName = "Wallpaper", AccessibleRole = AccessibleRole.Graphic,
-        };
     }
 
     // What each monitor shows: what it plays now (Loopscape says: wallscreens.txt, screens=), else what's picked for
@@ -2344,97 +2336,6 @@ partial class SettingsForm : Form
             }
         }
         return shown;
-    }
-
-    // ---- the Wallpaper page's pinned header: over the top of the page once its big preview has scrolled out of view ----
-    StickyBar sticky;
-    string stickyFor;   // what it was made for (made again when that changes)
-    readonly ToolTip stickyTip = DarkTips();   // a name too long to show whole
-    // a wheel turn over it (passed up from its controls) scrolls the page under it
-    class StickyBar : Panel
-    {
-        public Action<int> Wheel;
-        protected override void WndProc(ref Message m)
-        {
-            if (m.Msg == 0x020A && Wheel != null) { Wheel((short)((long)m.WParam >> 16)); m.Result = IntPtr.Zero; return; }
-            base.WndProc(ref m);
-        }
-    }
-    // how much of the page's top it covers, on a page that has it (scrolling something into view keeps it below)
-    int StickyCover() { return content != null && content.StickyAfter >= 0 ? StickyH() + StickyTop + Theme.Px(12) : 0; }   // (its card, and the gaps above and below it)
-    static int StickyTop { get { return Theme.Px(6); } }
-    // its card's height: no more than two fifths of the window, so the page under it still shows
-    int StickyH() { return Math.Max(Theme.Px(112), Math.Min(Theme.Px(190), pageHost.ClientSize.Height * 2 / 5)); }
-
-    // The picture and rounded card change even inside their old bounds. Paint from their
-    // common host with the page so the rows uncovered when it hides are drawn too.
-    void RepaintSticky(Rectangle area)
-    {
-        if (!pageHost.IsHandleCreated) return;
-        var rect = new RECT { Left = area.Left, Top = area.Top, Right = area.Right, Bottom = area.Bottom };
-        RedrawWindow(pageHost.Handle, ref rect, IntPtr.Zero, 0x1 | 0x4 | 0x80 | 0x100);   // INVALIDATE | ERASE | ALLCHILDREN | UPDATENOW
-    }
-
-    void UpdateSticky()
-    {
-        if (sticky == null || content == null || content.IsDisposed) return;
-        var c = content;
-        bool show = c.StickyAfter >= 0 && c.StickyInfo != null && c.Offset > c.StickyAfter;
-        if (show)
-        {
-            string key = string.Join("|", c.StickyInfo) + "|" + width + "|" + x0 + "|" + pageHost.ClientSize.Width;
-            if (key != stickyFor) { MakeSticky(c.StickyInfo); stickyFor = key; }
-        }
-        if (sticky.Visible != show)
-        {
-            sticky.Visible = show;
-            if (!show) RepaintSticky(sticky.Bounds);
-        }
-        // (over the page: a new page box comes in on top of it)
-        if (show && pageHost.Controls.GetChildIndex(sticky) > pageHost.Controls.GetChildIndex(content)) { sticky.BringToFront(); slimBar.BringToFront(); }
-    }
-    // The picture, its light on the card, and beside it what's playing over its two buttons (PinnedHeader.cs)
-    void MakeSticky(string[] info)
-    {
-        string focused = new[] { "sticky:next", "sticky:top" }.FirstOrDefault(n => sticky.Controls.Find(n, true).Any(k => k.Focused));
-        stickyTip.RemoveAll();
-        foreach (var k in sticky.Controls.Cast<Control>().ToList()) k.Dispose();
-        int h = StickyH(), pad = Theme.Px(6), gap = Theme.Px(Space.M), between = Theme.Px(Space.S);
-        Rectangle before = sticky.Bounds;
-        sticky.SuspendLayout();
-        sticky.Bounds = new Rectangle(0, 0, pageHost.ClientSize.Width - Theme.Px(14), StickyCover());
-        var next = Button("Next wallpaper", delegate { Command("next", false, "Loopscape isn't running"); });
-        next.Name = "sticky:next";
-        next.Primary = true;
-        var up = new FlatButton("Back to top") { Name = "sticky:top", OnLight = true };
-        up.Click += delegate
-        {
-            bool keys = up.Focused;   // (pressed with the keyboard: the focus goes up too, not to whatever comes next)
-            content.ScrollTo(0);
-            var to = keys ? content.Controls.Find("wall:change", true).FirstOrDefault() : null;
-            if (to != null) to.Focus();
-        };
-
-        // the picture, narrower in a small window (the buttons keep their room)
-        int ph = h - 2 * pad, buttons = next.Width + between + up.Width;
-        int pw = Math.Max(Theme.Px(40), Math.Min(ph * 16 / 9, width - pad - 2 * gap - buttons));
-        var pic = new PictureFrame { ImagePath = info[1], Style = info[2], Large = true, Bounds = new Rectangle(pad, pad, pw, ph) };
-
-        var card = new LitCard { Location = new Point(x0, StickyTop), Size = new Size(width, h), ImagePath = info[1], Style = info[2], Picture = pic.Bounds };
-
-        // the buttons level with the picture's bottom edge, what's playing in all the space over them
-        int tx = pic.Right + gap;
-        next.Location = new Point(tx, pic.Bottom - next.Height);
-        up.Location = new Point(next.Right + between, next.Top);
-        var nm = new PlayingName(info[2] != null ? "Playing:" : null, info[0], new Rectangle(tx, pad, width - gap - tx, next.Top - gap - pad));
-        if (nm.Trimmed) stickyTip.SetToolTip(nm, info[0]);
-
-        card.Controls.Add(pic); card.Controls.Add(nm); card.Controls.Add(next); card.Controls.Add(up);
-        sticky.Controls.Add(card);
-        sticky.ResumeLayout();
-        if (focused != null) (focused == next.Name ? next : up).Focus();   // (the wallpaper changed under a keyboard user)
-        if (sticky.Visible) RepaintSticky(Rectangle.Union(before, sticky.Bounds));
-        // (a wheel turn over it scrolls the page under it)
     }
 
     // ---- monitors (on the Wallpaper page, with more than one) ----
@@ -2478,7 +2379,6 @@ partial class SettingsForm : Form
                 int at = picked == null ? -1 : now.FindIndex(m => string.Join(",", m.Select(v => v.ToString()).ToArray()) == picked);
                 setupMonitor = at >= 0 ? at : 0;
                 styleAskKind = styleAskId = null;   // (a question about a monitor that may be gone)
-                stickyFor = null;
                 pageStamp++;   // (kept pages show the old monitors)
                 monitorsDirty = true;
                 Poll();
@@ -2996,8 +2896,12 @@ partial class SettingsForm : Form
         Bitmap cache;
         string cacheKey;
         Image cacheLight;
+        Fading fade;   // (changed while it shows: Hold first, then Fade)
+        public void Hold() { Fading.Hold(ref fade, cache); }
+        public void Fade(float t) { Fading.Fade(ref fade, t); }
         // a picture that lights the card, and how (LitCard)
         protected virtual Image Light { get { return null; } }
+        protected virtual string LightKey { get { return ""; } }   // (where it's from on the card)
         protected virtual void Shine(Graphics g, System.Drawing.Drawing2D.GraphicsPath shape, Image light) { }
         public CardPanel() { DoubleBuffered = true; BackColor = Theme.Back; }
         bool Opaque { get { return BackColor.A == 255; } }
@@ -3005,7 +2909,7 @@ partial class SettingsForm : Form
         protected override void OnPaint(PaintEventArgs e)
         {
             if (!Opaque) { Draw(e.Graphics, null); return; }
-            string key = Width + "x" + Height + "|" + BackColor.ToArgb() + "|" + Theme.Card.ToArgb() + "|" + Theme.Px(8);
+            string key = Width + "x" + Height + "|" + BackColor.ToArgb() + "|" + Theme.Card.ToArgb() + "|" + Theme.Px(8) + "|" + LightKey;
             Image light = Light;
             if (cache == null || key != cacheKey || !ReferenceEquals(light, cacheLight))
             {
@@ -3015,7 +2919,7 @@ partial class SettingsForm : Form
                 cacheKey = key;
                 cacheLight = light;
             }
-            e.Graphics.DrawImageUnscaled(cache, 0, 0);
+            e.Graphics.DrawImageUnscaled(fade != null ? fade.Show(cache) : cache, 0, 0);
         }
         void Draw(Graphics g, Image light)
         {
@@ -3029,6 +2933,7 @@ partial class SettingsForm : Form
         protected override void Dispose(bool disposing)
         {
             if (disposing && cache != null) { cache.Dispose(); cache = null; }
+            if (disposing) Fading.Fade(ref fade, 1);
             base.Dispose(disposing);
         }
     }
@@ -3127,17 +3032,19 @@ partial class SettingsForm : Form
     {
         public string ImagePath;
         public string Style;   // no still on this PC: the style's preview's first frame, as the tiles show
-        public bool Large;     // the big preview: a sharper picture (Thumbs' large ones)
+        public bool Large;     // the header's: rounder corners
         public PictureFrame() { SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.SupportsTransparentBackColor, true); BackColor = Color.Transparent; TabStop = false; }
-        // The picture scaled once to the frame and kept (scaling the big preview's large picture smoothly at every
+        // The picture scaled once to the frame and kept (scaling the header's large picture smoothly at every
         // step of a scroll took longer than a frame); made again when the size or the picture changes
         Bitmap cache;
         Image cacheImg;
         string cacheKey;
+        Fading fade;   // (changed while it shows: Hold first, then Fade)
+        public void Hold() { Fading.Hold(ref fade, cache); }
+        public void Fade(float t) { Fading.Fade(ref fade, t); }
         protected override void OnPaint(PaintEventArgs e)
         {
-            // (large: the small one meanwhile, so it isn't blank while the big one loads)
-            Image img = Large ? (Thumbs.Get(ImagePath, true) ?? Thumbs.Get(ImagePath)) : Thumbs.Get(ImagePath);
+            Image img = Thumbs.Get(ImagePath);
             if (img == null && Style != null && Previews.Has(Style)) img = Previews.First(Style);
             string key = Width + "x" + Height + "|" + Large + "|" + Theme.Px(Large ? 8 : 6);
             if (cache == null || key != cacheKey || !ReferenceEquals(img, cacheImg))
@@ -3153,11 +3060,12 @@ partial class SettingsForm : Form
                 cacheKey = key;
                 cacheImg = img;
             }
-            e.Graphics.DrawImageUnscaled(cache, 0, 0);
+            e.Graphics.DrawImageUnscaled(fade != null ? fade.Show(cache) : cache, 0, 0);
         }
         protected override void Dispose(bool disposing)
         {
             if (disposing && cache != null) { cache.Dispose(); cache = null; }
+            if (disposing) Fading.Fade(ref fade, 1);
             base.Dispose(disposing);
         }
     }
@@ -3258,14 +3166,25 @@ partial class SettingsForm : Form
         }
         return t;
     }
-    // (parsed once per setting: a page build asks for every style's; a copy, as callers may change it)
+    // (read once per setting and list of options: a page build asks for every style's; a copy, as callers may change it)
     string choiceText;
     Dictionary<string, string> choice;
     Dictionary<string, string> ColorChoice()
     {
         string text = Inc("WallColors", "");
         if (text.Length == 0 && !wallHas.Contains("WallColors")) text = IniValue("colors", "");   // (one cleared in Wallpaper.ini wins, as in Loopscape: Config.cs LoadConfig)
-        if (choice == null || text != choiceText) { choice = ReadChoice(text); choiceText = text; }
+        string key = text + "|" + Files.Stamp(Path.Combine(Files.Colors, "colors.txt"));
+        if (choice == null || key != choiceText)
+        {
+            choice = ReadChoice(text); choiceText = key;
+            // one that's no longer an option plays in the original colors (ColorVariants.Parse), so it shows them here
+            // too: its old picture may still be there
+            foreach (var kv in ColorOptions())
+            {
+                string id;
+                if (choice.TryGetValue(kv.Key, out id) && !id.StartsWith("custom-") && !kv.Value.Any(o => o.Id == id)) choice.Remove(kv.Key);
+            }
+        }
         return new Dictionary<string, string>(choice, StringComparer.OrdinalIgnoreCase);
     }
 
@@ -3317,12 +3236,12 @@ partial class SettingsForm : Form
         var styles = ColorStyles.Where(s => all.ContainsKey(s) || StyleInfo.OnDisk(s)).ToList();
         if (styles.Count == 0)
         {
-            AddText("No color options yet: play Halftone ripples, Riso mountains, Halftone moon or Code rain once", Theme.Sub);
+            AddText("No color options yet: play a halftone or riso wallpaper, or Code rain, once", Theme.Sub);
             return;
         }
         if (!styles.Contains(colorStyle)) colorStyle = styles[0];
 
-        // the styles, as one row of small choices showing each in its chosen colors (what's below is for the one picked)
+        // the styles, as small choices showing each in its chosen colors (what's below is for the one picked)
         Heading("Wallpaper");
         var styleTiles = new List<Tile>();
         int across = styles.Count > 5 ? 3 : Math.Max(4, styles.Count), gap = Theme.Px(12);   // (six: two rows of three, so the names fit)
@@ -3561,9 +3480,9 @@ partial class SettingsForm : Form
         var c = ActiveControl;
         if (c == null || unchecked(Environment.TickCount - keyMoved) > 400 || !content.Contains(c)) return;
         for (var p = c.Parent; p != null && p != content; p = p.Parent) if (p is RowPanel) { c = p; break; }   // (its whole row)
-        int top = TopOnPage(c), at = -content.AutoScrollPosition.Y, room = Theme.Px(12), cover = StickyCover();
+        int top = TopOnPage(c), at = -content.AutoScrollPosition.Y, room = Theme.Px(12);
         int view = top - at;   // (where it is in the view)
-        if (view < room + cover) { content.StopGlide(); content.AutoScrollPosition = new Point(0, Math.Max(0, top - room - cover)); }
+        if (view < room) { content.StopGlide(); content.AutoScrollPosition = new Point(0, Math.Max(0, top - room)); }
         else if (view + c.Height + room > content.ClientSize.Height) { content.StopGlide(); content.AutoScrollPosition = new Point(0, top + c.Height + room - content.ClientSize.Height); }
     }
 
@@ -3576,7 +3495,7 @@ partial class SettingsForm : Form
             content.StopGlide();
             int at = -content.AutoScrollPosition.Y;
             int below = band.Bottom + Theme.Px(12) - content.ClientSize.Height;
-            int above = band.Top - Theme.Px(12) - StickyCover();   // (above the view: the page scrolls up to it)
+            int above = band.Top - Theme.Px(12);   // (above the view: the page scrolls up to it)
             if (above < 0) content.AutoScrollPosition = new Point(0, Math.Max(0, at + above));
             else if (below > 0) content.AutoScrollPosition = new Point(0, at + below);
         });
@@ -4207,7 +4126,7 @@ partial class SettingsForm : Form
     void RebuildAll(Action change)
     {
         {
-            string focus = ActiveControl != null && content.ContainsFocus ? ActiveControl.Name : null;
+            string focus = ActiveControl != null && (content.ContainsFocus || bar.ContainsFocus) ? ActiveControl.Name : null;
             holdPaint = true;
             var wasBox = content;
             bool sideFrozen = Freeze(side), pageFrozen = Freeze(content);
@@ -4215,7 +4134,7 @@ partial class SettingsForm : Form
             {
                 change();
                 Font = Theme.Body;
-                stickyFor = null;   // (the pinned header too, in the new font or scale)
+                DropHeader();   // (the header too, in the new font or scale)
                 side.SuspendLayout();
                 var old = new List<Control>();
                 foreach (Control c in side.Controls) old.Add(c);
@@ -4237,7 +4156,7 @@ partial class SettingsForm : Form
                 holdPaint = false;
                 if (!string.IsNullOrEmpty(focus))   // (the font dropdown: built again, it keeps the focus)
                 {
-                    var found = content.Controls.Find(focus, true);
+                    var found = content.Controls.Find(focus, true).Concat(bar.Controls.Find(focus, true)).ToArray();
                     if (found.Length > 0) found[0].Focus();
                 }
                 if (pageFrozen) Redraw(content);

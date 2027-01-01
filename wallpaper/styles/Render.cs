@@ -1644,7 +1644,7 @@ static class Render
                 // dark speckled field with a glowing spectral streak, color-dithered
                 double center = 0.06 + 0.40 * X;
                 double wave = 0.035 * Math.Sin(TAU * (X * 1.3 + t)) + 0.015 * Math.Sin(TAU * (X * 2.7 - 2 * t + 0.3));
-                double d = (Ya - center - wave) / 0.085;
+                double d = (Yn * 1080 / 1920 - center - wave) / 0.085;   // (not H / W: a panorama keeps the streak on screen all the way across)
                 double n = nA.Sample(X * 0.8 + t, Yn), n2 = nB.Sample(X * 1.6 - t, Yn);
                 double env = Math.Exp(-d * d * 0.8) * (0.75 + 1.2 * (n - 0.5));
                 double br, bg, bb; Palette(SpectrumBand, d, out br, out bg, out bb);

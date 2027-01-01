@@ -532,7 +532,7 @@ class PartAccess : AccessibleObject
     public override AccessibleRole Role { get { return d.PartRole; } }
     public override AccessibleObject Parent { get { return parent; } }
     public override Rectangle Bounds { get { return d.IsDisposed || !d.IsHandleCreated || i >= d.PartCount() ? Rectangle.Empty : d.RectangleToScreen(d.PartBounds(i)); } }
-    // (a picture's parts, as in the big preview, can't be picked)
+    // (a picture's parts, as in the header, can't be picked)
     public override AccessibleStates State { get { return (d.PartRole == AccessibleRole.Graphic ? AccessibleStates.ReadOnly : AccessibleStates.Focusable | AccessibleStates.Selectable) | d.PartStates(i); } }
     public override string DefaultAction { get { return d.PartRole == AccessibleRole.Graphic ? null : "Press"; } }
     public override void DoDefaultAction()
@@ -1027,7 +1027,9 @@ class FlatButton : Drawn
 {
     public bool Primary, Danger;
     public bool OnCard;   // on a card (the card's own color): a lighter grey, so it still shows as a button
-    public bool OnLight;  // on the pinned header's lit card: the card's own color there, a step lighter
+    public bool OnLight;  // on the header's lit card: the card's own color there, a step lighter
+    public Color Tint;      // a color of its own while the accent fades to another (NowPlaying.cs)
+    public Color Painted { get; private set; }   // the accent it was last drawn in
     static readonly Color Red = Color.FromArgb(196, 43, 28), RedHot = Color.FromArgb(214, 58, 42);   // white on them: 5.6:1, 4.8:1
     public string Mark;   // a search: marked in its name (Marks)
     public FlatButton(string text)
@@ -1045,8 +1047,9 @@ class FlatButton : Drawn
         var r = new Rectangle(0, 0, Width - 1, Height - 1);
         // (on a question's card, which is the Hover grey itself: a step lighter, or it would vanish into it)
         Color grey = Parent != null && Parent.BackColor.ToArgb() == Theme.Hover.ToArgb() ? ControlPaint.Light(Theme.Hover, 0.3f) : Theme.Hover;
+        Color accent = Painted = Tint.IsEmpty ? Theme.Accent : Tint;
         Color fill = !Enabled ? Color.FromArgb(32, 34, 40) : Danger ? (hot ? RedHot : Red)
-                   : Primary ? (hot ? ControlPaint.Light(Theme.Accent, 0.15f) : Theme.Accent)
+                   : Primary ? (hot ? ControlPaint.Light(accent, 0.15f) : accent)
                    : OnLight ? Color.FromArgb(hot ? 58 : 34, 255, 255, 255)
                    : OnCard ? (hot ? ControlPaint.Light(grey, 0.25f) : grey)
                    : hot ? Theme.Hover : Theme.Card;
@@ -1136,7 +1139,7 @@ static class Thumbs
     static readonly Dictionary<string, int> failed = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);   // key -> when (tried again after a while: the file may have been busy)
     static readonly Dictionary<string, KeyValuePair<int, string>> dated = new Dictionary<string, KeyValuePair<int, string>>(StringComparer.OrdinalIgnoreCase);
     public static Control Owner;   // told to redraw when one is ready
-    public static Control Also;    // and this, outside it (the Wallpaper page's pinned header), when it shows
+    public static Control Also;    // and this, outside it (the Wallpaper page's header), when it shows
     public static Size Max = new Size(320, 180);
     static int redrawPending;   // pictures finishing together share one redraw
 
@@ -1146,10 +1149,10 @@ static class Thumbs
     public static void Forget()
     {
         lock (done) { generation++; done.Clear(); newest.Clear(); largeKeys.Clear(); failed.Clear(); }
-    }   // the big preview's pictures (Large: a few kept)
+    }   // the header's pictures (Large: a few kept)
     static readonly List<string> largeKeys = new List<string>();   // the large ones kept, newest last
     public static Image Get(string path) { return Get(path, false); }
-    // large: up to LargeMax rather than Max, for the Wallpaper page's big preview. Kept apart from the small ones.
+    // large: up to LargeMax rather than Max, for the Wallpaper page's header. Kept apart from the small ones.
     public static Image Get(string path, bool large)
     {
         if (string.IsNullOrEmpty(path)) return null;
@@ -1211,10 +1214,10 @@ static class Thumbs
                 // drop the older versions of the same size (whoever still draws one keeps it until it lets go)
                 var old = new List<string>();
                 foreach (string k in done.Keys)
-                    if (k != key && k.StartsWith(path + "|", StringComparison.OrdinalIgnoreCase) && k.EndsWith("|L") == large) old.Add(k);
+                    if (k != key && k.StartsWith(path + "|", StringComparison.OrdinalIgnoreCase) && k.Contains("|L|g") == large) old.Add(k);
                 foreach (string k in old) done.Remove(k);
                 done[key] = small;
-                // (only the last few large ones, each a few MB: enough for the big preview's three and the three it fades from)
+                // (only the last few large ones, each a few MB: enough for the header's three and the three it fades from)
                 if (large)
                 {
                     largeKeys.Remove(key); largeKeys.Add(key);
@@ -1334,7 +1337,8 @@ class Tile : Drawn
         string key = string.Join("|", new[] { Width + "x" + Height, ImagePath, Title, Note, Badge, Mark, Selected + "" + Faded + Struck + Playing + Compact,
                                               (Focused && ShowFocusCues) + "", Enabled + "", Parent.BackColor.ToArgb() + "",
                                               Swatches == null ? "" : string.Join(",", Swatches), Font.Name + Font.Size,
-                                              Theme.Accent.ToArgb() + "/" + Theme.Selected.ToArgb() });   // (the accent follows the wallpaper)
+                                              // (the accent follows the wallpaper: only the tiles that show it are drawn again)
+                                              Selected || Playing || Focused ? Theme.Accent.ToArgb() + "" : "" });
         // (a compact tile draws its small picture itself: that's the one to compare)
         var shown = Compact ? Thumbs.Get(ImagePath) : img;   // (taken once: one arriving while it's drawn is drawn next time)
         if (cache == null || key != cacheKey || !ReferenceEquals(shown, cacheImg))
@@ -1652,8 +1656,8 @@ class Choice : ComboBox
         }
     }
 
-    // Windows draws a flat list's frame and arrow box in light colors: draw them again over it, dark, with a
-    // chevron, an outline that shows where the field is (3:1), and the accent color while it has the focus
+    // The closed field: dark and rounded, with a chevron, an outline that shows where it is (3:1), and the accent
+    // color while it has the focus (Windows draws its own square, with a light frame and arrow box)
     bool over;
     protected override void OnMouseEnter(EventArgs e) { over = true; Invalidate(); base.OnMouseEnter(e); }
     protected override void OnMouseLeave(EventArgs e) { over = false; Invalidate(); base.OnMouseLeave(e); }
@@ -1667,6 +1671,7 @@ class Choice : ComboBox
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool EndPaint(IntPtr hwnd, ref PAINTSTRUCT ps);
     protected override void WndProc(ref Message m)
     {
+        if (m.Msg == 0x0014 && IsHandleCreated) { m.Result = (IntPtr)1; return; }   // WM_ERASEBKGND: all of it is drawn below, its corners too
         bool paint = m.Msg == 0x000F, print = m.Msg == 0x0318;   // WM_PAINT, WM_PRINTCLIENT
         if (!(paint || print) || !IsHandleCreated || Width <= 0 || Height <= 0) { base.WndProc(ref m); return; }
         if (m.WParam != IntPtr.Zero)   // asked to draw into a given picture (a print, a screenshot): the same, into that
@@ -1693,42 +1698,47 @@ class Choice : ComboBox
     }
     void DrawClosed(Graphics g)
     {
-        int bw = Theme.Px(28);
-        using (var b = new SolidBrush(Theme.Card)) g.FillRectangle(b, 0, 0, Width, Height);
+        int w = Width, h = Height, bw = Theme.Px(28);
+        DrawBehind(g);
         string text = SelectedIndex >= 0 && SelectedIndex < Items.Count ? Items[SelectedIndex].ToString() : Text;
-        TextRenderer.DrawText(g, text ?? "", Font, new Rectangle(Theme.Px(6) + 1, 0, Width - bw - Theme.Px(6), Height), Enabled ? Theme.Text : Theme.Faint,
-                              TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
-        Marks.Draw(g, text, mark, Font, new Rectangle(Theme.Px(6) + 1, 0, Width - bw - Theme.Px(6), Height),
-                   TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
-        PaintFrame(g);
+        Color edge = !Enabled ? Theme.Line : Focused ? Theme.Accent : MarkInside ? Marks.Back : over ? Theme.StrokeHot : Theme.Stroke;
+        // rounded as the buttons beside it (FlatButton)
+        using (var shape = Theme.Round(new Rectangle(0, 0, w - 1, h - 1), Theme.Px(Radius.Control)))
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            using (var b = new SolidBrush(Theme.Card)) g.FillPath(b, shape);
+            if (over && Enabled)   // the arrow's end of it, lit under the pointer
+            {
+                var state = g.Save();
+                g.SetClip(new Rectangle(w - bw, 0, bw, h), CombineMode.Intersect);
+                using (var b = new SolidBrush(Theme.Hover)) g.FillPath(b, shape);
+                g.Restore(state);
+            }
+            var room = new Rectangle(Theme.Px(6) + 1, 0, w - bw - Theme.Px(6), h);
+            const TextFormatFlags flags = TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis;
+            TextRenderer.DrawText(g, text ?? "", Font, room, Enabled ? Theme.Text : Theme.Faint, flags);
+            Marks.Draw(g, text, mark, Font, room, flags);
+            int cx = w - bw + (bw - 1) / 2, cy = h / 2, a = Theme.Px(4);
+            using (var pen = new Pen(Enabled ? Theme.Text : Theme.Faint, Theme.Px(1.5f)))
+                g.DrawLines(pen, new[] { new Point(cx - a, cy - a / 2), new Point(cx, cy + a / 2), new Point(cx + a, cy - a / 2) });
+            using (var pen = new Pen(edge)) g.DrawPath(pen, shape);
+        }
+        if (Enabled && !Focused && MarkInside)
+            using (var inner = Theme.Round(new Rectangle(1, 1, w - 3, h - 3), Theme.Px(Radius.Control) - 1))
+            using (var pen = new Pen(edge)) g.DrawPath(pen, inner);
     }
-    void PaintFrame(Graphics g)
+    // What's behind the field, for its corners: its parent drawn there (a list can't be see-through by itself)
+    void DrawBehind(Graphics g)
     {
+        if (Parent == null) { g.Clear(Theme.Card); return; }
+        var state = g.Save();
         try
         {
-            {
-                int w = Width, h = Height, bw = Theme.Px(28);
-                var box = new Rectangle(w - bw, 1, bw - 1, h - 2);
-                if (!Enabled)
-                {
-                    // Windows draws a disabled list with light 3D edges inside it: paint the whole field instead
-                    using (var b = new SolidBrush(Theme.Card)) g.FillRectangle(b, 0, 0, w, h);
-                    TextRenderer.DrawText(g, Text ?? "", Font, new Rectangle(Theme.Px(6) + 1, 0, w - bw - Theme.Px(6), h), Theme.Faint,
-                                          TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
-                }
-                using (var b = new SolidBrush(over && Enabled ? Theme.Hover : Theme.Card)) g.FillRectangle(b, box);
-                g.SmoothingMode = SmoothingMode.AntiAlias;
-                int cx = box.X + box.Width / 2, cy = h / 2, a = Theme.Px(4);
-                using (var pen = new Pen(Enabled ? Theme.Text : Theme.Faint, Theme.Px(1.5f)))
-                    g.DrawLines(pen, new[] { new Point(cx - a, cy - a / 2), new Point(cx, cy + a / 2), new Point(cx + a, cy - a / 2) });
-                g.SmoothingMode = SmoothingMode.None;
-                Color edge = !Enabled ? Theme.Line : Focused ? Theme.Accent : MarkInside ? Marks.Back : over ? Theme.StrokeHot : Theme.Stroke;
-                using (var pen = new Pen(edge)) g.DrawRectangle(pen, 0, 0, w - 1, h - 1);
-                if (Enabled && !Focused && MarkInside)
-                    using (var pen = new Pen(edge)) g.DrawRectangle(pen, 1, 1, w - 3, h - 3);
-            }
+            g.SetClip(new Rectangle(0, 0, Width, Height), CombineMode.Intersect);   // (a row clears all it may draw on)
+            g.TranslateTransform(-Left, -Top);
+            using (var e = new PaintEventArgs(g, Bounds)) { InvokePaintBackground(Parent, e); InvokePaint(Parent, e); }
         }
-        catch { }
+        finally { g.Restore(state); }
     }
     // A picture beside each choice in the open list (Text boost shows what each level looks like): drawn by
     // Preview(g, box, index), in taller rows; the closed field shows the name only
@@ -2070,6 +2080,8 @@ class Words : Control
 // A link in the accent color (underlined under the mouse) that does something on this page
 class TextLink : Drawn
 {
+    public Color Ink;   // a color of its own, underlined (on the header's lit card, where the accent may not show)
+    public string Mark;   // a search: marked (Marks)
     public TextLink(string text, Font font)
     {
         Text = text; Font = font; TabStop = true; AccessibleRole = AccessibleRole.Link; AccessibleName = text;
@@ -2079,10 +2091,11 @@ class TextLink : Drawn
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
-        Color c = hot ? ControlPaint.Light(Theme.Accent, 0.4f) : Theme.Accent;
+        Color c = !Ink.IsEmpty ? Ink : hot ? ControlPaint.Light(Theme.Accent, 0.4f) : Theme.Accent;
         int x = Theme.Px(Space.XS) / 2, top = Theme.Px(Space.XS) / 2;
         TextRenderer.DrawText(g, Text, Font, new Point(x, top), c, Words.Flags);
-        if (hot)
+        Marks.Draw(g, Text, Mark, Font, new Rectangle(x, top, Width - x, Height - top), Words.Flags);
+        if (hot || !Ink.IsEmpty)
             using (var pen = new Pen(c, Theme.Px(1)))
                 g.DrawLine(pen, x, Height - Theme.Px(3), Width - x, Height - Theme.Px(3));
         if (Focused && ShowFocusCues)

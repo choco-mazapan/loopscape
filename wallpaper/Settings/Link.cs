@@ -34,13 +34,15 @@ class Sender
     readonly object gate = new object();
     readonly System.Windows.Forms.Control ui;
     readonly System.Threading.Thread thread;
-    bool closing, busy;
+    bool closing, busy, leaving;
+    Job current;
     // nothing waiting or on its way
     public bool Idle { get { lock (gate) return queue.Count == 0 && !busy; } }
 
     public Sender(System.Windows.Forms.Control ui)
     {
         this.ui = ui;
+        link.KeepWaiting = delegate { lock (gate) return !leaving || queue.Count > 0 || current == null || current.Command != "hello"; };
         thread = new System.Threading.Thread(Run) { IsBackground = true, Name = "Loopscape pipe" };
         thread.Start();
     }
@@ -70,6 +72,7 @@ class Sender
                 if (queue.Count == 0) break;
                 j = queue.First.Value;
                 queue.RemoveFirst();
+                current = j;
                 busy = true;
             }
             Reply r;
@@ -92,6 +95,9 @@ class Sender
         link.Dispose();
     }
 
+    // The window is about to close: with no change left to send, it doesn't wait for a Loopscape still starting
+    public void Leaving() { lock (gate) leaving = true; }
+
     // The window is closing: what's waiting is still sent, for up to ms (the window is out of sight meanwhile)
     public void Close(int ms)
     {
@@ -110,7 +116,8 @@ class Reply
 
 class LoopscapeLink : IDisposable
 {
-    const int ConnectMs = 500, ReplyMs = 2500;
+    const int ConnectMs = 500, ReplyMs = 2500, StartMs = 10000;
+    public Func<bool> KeepWaiting;   // asked while Loopscape starts: false to give up (the window is closing)
     readonly string pipeName = "loopscape-settings-" + Process.GetCurrentProcess().SessionId;
     NamedPipeClientStream pipe;
     StreamReader reader;
@@ -171,14 +178,18 @@ class LoopscapeLink : IDisposable
     // Null when connected to Loopscape; otherwise Absent (nothing there) or Error (something else holds the pipe)
     Reply Connect()
     {
-        try
+        while (true) try
         {
             pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
             pipe.Connect(ConnectMs);
+            break;
         }
         catch (Exception)
         {
             Close();
+            // started moments ago (opening the window starts it): its pipe opens in a second or two. Nothing has been
+            // sent yet, so the command just waits for it.
+            if (LoopscapeStarting() && (KeepWaiting == null || KeepWaiting())) { System.Threading.Thread.Sleep(100); continue; }
             // no pipe: Absent only if Loopscape really isn't running in this Windows session. Starting up (before its
             // pipe opens), or too busy to answer, it may write the same files, so the window mustn't.
             return LoopscapeRunning() ? new Reply(Outcome.Unknown, "Loopscape is starting or busy; try again in a moment")
@@ -215,14 +226,17 @@ class LoopscapeLink : IDisposable
         }
     }
 
-    public static bool LoopscapeRunning()
+    public static bool LoopscapeRunning() { return Running(int.MaxValue); }
+    static bool LoopscapeStarting() { return Running(StartMs); }
+    // Loopscape runs in this Windows session, and started no longer than this ago
+    static bool Running(int withinMs)
     {
         int session = Process.GetCurrentProcess().SessionId;
         Process[] all = Process.GetProcessesByName("Loopscape");
         bool found = false;
         foreach (var p in all)
         {
-            try { if (p.SessionId == session) found = true; } catch { }
+            try { if (p.SessionId == session && (withinMs == int.MaxValue || (DateTime.Now - p.StartTime).Duration().TotalMilliseconds < withinMs)) found = true; } catch { }
             p.Dispose();
         }
         return found;
