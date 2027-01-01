@@ -826,11 +826,27 @@ partial class SettingsForm : Form
         if (onlyPlaying && PictureComing()) { PollEvery(30); return; }
         if (expecting && unchecked((uint)(Environment.TickCount - expectedAt)) > 8000) expecting = false;
         PollEvery(expecting ? 100 : PollMs);
-        UpdateAccent(now, false);   // (also while typing or in a menu: it only repaints)
         // color previews made again (after a style's own picture): the tiles look at their files as they paint
         long colors = 0;
         try { colors = Directory.GetLastWriteTimeUtc(Files.Colors).Ticks; } catch { }
-        if (colors != colorsStamp) { if (colorsStamp != 0) content.Invalidate(true); colorsStamp = colors; }
+        if (colors != colorsStamp)
+        {
+            if (colorsStamp != 0)
+            {
+                content.Invalidate(true);
+                // the one playing has its picture in its chosen colors only now: for the header and the accent too
+                string playing = PlayingStyle();
+                if (playing.Length > 0 && StillOf(playing) != accentStill)
+                {
+                    accentStamps = null;
+                    pageStamp++;
+                    if (page == "Wallpaper") RebuildSoon();
+                }
+            }
+            colorsStamp = colors;
+        }
+        if (changed.Contains(StatusFile)) panoramaSeen.Clear();   // (a panorama's picture may have been made: "pictures=")
+        UpdateAccent(now, false);   // (also while typing or in a menu: it only repaints)
         // Loopscape started since a command found it away: said no longer (looked at every few seconds)
         if (loopscapeAway && ++awayChecks % 3 == 0 && LoopscapeLink.LoopscapeRunning())
         {
@@ -3220,12 +3236,12 @@ partial class SettingsForm : Form
         var styles = ColorStyles.Where(s => all.ContainsKey(s) || StyleInfo.OnDisk(s)).ToList();
         if (styles.Count == 0)
         {
-            AddText("No color options yet: play Halftone ripples, Riso mountains, Halftone moon or Code rain once", Theme.Sub);
+            AddText("No color options yet: play a halftone or riso wallpaper, or Code rain, once", Theme.Sub);
             return;
         }
         if (!styles.Contains(colorStyle)) colorStyle = styles[0];
 
-        // the styles, as one row of small choices showing each in its chosen colors (what's below is for the one picked)
+        // the styles, as small choices showing each in its chosen colors (what's below is for the one picked)
         Heading("Wallpaper");
         var styleTiles = new List<Tile>();
         int across = styles.Count > 5 ? 3 : Math.Max(4, styles.Count), gap = Theme.Px(12);   // (six: two rows of three, so the names fit)
