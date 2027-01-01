@@ -52,8 +52,9 @@ partial class SettingsForm
     readonly ToolTip headerTip = DarkTips();   // a name or line too long to show whole, and Next's shortcut
 
     static int HeaderTop { get { return Theme.Px(6); } }
+    static int HeaderPad { get { return Theme.Px(Space.L); } }   // from its card's edges to what's in it, and from the picture to the words
     // its card's height: no more than two fifths of the window, so the page under it still shows
-    int HeaderCardH() { return Math.Max(Theme.Px(112), Math.Min(Theme.Px(190), pageHost.ClientSize.Height * 2 / 5)); }
+    int HeaderCardH() { return Math.Max(Theme.Px(132), Math.Min(Theme.Px(210), pageHost.ClientSize.Height * 2 / 5)); }
     int HeaderH() { return HeaderTop + HeaderCardH() + Theme.Px(Space.M); }
 
     void MakeHeader()
@@ -154,8 +155,8 @@ partial class SettingsForm
     // The picture, in the room there is for it beside the two buttons and a name
     Control HeaderStage(string playing)
     {
-        int w = HeaderW(), pad = Theme.Px(6), least = Theme.Px(40);
-        int room = Math.Max(least, w - pad - 2 * Theme.Px(Space.M) - head.Next.Width - Theme.Px(Space.S) - head.Jump.Width);
+        int w = HeaderW(), pad = HeaderPad, least = Theme.Px(40);
+        int room = Math.Max(least, w - 3 * pad - head.Next.Width - Theme.Px(Space.S) - head.Jump.Width);
         return Stage(playing, head.Monitors, Math.Min(room, Math.Max(least, w * 11 / 20)), HeaderCardH() - 2 * pad);
     }
     int HeaderW() { return Math.Max(Theme.Px(480), pageHost.ClientSize.Width - 2 * Theme.Px(32)); }   // (the page's width: RebuildPage)
@@ -166,7 +167,7 @@ partial class SettingsForm
     {
         if (head == null) return;
         var h = head;
-        int pad = Theme.Px(6), gap = Theme.Px(Space.M), w = HeaderW(), ch = HeaderCardH();
+        int pad = HeaderPad, gap = Theme.Px(Space.M), w = HeaderW(), ch = HeaderCardH();
         bar.SuspendLayout(); h.Card.SuspendLayout();
         bar.Bounds = new Rectangle(0, 0, pageHost.ClientSize.Width, HeaderH());
         h.Card.Bounds = new Rectangle(Theme.Px(32), HeaderTop, w, ch);
@@ -182,7 +183,7 @@ partial class SettingsForm
         h.Card.Style = map != null ? h.Style : pic.Style;
 
         // beside it, from the bottom: the buttons, the lines about it, and its name in all the space over them
-        int tx = h.Stage.Right + gap, tw = w - gap - tx;
+        int tx = h.Stage.Right + pad, tw = w - pad - tx;
         h.Next.Location = new Point(tx, ch - pad - h.Next.Height);
         h.Jump.Location = new Point(h.Next.Right + Theme.Px(Space.S), h.Next.Top);
         h.Keys.Location = new Point(h.Jump.Right + gap, h.Next.Top + (h.Next.Height - h.Keys.PreferredHeight) / 2);
@@ -194,8 +195,7 @@ partial class SettingsForm
         bool same = h.Words.Height == high;
         h.Words = new Rectangle(tx, bottom - high, tw, high);
         if (!fade || !same) SayAbout();
-        int top = pad + Theme.Px(2);
-        h.Name.Bounds = new Rectangle(tx, top, tw, Math.Max(Theme.Px(20), (high > 0 ? h.Words.Top - Theme.Px(Space.S) : bottom) - top));
+        h.Name.Bounds = new Rectangle(tx, pad, tw, Math.Max(Theme.Px(20), (high > 0 ? h.Words.Top - Theme.Px(Space.S) : bottom) - pad));
         if (h.Name.Text.Length > 0) headerTip.SetToolTip(h.Name, h.Name.Trimmed ? h.Title : null);
         h.Card.ResumeLayout(); bar.ResumeLayout();
         UpdateJump();
@@ -235,9 +235,8 @@ partial class SettingsForm
     {
         var st = head.Status; string playing = head.Style;
         var tags = new List<string>(); var more = new List<string>();
-        // (not "downloaded", a filter for the grid; "wide" says it once, as the wide version when that's what shows)
-        if (playing.Length > 0 && playing != "rotate") tags.AddRange(StyleTags(playing).Where(g => g != "downloaded" && !(stageWide && g == "wide")));
-        if (stageWide) tags.Add("wide version");
+        // (not "downloaded", a filter for the grid)
+        if (playing.Length > 0 && playing != "rotate") tags.AddRange(StyleTags(playing).Where(g => g != "downloaded"));
         // "One wallpaper" isn't shown: the Playlist row below says whether it changes
         if (st.ContainsKey("reason") && st["reason"].Length > 0 && st["reason"] != "One style" && st["reason"] != "One wallpaper") more.Add(st["reason"]);
         if (st.ContainsKey("next") && st["next"].Length > 0) more.Add(st["next"]);
@@ -320,11 +319,9 @@ partial class SettingsForm
 
     // What's playing as a picture, in at most this much room: with more than one monitor, laid out as they are and
     // showing what each plays (extended: the one picture over them all, its wide version when there is one); else the
-    // picture alone, 16:9 or narrower. stageWide: the wide version is shown.
-    bool stageWide;
+    // picture alone, 16:9 or narrower.
     Control Stage(string playing, List<int[]> monitors, int maxW, int maxH)
     {
-        stageWide = false;
         if (monitors.Count > 1 && playing.Length > 0)
         {
             int l = monitors.Min(m => m[0]), t = monitors.Min(m => m[1]), r = monitors.Max(m => m[0] + m[2]), b = monitors.Max(m => m[1] + m[3]);
@@ -340,7 +337,6 @@ partial class SettingsForm
                 if (Spanning(ini))
                 {
                     string pano = still.Length == 0 ? null : PanoramaStill(still, r - l, b - t);
-                    stageWide = pano != null;
                     map.SpanWhole = ShownWholeEach(still, pano);
                     map.SpanPicture = still.Length == 0 ? null : (pano ?? picture(still));
                     map.AccessibleName = "Wallpaper over " + monitors.Count + " monitors";

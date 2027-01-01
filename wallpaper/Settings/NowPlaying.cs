@@ -56,7 +56,6 @@ partial class SettingsForm
     List<KeyValuePair<string, bool>> HeaderPictures(string style)
     {
         var list = new List<KeyValuePair<string, bool>>();
-        bool wide = stageWide;
         using (var stage = HeaderStage(style))
         {
             var map = stage as MonitorMap;   // (the picture alone is small: the one the accent color is from)
@@ -67,7 +66,6 @@ partial class SettingsForm
                     if (map.LargeOk()) list.Add(new KeyValuePair<string, bool>(p, true));
                 }
         }
-        stageWide = wide;
         return list;
     }
 
