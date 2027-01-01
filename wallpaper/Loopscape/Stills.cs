@@ -52,6 +52,7 @@ static partial class Loopscape
 
     static void SetWindowsWallpaper(string path)
     {
+        lock (madeAgain) madeAgain.Remove(path);   // (first: one made again from here on is given to Windows again)
         try
         {
             using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Control Panel\Desktop", true))
@@ -67,6 +68,11 @@ static partial class Loopscape
         LastStill = path;
     }
 
+    // Stills made again since Windows got them (Mpv.cs MakeStyleStills): it shows its own copy, so it's given them anew
+    static readonly HashSet<string> madeAgain = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    static void StillMadeAgain(string png) { lock (madeAgain) madeAgain.Add(png); }
+    static bool IsMadeAgain(string png) { lock (madeAgain) return madeAgain.Contains(png); }
+
     static string CurrentWindowsWallpaper()
     {
         try { using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Control Panel\Desktop")) return k.GetValue("WallPaper") as string; }
@@ -77,8 +83,12 @@ static partial class Loopscape
     static void UpdateBatteryStill()
     {
         string want = CurrentStill();
-        if (want == null || string.Equals(want, LastStill, StringComparison.OrdinalIgnoreCase)) return;
-        if (string.Equals(want, CurrentWindowsWallpaper(), StringComparison.OrdinalIgnoreCase)) { LastStill = want; return; }
+        if (want == null) return;
+        if (!IsMadeAgain(want))
+        {
+            if (string.Equals(want, LastStill, StringComparison.OrdinalIgnoreCase)) return;
+            if (string.Equals(want, CurrentWindowsWallpaper(), StringComparison.OrdinalIgnoreCase)) { LastStill = want; return; }
+        }
         SetWindowsWallpaper(want);
     }
 
@@ -88,7 +98,7 @@ static partial class Loopscape
         string still = CurrentStill();
         if (still != null)
         {
-            if (!string.Equals(still, CurrentWindowsWallpaper(), StringComparison.OrdinalIgnoreCase)) SetWindowsWallpaper(still);
+            if (IsMadeAgain(still) || !string.Equals(still, CurrentWindowsWallpaper(), StringComparison.OrdinalIgnoreCase)) SetWindowsWallpaper(still);
             else LastStill = still;
         }
         StopPlayers();

@@ -5,8 +5,8 @@
 // Usage: Render.exe <style> <out.mp4|out.png> [seconds] [fps] [ffmpeg.exe] [width] [height] [phase 0..1] [seedOffset] [formats]
 //   phase/seedOffset only matter for .png stills (seedOffset 0 = the same scene as the loop video)
 //   formats: comma list from VideoEncoders (default h264); with several, put {f} in the output path (riso.{f}.mp4)
-//   styles: spectrum | halftone | bluesky | pixelclouds | hills | sunset | riso | city | balloons | dunes | lake | pastel |
-//           crt | shore   (light / day)
+//   styles: spectrum | spectrumglow | halftone | halftoneglow | bluesky | pixelclouds | tealclouds | hills | sunset | riso |
+//           risowaves | city | balloons | dunes | lake | pastel | crt | shore   (light / day)
 //           nightclouds | aurora | nebula | rings | eclipse | moon | pond | radar | embers | deepsea | rain | street |
 //           bounce   (dark / night)
 using System;
@@ -137,6 +137,13 @@ static class Render
         0.50, 0.118, 0.498, 0.478,
         0.72, 0.561, 0.827, 0.757,
         1.00, 0.953, 0.945, 0.871 };
+    // halftone, the first design: deep blue to pale cream (ColorVariants.cs keeps a copy; keep in step)
+    static readonly double[] HalftoneGlowPal = {
+        0.00, 0.01, 0.02, 0.06,
+        0.25, 0.02, 0.10, 0.30,
+        0.50, 0.06, 0.32, 0.65,
+        0.72, 0.45, 0.70, 0.88,
+        1.00, 0.93, 0.95, 0.88 };
     // spectrum: the air over a planet's edge, by height above the surface (in atmosphere thicknesses)
     static readonly double[] LimbPal = {
         -0.60, 0.010, 0.012, 0.035,
@@ -1631,6 +1638,69 @@ static class Render
                 }
                 break;
             }
+            // ----- the first designs of Spectrum, Halftone, Riso and Pixel clouds -----
+            case "spectrumglow":
+            {
+                // dark speckled field with a glowing spectral streak, color-dithered
+                double center = 0.06 + 0.40 * X;
+                double wave = 0.035 * Math.Sin(TAU * (X * 1.3 + t)) + 0.015 * Math.Sin(TAU * (X * 2.7 - 2 * t + 0.3));
+                double d = (Ya - center - wave) / 0.085;
+                double n = nA.Sample(X * 0.8 + t, Yn), n2 = nB.Sample(X * 1.6 - t, Yn);
+                double env = Math.Exp(-d * d * 0.8) * (0.75 + 1.2 * (n - 0.5));
+                double br, bg, bb; Palette(SpectrumBand, d, out br, out bg, out bb);
+                double glow = Math.Exp(-d * d * 0.12) * 0.08;
+                double baseV = 0.005 + 0.05 * Smooth(0.35, 0.8, n2);
+                double k = 1.7;
+                double[] v = { baseV + br * env * k + glow * 0.3, baseV + bg * env * k + glow * 0.5, baseV + bb * env * k + glow };
+                const int L = 4;
+                for (int c = 0; c < 3; c++)
+                    v[c] = Clamp(Math.Floor(Clamp(v[c]) * (L - 1) + Hash(cx, cy, c)) / (L - 1));
+                r = v[0]; g = v[1]; b = v[2];
+                break;
+            }
+            case "halftoneglow":
+            {
+                // diagonal light-to-dark gradient drawn as a dot grid, dot size follows brightness
+                double s = X * 0.75 + Yn * 0.9;
+                s += 0.07 * Math.Sin(TAU * (Yn * 0.9 - X * 0.4 + t)) + 0.04 * Math.Sin(TAU * (X * 1.7 + 2 * t));
+                s += 0.18 * (nA.Sample(X * 0.7 + t, Yn) - 0.5);
+                double lum = 1 - Smooth(0.40, 1.30, s);
+                Palette(HalftoneGlowPal, lum, out r, out g, out b);
+                size = 0.30 + 0.72 * Math.Sqrt(lum);
+                break;
+            }
+            case "risowaves":
+            {
+                // two-ink risograph print: r = pink ink density, g = teal ink density (drawn in Frame, misregistered)
+                double n = nA.Sample(X * 0.8 + t, Yn);
+                double w1 = 0.30 + 0.10 * Math.Sin(TAU * (X * 1.2 + t)) + 0.05 * Math.Sin(TAU * (X * 2.3 - 2 * t + 0.3));
+                double f1 = Yn - w1;
+                double p = f1 < 0 ? Smooth(-0.04, 0.0, f1) : Math.Exp(-f1 / 0.22);
+                double w3 = 0.78 + 0.06 * Math.Sin(TAU * (X * 1.7 - 2 * t + 0.6));
+                p = Math.Max(p * 0.85, 0.55 * Smooth(0.0, 0.03, Yn - w3) * Math.Exp(-(Yn - w3) / 0.4));
+                double w2 = 0.52 + 0.11 * Math.Sin(TAU * (X * 0.9 - t + 0.5)) + 0.04 * Math.Sin(TAU * (X * 2.9 + t + 0.1));
+                double f2 = Yn - w2;
+                double q = f2 < 0 ? 0.6 * Math.Exp(f2 / 0.10) : Lerp(0.6, 0.95, Smooth(0, 0.35, f2));
+                q *= Smooth(-0.30, 0.0, f2) * 0.85 + 0.15 * Smooth(-0.02, 0.0, f2);
+                r = Clamp(p * (0.85 + 0.4 * (n - 0.5)));
+                g = Clamp(q * (0.85 + 0.4 * (nA.Sample(X * 1.3 - t + 0.5, 1 - Yn) - 0.5)));
+                b = 0;
+                break;
+            }
+            case "tealclouds":
+            {
+                // muted pixel-mosaic clouds over a teal sky
+                double c = Cloud(X, Yn, t);
+                double cUp = Cloud(X, Yn - 0.04, t);
+                double dens = c - 0.35 - 0.32 * Smooth(0.0, 1.0, 1 - Yn);
+                double cloud = Smooth(0.0, 0.07, dens);
+                double shade = Clamp(0.55 + 7.0 * (c - cUp)) * Lerp(0.6, 1.0, Smooth(0, 0.2, dens));
+                double skyR = Lerp(0.36, 0.52, Yn), skyG = Lerp(0.47, 0.60, Yn), skyB = Lerp(0.51, 0.62, Yn);
+                double clR = Lerp(0.55, 0.90, shade), clG = Lerp(0.60, 0.83, shade), clB = Lerp(0.58, 0.66, shade);
+                double a = Clamp(Math.Floor(cloud * 3 + BayerT(cx, cy)) / 3);
+                r = Lerp(skyR, clR, a); g = Lerp(skyG, clG, a); b = Lerp(skyB, clB, a);
+                break;
+            }
             default: // pixelclouds
             {
                 // rows of pixel-mosaic clouds over a lavender dusk sky, their undersides lit rose by the low sun
@@ -1756,6 +1826,10 @@ static class Render
             case "city": FrameStyle = "riso"; Ink1 = new[] { 1.0, 0.80, 0.12 }; Ink2 = new[] { 0.42, 0.26, 0.62 }; Cell = 9; nA = new Tex(512, 288, 91, 2, 4, 0.5f); nB = new Tex(1024, 576, 92, 3, 5, 0.5f); break;
             case "balloons": FrameStyle = "riso"; Ink1 = new[] { 0.95, 0.30, 0.25 }; Ink2 = new[] { 0.16, 0.22, 0.48 }; Cell = 9; nA = new Tex(512, 288, 95, 2, 4, 0.5f); nB = nA; break;
             case "street": case "hills": FrameStyle = Style == "street" ? "none" : "pixelclouds"; Cell = Style == "street" ? 6 : 10; nA = new Tex(1024, 576, 44, 3, 7, 0.55f); nB = new Tex(512, 288, 42, 6, 5, 0.5f); break;
+            case "spectrumglow": FrameStyle = "spectrum"; Cell = 4; nA = new Tex(512, 288, 11, 3, 6, 0.55f); nB = new Tex(512, 288, 12, 6, 5, 0.6f); break;
+            case "halftoneglow": FrameStyle = "halftone"; Cell = 12; nA = new Tex(512, 288, 21, 3, 5, 0.5f); nB = nA; break;
+            case "tealclouds": FrameStyle = "pixelclouds"; Cell = 10; nA = new Tex(1024, 576, 44, 3, 7, 0.55f); nB = new Tex(512, 288, 42, 6, 5, 0.5f); break;
+            case "risowaves": FrameStyle = "riso"; Paper = new[] { 0.96, 0.94, 0.89 }; Ink1 = new[] { 1, 0.28, 0.55 }; Ink2 = new[] { 0.05, 0.55, 0.64 }; Cell = 9; nA = new Tex(512, 288, 91, 2, 4, 0.5f); nB = nA; break;
             case "spectrum": Cell = 4; nA = new Tex(512, 288, 11, 3, 6, 0.55f); nB = new Tex(512, 288, 12, 6, 5, 0.6f); break;
             case "halftone": Cell = 12; nA = new Tex(512, 288, 21, 3, 5, 0.5f); nB = nA; break;
             case "bluesky": Cell = 4; nA = new Tex(1024, 576, 31, 3, 7, 0.55f); nB = new Tex(512, 288, 32, 6, 5, 0.5f); break;

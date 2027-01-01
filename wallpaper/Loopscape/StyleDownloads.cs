@@ -25,6 +25,9 @@ static partial class Loopscape
     // except a style's video from an earlier styles release: styles.json lists those as { "retired": <style>, "size",
     // "sha256" } (build\make-styles-release.ps1), and one found on disk is replaced by the current version. (Older
     // copies of Loopscape skip those entries: they have no file to fetch.)
+    // Their stills are listed too: { "oldStill": <style>, "size", "sha256", "design" }. Updates leave the pictures alone,
+    // so one of those can still be beside the current video; Loopscape then makes the right one, and the old one goes to
+    // the style that has that design now, if one does ("design": Mpv.cs MakeStyleStills).
     // Panorama versions (Mpv.cs WideVideoFor) are listed as { "wide": <style>, "folder": "32x9-<height>p", "format",
     // "file", "size", "sha256" } and saved as styles\<folder>\<style>.mp4. One is fetched when a wide surface plays the
     // style (RequestWide), only in a format the graphics chip decodes in hardware. Inside this class they go by the key
@@ -39,6 +42,7 @@ static partial class Loopscape
         static Dictionary<string, Dictionary<string, Entry>> manifest;   // style -> format -> entry
         static Dictionary<string, Dictionary<string, Entry>> wide;       // style@folder -> format -> entry (panoramas)
         static Dictionary<string, List<Entry>> retired;                   // style -> its videos from earlier releases
+        static Dictionary<string, List<Entry>> oldStills;                 // style -> its stills from earlier releases (Name: the style with that design now, or "")
         static readonly Dictionary<string, string> hashed = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);   // path|size|time -> sha256
         static string baseUrl = "";
         static readonly object gate = new object();
@@ -64,6 +68,7 @@ static partial class Loopscape
                 var m = new Dictionary<string, Dictionary<string, Entry>>(StringComparer.OrdinalIgnoreCase);
                 var old = new Dictionary<string, List<Entry>>(StringComparer.OrdinalIgnoreCase);
                 var pano = new Dictionary<string, Dictionary<string, Entry>>(StringComparer.OrdinalIgnoreCase);
+                var pics = new Dictionary<string, List<Entry>>(StringComparer.OrdinalIgnoreCase);
                 try
                 {
                     string path = Path.Combine(ExeDir, "styles.json");
@@ -77,13 +82,15 @@ static partial class Loopscape
                                                 File = Field(o.Value, "file"), Sha256 = Field(o.Value, "sha256").ToLowerInvariant() };
                             if (e.Format.Length == 0) e.Format = "h264";
                             long.TryParse(Field(o.Value, "size"), out e.Size);
-                            string gone = Field(o.Value, "retired");
-                            if (gone.Length > 0)
+                            string gone = Field(o.Value, "retired"), still = Field(o.Value, "oldStill");
+                            if (gone.Length > 0 || still.Length > 0)
                             {
-                                if (e.Sha256.Length != 64 || e.Size <= 0 || gone.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) continue;
+                                string style = gone.Length > 0 ? gone : still, design = still.Length > 0 ? Field(o.Value, "design") : "";
+                                if (e.Sha256.Length != 64 || e.Size <= 0 || (style + design).IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) continue;
+                                var lists = gone.Length > 0 ? old : pics;
                                 List<Entry> list;
-                                if (!old.TryGetValue(gone, out list)) old[gone] = list = new List<Entry>();
-                                list.Add(new Entry { Name = gone, Size = e.Size, Sha256 = e.Sha256 });
+                                if (!lists.TryGetValue(style, out list)) lists[style] = list = new List<Entry>();
+                                list.Add(new Entry { Name = gone.Length > 0 ? gone : design, Size = e.Size, Sha256 = e.Sha256 });
                                 continue;
                             }
                             string w = Field(o.Value, "wide");
@@ -111,6 +118,7 @@ static partial class Loopscape
                 manifest = m;
                 retired = old;
                 wide = pano;
+                oldStills = pics;
                 return m;
             }
         }
@@ -185,31 +193,48 @@ static partial class Loopscape
         // is listed now. A file of your own under that name never matches, so it stays.
         static bool IsRetired(string name)
         {
+            if (!OldVideo(name)) return false;
+            Log("style " + name + ": an older version is on disk; getting the current one");
+            return true;
+        }
+        public static bool OldVideo(string name)
+        {
             Manifest();
             List<Entry> old;
             if (retired == null || !retired.TryGetValue(name, out old)) return false;
-            try
-            {
-                var fi = new FileInfo(Target(name));
-                if (!fi.Exists || !old.Exists(e => e.Size == fi.Length)) return false;
-                string key = fi.FullName + "|" + fi.Length + "|" + fi.LastWriteTimeUtc.Ticks, sha;
-                lock (hashed)
-                    if (!hashed.TryGetValue(key, out sha))
-                    {
-                        // (mpv may be playing it: share it for reading and writing)
-                        using (var f = new FileStream(fi.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
-                        using (var h = SHA256.Create())
-                            sha = BitConverter.ToString(h.ComputeHash(f)).Replace("-", "").ToLowerInvariant();
-                        hashed[key] = sha;
-                    }
-                if (old.Exists(e => e.Size == fi.Length && e.Sha256 == sha))
-                {
-                    Log("style " + name + ": an older version is on disk; getting the current one");
-                    return true;
-                }
-            }
+            try { return Match(Target(name), old) != null; }
             catch (Exception e) { Log("style " + name + ": couldn't check its video: " + e.Message); }
             return false;
+        }
+        // This still of a style is the one an earlier styles release had for its older video. design: the style that has that
+        // older design now ("" if none does). A picture of your own never matches.
+        public static bool OldStill(string name, string png, out string design)
+        {
+            design = "";
+            Manifest();
+            List<Entry> old;
+            if (oldStills == null || !oldStills.TryGetValue(name, out old)) return false;
+            var e = Match(png, old);
+            if (e == null) return false;
+            design = e.Name;
+            return true;
+        }
+        // The entry a file is (same size, then same SHA-256), or null
+        static Entry Match(string path, List<Entry> list)
+        {
+            var fi = new FileInfo(path);
+            if (!fi.Exists || !list.Exists(e => e.Size == fi.Length)) return null;
+            string key = fi.FullName + "|" + fi.Length + "|" + fi.LastWriteTimeUtc.Ticks, sha;
+            lock (hashed)
+                if (!hashed.TryGetValue(key, out sha))
+                {
+                    // (mpv may be playing it: share it for reading and writing)
+                    using (var f = new FileStream(fi.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                    using (var h = SHA256.Create())
+                        sha = BitConverter.ToString(h.ComputeHash(f)).Replace("-", "").ToLowerInvariant();
+                    hashed[key] = sha;
+                }
+            return list.Find(e => e.Size == fi.Length && e.Sha256 == sha);
         }
 
         // Styles that styles.json can fetch and that aren't on disk yet

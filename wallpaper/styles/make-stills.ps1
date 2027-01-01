@@ -4,7 +4,8 @@
 #   .\make-stills.ps1 -Styles aurora -Width 3840 -Height 2160
 # Then: Settings > Personalization > Background > Picture (or Slideshow) > Browse to that folder.
 param(
-  [string[]]$Styles = @('spectrum', 'halftone', 'bluesky', 'pixelclouds', 'hills', 'sunset', 'riso', 'city', 'balloons', 'dunes', 'lake', 'pastel', 'crt', 'shore',
+  [string[]]$Styles = @('spectrum', 'spectrumglow', 'halftone', 'halftoneglow', 'bluesky', 'pixelclouds', 'tealclouds', 'hills', 'sunset', 'riso', 'risowaves', 'city', 'balloons',
+                        'dunes', 'lake', 'pastel', 'crt', 'shore',
                         'nightclouds', 'aurora', 'nebula', 'rings', 'eclipse', 'moon', 'pond', 'radar', 'embers', 'deepsea', 'rain', 'street', 'bounce'),
   [string]$OutDir = (Join-Path ([Environment]::GetFolderPath('MyPictures')) 'Loopscape Stills'),
   [int]$Width = 0,

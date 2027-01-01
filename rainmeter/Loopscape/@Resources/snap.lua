@@ -1211,6 +1211,7 @@ local STYLE_SPOTS = {
   embers = { 'tl', 'tr' }, deepsea = { 'bl', 'bc' }, rain = { 'tl', 'tr' },
   hills = { 'tl', 'tr' }, city = { 'tl', 'tr' }, balloons = { 'bl', 'br' }, rings = { 'tl', 'br' }, eclipse = { 'tl', 'tr' },
   pond = { 'tl', 'tr' }, radar = { 'tl', 'bl' }, street = { 'tl', 'bl' },
+  spectrumglow = { 'tr', 'bl' }, halftoneglow = { 'br', 'tr' }, tealclouds = { 'tl', 'tr' }, risowaves = { 'bl', 'br' },
 }
 -- A third (or later) free widget takes the first of these that the style's own list doesn't use
 local SPARE_SPOTS = { 'tc', 'bc', 'tl', 'tr', 'bl', 'br', 'ml', 'mr' }
