@@ -705,12 +705,13 @@ class AnimatedLogo : Control
     }
 
     // The word as a shape, its cap tops Px(10) down from the top
+    // (the font's points are for this monitor's scale already, Theme.Pt: the main monitor's turns them into pixels)
     GraphicsPath Letters()
     {
         if (path != null) return path;
         var f = Font ?? Theme.Logo;
         path = new GraphicsPath();
-        path.AddString(Text, f.FontFamily, (int)f.Style, f.SizeInPoints * Theme.Scale * 96f / 72f, PointF.Empty, StringFormat.GenericTypographic);
+        path.AddString(Text, f.FontFamily, (int)f.Style, f.SizeInPoints * Theme.SystemScale * 96f / 72f, PointF.Empty, StringFormat.GenericTypographic);
         var b = path.GetBounds();
         using (var m = new Matrix()) { m.Translate(Theme.Px(1) - b.Left, Theme.Px(10) - b.Top); path.Transform(m); }
         return path;
